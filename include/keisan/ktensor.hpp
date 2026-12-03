@@ -526,12 +526,12 @@ namespace keisan {
 
         constexpr SoaBatchView(T* data, std::size_t batch_size) noexcept
             : data_(data), batch_size_(batch_size), stride_(batch_size) {
-            assert((batch_size == 0 || data != nullptr) && "keisan: SoaBatchView null data pointer");
+            assert((batch_size == 0 || Components == 0 || data != nullptr) && "keisan: SoaBatchView null data pointer");
         }
 
         constexpr SoaBatchView(T* data, std::size_t batch_size, std::size_t component_stride) noexcept
             : data_(data), batch_size_(batch_size), stride_(component_stride) {
-            assert((batch_size == 0 || data != nullptr) && "keisan: SoaBatchView null data pointer");
+            assert((batch_size == 0 || Components == 0 || data != nullptr) && "keisan: SoaBatchView null data pointer");
             assert((batch_size == 0 || component_stride >= batch_size) &&
                    "keisan: SoaBatchView component_stride must be >= batch_size");
         }
@@ -567,6 +567,130 @@ namespace keisan {
         T* data_ = nullptr;
         std::size_t batch_size_ = 0;
         std::size_t stride_ = 0;
+    };
+
+    // Non-owning / arena-backed LU workspace deriving SoA strides and offsets from contiguous buffers.
+    template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
+    class SoaLuWorkspace {
+        static_assert(N >= 1 && N <= 32, "keisan: SoaLuWorkspace<N> requires 1 <= N <= 32");
+
+    public:
+        using value_type = T;
+        using pivot_index_type = PivotIndexT;
+        static constexpr std::size_t matrix_dim = N;
+        static constexpr std::size_t lu_components = N * N;
+        static constexpr std::size_t pivot_components = (N > 1 ? N - 1 : 0);
+
+        [[nodiscard]] static constexpr std::size_t required_lu_elements(std::size_t batch_size) noexcept {
+            return lu_components * batch_size;
+        }
+
+        [[nodiscard]] static constexpr std::size_t required_pivot_elements(std::size_t batch_size) noexcept {
+            return pivot_components * batch_size;
+        }
+
+        [[nodiscard]] static constexpr std::size_t required_bytes(std::size_t batch_size) noexcept {
+            const std::size_t lu_bytes = required_lu_elements(batch_size) * sizeof(T);
+            if constexpr (pivot_components == 0) {
+                return lu_bytes;
+            } else {
+                constexpr std::size_t piv_align = alignof(PivotIndexT);
+                const std::size_t piv_offset = (lu_bytes + piv_align - 1) & ~(piv_align - 1);
+                return piv_offset + required_pivot_elements(batch_size) * sizeof(PivotIndexT);
+            }
+        }
+
+        constexpr SoaLuWorkspace() noexcept = default;
+
+        constexpr SoaLuWorkspace(
+            T* lu_data,
+            PivotIndexT* pivot_data,
+            std::size_t batch_size
+        ) noexcept
+            : lu_factors_(lu_data, batch_size),
+              pivot_indices_(pivot_data, batch_size) {}
+
+        constexpr SoaLuWorkspace(
+            T* lu_data,
+            PivotIndexT* pivot_data,
+            std::size_t batch_size,
+            std::size_t lu_component_stride,
+            std::size_t pivot_component_stride
+        ) noexcept
+            : lu_factors_(lu_data, batch_size, lu_component_stride),
+              pivot_indices_(pivot_data, batch_size, pivot_component_stride) {}
+
+        constexpr SoaLuWorkspace(
+            std::span<T> lu_buffer,
+            std::span<PivotIndexT> pivot_buffer,
+            std::size_t batch_size
+        )
+            : lu_factors_(lu_buffer, batch_size),
+              pivot_indices_(pivot_buffer, batch_size) {}
+
+        constexpr SoaLuWorkspace(
+            SoaBatchView<T, lu_components> lu_factors,
+            SoaBatchView<PivotIndexT, pivot_components> pivot_indices
+        )
+            : lu_factors_(lu_factors),
+              pivot_indices_(pivot_indices) {
+            if constexpr (pivot_components > 0) {
+                KEISAN_CHECK_SIZE_EQ(lu_factors_.batch_size(), pivot_indices_.batch_size(),
+                                     "keisan: SoaLuWorkspace batch size mismatch");
+            }
+        }
+
+        KEISAN_HOST_DEVICE inline SoaLuWorkspace(
+            std::span<std::byte> arena,
+            std::size_t batch_size
+        ) {
+            if (batch_size == 0) {
+                return;
+            }
+#if !defined(KEISAN_NO_CHECKS)
+            const std::size_t needed = required_bytes(batch_size);
+            if (arena.size() < needed) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaLuWorkspace arena buffer too small");
+            }
+            if (reinterpret_cast<std::uintptr_t>(arena.data()) % alignof(T) != 0) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaLuWorkspace arena buffer misaligned for T");
+            }
+#endif
+            T* lu_ptr = reinterpret_cast<T*>(arena.data());
+            PivotIndexT* piv_ptr = nullptr;
+            if constexpr (pivot_components > 0) {
+                const std::size_t lu_bytes = required_lu_elements(batch_size) * sizeof(T);
+                constexpr std::size_t piv_align = alignof(PivotIndexT);
+                const std::size_t piv_offset = (lu_bytes + piv_align - 1) & ~(piv_align - 1);
+                piv_ptr = reinterpret_cast<PivotIndexT*>(arena.data() + piv_offset);
+            }
+            lu_factors_ = SoaBatchView<T, lu_components>(lu_ptr, batch_size);
+            pivot_indices_ = SoaBatchView<PivotIndexT, pivot_components>(piv_ptr, batch_size);
+        }
+
+        [[nodiscard]] constexpr std::size_t batch_size() const noexcept {
+            return lu_factors_.batch_size();
+        }
+
+        [[nodiscard]] constexpr SoaBatchView<T, lu_components> lu_factors() noexcept {
+            return lu_factors_;
+        }
+
+        [[nodiscard]] constexpr SoaBatchView<const T, lu_components> lu_factors() const noexcept {
+            return lu_factors_;
+        }
+
+        [[nodiscard]] constexpr SoaBatchView<PivotIndexT, pivot_components> pivot_indices() noexcept {
+            return pivot_indices_;
+        }
+
+        [[nodiscard]] constexpr SoaBatchView<const PivotIndexT, pivot_components> pivot_indices() const noexcept {
+            return pivot_indices_;
+        }
+
+    private:
+        SoaBatchView<T, lu_components> lu_factors_{};
+        SoaBatchView<PivotIndexT, pivot_components> pivot_indices_{};
     };
 
     namespace detail {
@@ -955,8 +1079,8 @@ namespace keisan {
 
     template<std::size_t N, typename T>
     [[nodiscard]] KEISAN_HOST_DEVICE inline BatchSolveResult try_solve_batched_soa(
-        SoaBatchView<const T, N * N> matrices,
-        SoaBatchView<const T, N> rhs,
+        SoaBatchView<std::type_identity_t<const T>, N * N> matrices,
+        SoaBatchView<std::type_identity_t<const T>, N> rhs,
         SoaBatchView<T, N> solutions
     ) {
         KEISAN_CHECK_SIZE_EQ(matrices.batch_size(), rhs.batch_size(), "keisan: try_solve_batched_soa batch size mismatch");
@@ -1056,8 +1180,8 @@ namespace keisan {
 
     template<std::size_t N, typename T>
     KEISAN_HOST_DEVICE inline void solve_batched_soa(
-        SoaBatchView<const T, N * N> matrices,
-        SoaBatchView<const T, N> rhs,
+        SoaBatchView<std::type_identity_t<const T>, N * N> matrices,
+        SoaBatchView<std::type_identity_t<const T>, N> rhs,
         SoaBatchView<T, N> solutions
     ) {
         const BatchSolveResult res = try_solve_batched_soa<N, T>(matrices, rhs, solutions);
@@ -1200,7 +1324,7 @@ namespace keisan {
 
     template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
     [[nodiscard]] KEISAN_HOST_DEVICE inline BatchSolveResult try_lu_factor_batched_soa(
-        SoaBatchView<const T, N * N> matrices,
+        SoaBatchView<std::type_identity_t<const T>, N * N> matrices,
         SoaBatchView<T, N * N> lu_factors,
         SoaBatchView<PivotIndexT, (N > 1 ? N - 1 : 0)> pivot_indices
     ) {
@@ -1210,6 +1334,15 @@ namespace keisan {
         }
         return detail::try_lu_factor_batched_soa_impl<N, T, PivotIndexT>(
             matrices, lu_factors, pivot_indices, matrices.batch_size());
+    }
+
+    template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
+    [[nodiscard]] KEISAN_HOST_DEVICE inline BatchSolveResult try_lu_factor_batched_soa(
+        SoaBatchView<std::type_identity_t<const T>, N * N> matrices,
+        SoaLuWorkspace<N, T, PivotIndexT>& workspace
+    ) {
+        return try_lu_factor_batched_soa<N, T, PivotIndexT>(
+            matrices, workspace.lu_factors(), workspace.pivot_indices());
     }
 
     template<std::size_t N, typename MatrixPtr, typename LuPtr, typename PivotPtr,
@@ -1276,6 +1409,154 @@ namespace keisan {
         lu_factor_batched_soa<N, T, PivotIndexT>(matrix_soa_ptrs.data(), lu_factors_soa_ptrs.data(), pivot_indices_soa_ptrs.data(), batch_size);
     }
 
+    template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
+    KEISAN_HOST_DEVICE inline void lu_factor_batched_soa(
+        SoaBatchView<std::type_identity_t<const T>, N * N> matrices,
+        SoaBatchView<T, N * N> lu_factors,
+        SoaBatchView<PivotIndexT, (N > 1 ? N - 1 : 0)> pivot_indices
+    ) {
+        static_assert(N >= 1 && N <= 32, "keisan: lu_factor_batched_soa<N> requires 1 <= N <= 32");
+        const BatchSolveResult res = try_lu_factor_batched_soa<N, T, PivotIndexT>(
+            matrices, lu_factors, pivot_indices);
+        if (!res.ok) [[unlikely]] {
+            char msg[96];
+            detail::format_batch_singular_msg(msg, "keisan: singular matrix in lu_factor_batched_soa at batch index ", res.failed_batch_index);
+            KEISAN_THROW_OR_ABORT(std::runtime_error, msg);
+            return;
+        }
+    }
+
+    template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
+    KEISAN_HOST_DEVICE inline void lu_factor_batched_soa(
+        SoaBatchView<std::type_identity_t<const T>, N * N> matrices,
+        SoaLuWorkspace<N, T, PivotIndexT>& workspace
+    ) {
+        lu_factor_batched_soa<N, T, PivotIndexT>(
+            matrices, workspace.lu_factors(), workspace.pivot_indices());
+    }
+
+    namespace detail {
+        template<std::size_t N, typename T, typename PivotIndexT,
+                 typename LuAcc, typename PivAcc, typename RhsAcc, typename SolAcc>
+        KEISAN_HOST_DEVICE inline void lu_solve_batched_soa_impl(
+            const LuAcc& lu_factors_soa_ptrs,
+            const PivAcc& pivot_indices_soa_ptrs,
+            const RhsAcc& rhs_soa_ptrs,
+            const SolAcc& solution_soa_ptrs,
+            std::size_t batch_size
+        ) {
+            static_assert(N >= 1 && N <= 32, "keisan: lu_solve_batched_soa<N> requires 1 <= N <= 32");
+            if (batch_size == 0) return;
+
+            std::size_t simd_end = 0;
+
+            if constexpr (simd::is_supported_v<T>) {
+                using V = simd::SimdVec<T>;
+                using M = typename V::mask_type;
+                constexpr std::size_t W = V::width;
+                const std::size_t num_chunks = batch_size / W;
+                simd_end = num_chunks * W;
+
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+                #pragma omp parallel for schedule(static) if(batch_size >= 256)
+                for (std::ptrdiff_t chunk_s = 0; chunk_s < static_cast<std::ptrdiff_t>(num_chunks); ++chunk_s) {
+                    const std::size_t e = static_cast<std::size_t>(chunk_s) * W;
+#else
+                for (std::size_t chunk_idx = 0; chunk_idx < num_chunks; ++chunk_idx) {
+                    const std::size_t e = chunk_idx * W;
+#endif
+                    V rhs[N];
+                    for (std::size_t r = 0; r < N; ++r) {
+                        rhs[r] = V::loadu(rhs_soa_ptrs[r] + e);
+                    }
+
+                    for (std::size_t i = 0; i + 1 < N; ++i) {
+                        T piv_tmp[W];
+                        for (std::size_t lane = 0; lane < W; ++lane) {
+                            piv_tmp[lane] = static_cast<T>(pivot_indices_soa_ptrs[i][e + lane]);
+                        }
+                        const V piv_v = V::loadu(piv_tmp);
+                        for (std::size_t k = i + 1; k < N; ++k) {
+                            const M do_swap = (piv_v == V(static_cast<T>(k)));
+                            const V bi = rhs[i];
+                            const V bk = rhs[k];
+                            rhs[i] = simd::select(do_swap, bk, bi);
+                            rhs[k] = simd::select(do_swap, bi, bk);
+                        }
+                    }
+
+                    for (std::size_t i = 0; i < N; ++i) {
+                        for (std::size_t k = i + 1; k < N; ++k) {
+                            const V factor = V::loadu(lu_factors_soa_ptrs[k * N + i] + e);
+                            rhs[k] -= factor * rhs[i];
+                        }
+                    }
+
+                    V sol[N];
+                    for (std::size_t idx = N; idx > 0; --idx) {
+                        const std::size_t r = idx - 1;
+                        V acc = rhs[r];
+                        for (std::size_t c = r + 1; c < N; ++c) {
+                            const V u_rc = V::loadu(lu_factors_soa_ptrs[r * N + c] + e);
+                            acc -= u_rc * sol[c];
+                        }
+                        const V inv_diag = V::loadu(lu_factors_soa_ptrs[r * N + r] + e);
+                        sol[r] = acc * inv_diag;
+                    }
+
+                    for (std::size_t r = 0; r < N; ++r) {
+                        sol[r].storeu(solution_soa_ptrs[r] + e);
+                    }
+                }
+            }
+
+            const std::size_t tail_count = batch_size - simd_end;
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            #pragma omp parallel for schedule(static) if(tail_count >= 256)
+            for (std::ptrdiff_t offset_s = 0; offset_s < static_cast<std::ptrdiff_t>(tail_count); ++offset_s) {
+                const std::size_t e = simd_end + static_cast<std::size_t>(offset_s);
+#else
+            (void)tail_count;
+            for (std::size_t e = simd_end; e < batch_size; ++e) {
+#endif
+                T rhs[N];
+                for (std::size_t r = 0; r < N; ++r) {
+                    rhs[r] = rhs_soa_ptrs[r][e];
+                }
+
+                for (std::size_t i = 0; i + 1 < N; ++i) {
+                    const std::size_t p = static_cast<std::size_t>(pivot_indices_soa_ptrs[i][e]);
+                    KEISAN_DEVICE_ASSERT(p >= i && p < N, "keisan: invalid pivot index in lu_solve_batched_soa");
+                    if (p != i) {
+                        const T tmp = rhs[i];
+                        rhs[i] = rhs[p];
+                        rhs[p] = tmp;
+                    }
+                }
+
+                for (std::size_t i = 0; i < N; ++i) {
+                    for (std::size_t k = i + 1; k < N; ++k) {
+                        rhs[k] -= lu_factors_soa_ptrs[k * N + i][e] * rhs[i];
+                    }
+                }
+
+                T sol[N];
+                for (std::size_t idx = N; idx > 0; --idx) {
+                    const std::size_t r = idx - 1;
+                    T acc = rhs[r];
+                    for (std::size_t c = r + 1; c < N; ++c) {
+                        acc -= lu_factors_soa_ptrs[r * N + c][e] * sol[c];
+                    }
+                    sol[r] = acc * lu_factors_soa_ptrs[r * N + r][e];
+                }
+
+                for (std::size_t r = 0; r < N; ++r) {
+                    solution_soa_ptrs[r][e] = sol[r];
+                }
+            }
+        }
+    } // namespace detail
+
     // Solve batched NxN linear systems using pre-factored SoA LU factors and pivot indices.
     template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
     KEISAN_HOST_DEVICE inline void lu_solve_batched_soa(
@@ -1285,115 +1566,34 @@ namespace keisan {
         T* const* solution_soa_ptrs,
         std::size_t batch_size
     ) {
-        static_assert(N >= 1 && N <= 32, "keisan: lu_solve_batched_soa<N> requires 1 <= N <= 32");
-        if (batch_size == 0) return;
+        detail::lu_solve_batched_soa_impl<N, T, PivotIndexT>(
+            lu_factors_soa_ptrs, pivot_indices_soa_ptrs, rhs_soa_ptrs, solution_soa_ptrs, batch_size);
+    }
 
-        std::size_t simd_end = 0;
-
-        if constexpr (simd::is_supported_v<T>) {
-            using V = simd::SimdVec<T>;
-            using M = typename V::mask_type;
-            constexpr std::size_t W = V::width;
-            const std::size_t num_chunks = batch_size / W;
-            simd_end = num_chunks * W;
-
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-            #pragma omp parallel for schedule(static) if(batch_size >= 256)
-            for (std::ptrdiff_t chunk_s = 0; chunk_s < static_cast<std::ptrdiff_t>(num_chunks); ++chunk_s) {
-                const std::size_t e = static_cast<std::size_t>(chunk_s) * W;
-#else
-            for (std::size_t chunk_idx = 0; chunk_idx < num_chunks; ++chunk_idx) {
-                const std::size_t e = chunk_idx * W;
-#endif
-                V rhs[N];
-                for (std::size_t r = 0; r < N; ++r) {
-                    rhs[r] = V::loadu(rhs_soa_ptrs[r] + e);
-                }
-
-                for (std::size_t i = 0; i + 1 < N; ++i) {
-                    T piv_tmp[W];
-                    for (std::size_t lane = 0; lane < W; ++lane) {
-                        piv_tmp[lane] = static_cast<T>(pivot_indices_soa_ptrs[i][e + lane]);
-                    }
-                    const V piv_v = V::loadu(piv_tmp);
-                    for (std::size_t k = i + 1; k < N; ++k) {
-                        const M do_swap = (piv_v == V(static_cast<T>(k)));
-                        const V bi = rhs[i];
-                        const V bk = rhs[k];
-                        rhs[i] = simd::select(do_swap, bk, bi);
-                        rhs[k] = simd::select(do_swap, bi, bk);
-                    }
-                }
-
-                for (std::size_t i = 0; i < N; ++i) {
-                    for (std::size_t k = i + 1; k < N; ++k) {
-                        const V factor = V::loadu(lu_factors_soa_ptrs[k * N + i] + e);
-                        rhs[k] -= factor * rhs[i];
-                    }
-                }
-
-                V sol[N];
-                for (std::size_t idx = N; idx > 0; --idx) {
-                    const std::size_t r = idx - 1;
-                    V acc = rhs[r];
-                    for (std::size_t c = r + 1; c < N; ++c) {
-                        const V u_rc = V::loadu(lu_factors_soa_ptrs[r * N + c] + e);
-                        acc -= u_rc * sol[c];
-                    }
-                    const V inv_diag = V::loadu(lu_factors_soa_ptrs[r * N + r] + e);
-                    sol[r] = acc * inv_diag;
-                }
-
-                for (std::size_t r = 0; r < N; ++r) {
-                    sol[r].storeu(solution_soa_ptrs[r] + e);
-                }
-            }
+    template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
+    KEISAN_HOST_DEVICE inline void lu_solve_batched_soa(
+        SoaBatchView<std::type_identity_t<const T>, N * N> lu_factors,
+        SoaBatchView<PivotIndexT, (N > 1 ? N - 1 : 0)> pivot_indices,
+        SoaBatchView<std::type_identity_t<const T>, N> rhs,
+        SoaBatchView<T, N> solutions
+    ) {
+        KEISAN_CHECK_SIZE_EQ(lu_factors.batch_size(), rhs.batch_size(), "keisan: lu_solve_batched_soa batch size mismatch");
+        KEISAN_CHECK_SIZE_EQ(lu_factors.batch_size(), solutions.batch_size(), "keisan: lu_solve_batched_soa batch size mismatch");
+        if constexpr (N > 1) {
+            KEISAN_CHECK_SIZE_EQ(lu_factors.batch_size(), pivot_indices.batch_size(), "keisan: lu_solve_batched_soa pivot batch size mismatch");
         }
+        detail::lu_solve_batched_soa_impl<N, T, std::remove_const_t<PivotIndexT>>(
+            lu_factors, pivot_indices, rhs, solutions, lu_factors.batch_size());
+    }
 
-        const std::size_t tail_count = batch_size - simd_end;
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-        #pragma omp parallel for schedule(static) if(tail_count >= 256)
-        for (std::ptrdiff_t offset_s = 0; offset_s < static_cast<std::ptrdiff_t>(tail_count); ++offset_s) {
-            const std::size_t e = simd_end + static_cast<std::size_t>(offset_s);
-#else
-        (void)tail_count;
-        for (std::size_t e = simd_end; e < batch_size; ++e) {
-#endif
-            T rhs[N];
-            for (std::size_t r = 0; r < N; ++r) {
-                rhs[r] = rhs_soa_ptrs[r][e];
-            }
-
-            for (std::size_t i = 0; i + 1 < N; ++i) {
-                const std::size_t p = static_cast<std::size_t>(pivot_indices_soa_ptrs[i][e]);
-                KEISAN_DEVICE_ASSERT(p >= i && p < N, "keisan: invalid pivot index in lu_solve_batched_soa");
-                if (p != i) {
-                    const T tmp = rhs[i];
-                    rhs[i] = rhs[p];
-                    rhs[p] = tmp;
-                }
-            }
-
-            for (std::size_t i = 0; i < N; ++i) {
-                for (std::size_t k = i + 1; k < N; ++k) {
-                    rhs[k] -= lu_factors_soa_ptrs[k * N + i][e] * rhs[i];
-                }
-            }
-
-            T sol[N];
-            for (std::size_t idx = N; idx > 0; --idx) {
-                const std::size_t r = idx - 1;
-                T acc = rhs[r];
-                for (std::size_t c = r + 1; c < N; ++c) {
-                    acc -= lu_factors_soa_ptrs[r * N + c][e] * sol[c];
-                }
-                sol[r] = acc * lu_factors_soa_ptrs[r * N + r][e];
-            }
-
-            for (std::size_t r = 0; r < N; ++r) {
-                solution_soa_ptrs[r][e] = sol[r];
-            }
-        }
+    template<std::size_t N, typename T, typename PivotIndexT = std::uint8_t>
+    KEISAN_HOST_DEVICE inline void lu_solve_batched_soa(
+        const SoaLuWorkspace<N, T, PivotIndexT>& workspace,
+        SoaBatchView<std::type_identity_t<const T>, N> rhs,
+        SoaBatchView<T, N> solutions
+    ) {
+        lu_solve_batched_soa<N, T, const PivotIndexT>(
+            workspace.lu_factors(), workspace.pivot_indices(), rhs, solutions);
     }
 
     template<std::size_t N, typename LuPtr, typename PivotPtr, typename RhsPtr, typename SolutionPtr,
