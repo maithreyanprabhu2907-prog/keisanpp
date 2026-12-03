@@ -1,12 +1,8 @@
-#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 11)
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-#endif
-
 #include <keisan/keisan.hpp>
+#include "test_harness.hpp"
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -14,7 +10,6 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
-#include <new>
 #include <numeric>
 #include <random>
 #include <span>
@@ -25,143 +20,6 @@
 #if defined(_OPENMP)
 #include <omp.h>
 #endif
-
-#undef assert
-#define TEST_ASSERT(expr)                                                                 \
-    do {                                                                                  \
-        if (!(expr)) {                                                                    \
-            std::cerr << "[FAIL] " << #expr << " at " << __FILE__ << ":" << __LINE__      \
-                      << "\n";                                                            \
-            std::abort();                                                                 \
-        }                                                                                 \
-    } while (false)
-
-namespace {
-
-std::atomic<bool> g_track_allocs{false};
-std::atomic<std::size_t> g_alloc_count{0};
-
-struct ZeroMallocGuard {
-    const char* name;
-    std::size_t start;
-
-    explicit ZeroMallocGuard(const char* n) noexcept
-        : name(n), start(g_alloc_count.load(std::memory_order_acquire)) {
-        g_track_allocs.store(true, std::memory_order_release);
-    }
-
-    ~ZeroMallocGuard() {
-        g_track_allocs.store(false, std::memory_order_release);
-        const std::size_t delta = g_alloc_count.load(std::memory_order_acquire) - start;
-        if (delta != 0) {
-            std::cerr << "[FAIL] ZeroMallocGuard(" << name << "): expected 0 mallocs, got "
-                      << delta << "\n";
-            std::abort();
-        }
-    }
-};
-
-inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
-    const std::size_t bytes = size == 0 ? 1 : size;
-#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
-    return _aligned_malloc(bytes, align);
-#else
-    void* p = nullptr;
-    const std::size_t a = align < sizeof(void*) ? sizeof(void*) : align;
-    if (posix_memalign(&p, a, bytes) != 0) {
-        return nullptr;
-    }
-    return p;
-#endif
-}
-
-inline void free_aligned_impl(void* ptr) noexcept {
-    if (!ptr) return;
-#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
-    _aligned_free(ptr);
-#else
-    std::free(ptr);
-#endif
-}
-
-} // namespace
-
-void* operator new(std::size_t size) {
-    if (g_track_allocs.load(std::memory_order_relaxed)) {
-        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
-    }
-    void* p = std::malloc(size == 0 ? 1 : size);
-    if (!p) {
-#if defined(KEISAN_NO_EXCEPTIONS) || (defined(__clang__) && !__has_feature(cxx_exceptions)) || (defined(__GNUC__) && !defined(__EXCEPTIONS))
-        std::abort();
-#else
-        throw std::bad_alloc{};
-#endif
-    }
-    return p;
-}
-
-void* operator new[](std::size_t size) {
-    return ::operator new(size);
-}
-
-void* operator new(std::size_t size, std::align_val_t al) {
-    if (g_track_allocs.load(std::memory_order_relaxed)) {
-        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
-    }
-    void* p = alloc_aligned_impl(size, static_cast<std::size_t>(al));
-    if (!p) {
-#if defined(KEISAN_NO_EXCEPTIONS) || (defined(__clang__) && !__has_feature(cxx_exceptions)) || (defined(__GNUC__) && !defined(__EXCEPTIONS))
-        std::abort();
-#else
-        throw std::bad_alloc{};
-#endif
-    }
-    return p;
-}
-
-void* operator new[](std::size_t size, std::align_val_t al) {
-    return ::operator new(size, al);
-}
-
-void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
-    if (g_track_allocs.load(std::memory_order_relaxed)) {
-        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
-    }
-    return alloc_aligned_impl(size, static_cast<std::size_t>(al));
-}
-
-void operator delete(void* ptr) noexcept {
-    std::free(ptr);
-}
-
-void operator delete(void* ptr, std::size_t) noexcept {
-    std::free(ptr);
-}
-
-void operator delete[](void* ptr) noexcept {
-    std::free(ptr);
-}
-
-void operator delete[](void* ptr, std::size_t) noexcept {
-    std::free(ptr);
-}
-
-void operator delete(void* ptr, std::align_val_t) noexcept {
-    free_aligned_impl(ptr);
-}
-
-void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept {
-    free_aligned_impl(ptr);
-}
-
-void operator delete[](void* ptr, std::align_val_t) noexcept {
-    free_aligned_impl(ptr);
-}
-
-void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept {
-    free_aligned_impl(ptr);
-}
 
 namespace {
 

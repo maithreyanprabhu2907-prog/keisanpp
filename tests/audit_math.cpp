@@ -1,21 +1,13 @@
 #include <keisan/keisan.hpp>
+#include "test_harness.hpp"
 #include <iostream>
 #include <vector>
 #include <span>
 #include <array>
 #include <cmath>
-#include <cassert>
 #include <iomanip>
 #include <numeric>
 #include <random>
-
-#define AUDIT_ASSERT(cond, msg) \
-    do { \
-        if (!(cond)) { \
-            std::cerr << "FAILED: " << msg << " at " << __FILE__ << ":" << __LINE__ << std::endl; \
-            std::exit(1); \
-        } \
-    } while (false)
 
 void audit_contract_axis() {
     std::cout << "[AUDIT] 1. Testing contract_axis..." << std::endl;
@@ -64,7 +56,10 @@ void audit_contract_axis() {
             }
 
             std::vector<double> out_test(total, 0.0);
-            contract_axis<Axis::X>(D.data(), in.data(), out_test.data(), nx, ny, nz);
+            {
+                ZeroMallocGuard guard("audit_contract_axis::X");
+                contract_axis<Axis::X>(D.data(), in.data(), out_test.data(), nx, ny, nz);
+            }
 
             for (std::size_t i = 0; i < total; ++i) {
                 AUDIT_ASSERT(std::abs(out_test[i] - out_ref[i]) < 1e-12, "Axis 0 mismatch");
@@ -72,7 +67,10 @@ void audit_contract_axis() {
 
             // Test aliased in-place
             std::vector<double> in_out = in;
-            contract_axis<Axis::X>(D.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            {
+                ZeroMallocGuard guard("audit_contract_axis::X_aliased");
+                contract_axis<Axis::X>(D.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            }
             for (std::size_t i = 0; i < total; ++i) {
                 AUDIT_ASSERT(std::abs(in_out[i] - out_ref[i]) < 1e-12, "Axis 0 aliased mismatch");
             }
@@ -102,7 +100,10 @@ void audit_contract_axis() {
             }
 
             std::vector<double> out_test(total, 0.0);
-            contract_axis<Axis::Y>(D.data(), in.data(), out_test.data(), nx, ny, nz);
+            {
+                ZeroMallocGuard guard("audit_contract_axis::Y");
+                contract_axis<Axis::Y>(D.data(), in.data(), out_test.data(), nx, ny, nz);
+            }
 
             for (std::size_t i = 0; i < total; ++i) {
                 AUDIT_ASSERT(std::abs(out_test[i] - out_ref[i]) < 1e-12, "Axis 1 mismatch");
@@ -110,7 +111,10 @@ void audit_contract_axis() {
 
             // Test aliased in-place
             std::vector<double> in_out = in;
-            contract_axis<Axis::Y>(D.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            {
+                ZeroMallocGuard guard("audit_contract_axis::Y_aliased");
+                contract_axis<Axis::Y>(D.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            }
             for (std::size_t i = 0; i < total; ++i) {
                 AUDIT_ASSERT(std::abs(in_out[i] - out_ref[i]) < 1e-12, "Axis 1 aliased mismatch");
             }
@@ -140,7 +144,10 @@ void audit_contract_axis() {
             }
 
             std::vector<double> out_test(total, 0.0);
-            contract_axis<Axis::Z>(D.data(), in.data(), out_test.data(), nx, ny, nz);
+            {
+                ZeroMallocGuard guard("audit_contract_axis::Z");
+                contract_axis<Axis::Z>(D.data(), in.data(), out_test.data(), nx, ny, nz);
+            }
 
             for (std::size_t i = 0; i < total; ++i) {
                 AUDIT_ASSERT(std::abs(out_test[i] - out_ref[i]) < 1e-12, "Axis 2 mismatch");
@@ -148,7 +155,10 @@ void audit_contract_axis() {
 
             // Test aliased in-place
             std::vector<double> in_out = in;
-            contract_axis<Axis::Z>(D.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            {
+                ZeroMallocGuard guard("audit_contract_axis::Z_aliased");
+                contract_axis<Axis::Z>(D.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            }
             for (std::size_t i = 0; i < total; ++i) {
                 AUDIT_ASSERT(std::abs(in_out[i] - out_ref[i]) < 1e-12, "Axis 2 aliased mismatch");
             }
@@ -221,7 +231,10 @@ void audit_matvec() {
             y_ref[r] = sum;
         }
 
-        matvec(A.data(), x.data(), y_test.data(), rows, cols);
+        {
+            ZeroMallocGuard guard("audit_matvec");
+            matvec(A.data(), x.data(), y_test.data(), rows, cols);
+        }
         for (std::size_t r = 0; r < rows; ++r) {
             AUDIT_ASSERT(std::abs(y_test[r] - y_ref[r]) < 1e-12, "matvec value mismatch");
         }
@@ -229,7 +242,10 @@ void audit_matvec() {
         // Aliased test for square matrices
         if (rows == cols) {
             std::vector<double> x_aliased = x;
-            matvec(A.data(), x_aliased.data(), x_aliased.data(), rows, cols);
+            {
+                ZeroMallocGuard guard("audit_matvec_aliased");
+                matvec(A.data(), x_aliased.data(), x_aliased.data(), rows, cols);
+            }
             for (std::size_t r = 0; r < rows; ++r) {
                 AUDIT_ASSERT(std::abs(x_aliased[r] - y_ref[r]) < 1e-12, "matvec aliased mismatch");
             }
@@ -249,14 +265,20 @@ void audit_matvec() {
             yt_ref[c] = sum;
         }
 
-        matvec_transposed(A.data(), xt.data(), yt_test.data(), rows, cols);
+        {
+            ZeroMallocGuard guard("audit_matvec_transposed");
+            matvec_transposed(A.data(), xt.data(), yt_test.data(), rows, cols);
+        }
         for (std::size_t c = 0; c < cols; ++c) {
             AUDIT_ASSERT(std::abs(yt_test[c] - yt_ref[c]) < 1e-12, "matvec_transposed value mismatch");
         }
 
         if (rows == cols) {
             std::vector<double> xt_aliased = xt;
-            matvec_transposed(A.data(), xt_aliased.data(), xt_aliased.data(), rows, cols);
+            {
+                ZeroMallocGuard guard("audit_matvec_transposed_aliased");
+                matvec_transposed(A.data(), xt_aliased.data(), xt_aliased.data(), rows, cols);
+            }
             for (std::size_t c = 0; c < cols; ++c) {
                 AUDIT_ASSERT(std::abs(xt_aliased[c] - yt_ref[c]) < 1e-12, "matvec_transposed aliased mismatch");
             }
@@ -274,7 +296,10 @@ void audit_matvec() {
             for (std::size_t c = 0; c < N; ++c) sum += A[r * N + c] * x[c];
             y_ref[r] = sum;
         }
-        matvec_static<M, N>(A, x, y);
+        {
+            ZeroMallocGuard guard("audit_matvec_static");
+            matvec_static<M, N>(A, x, y);
+        }
         for (std::size_t r = 0; r < M; ++r) AUDIT_ASSERT(std::abs(y[r] - y_ref[r]) < 1e-12, "matvec_static mismatch");
 
         // Fixed square aliased
@@ -287,7 +312,10 @@ void audit_matvec() {
             for (std::size_t c = 0; c < M; ++c) sum += Asq[r * M + c] * x_alias[c];
             ref_alias[r] = sum;
         }
-        matvec_static<M, M>(Asq, x_alias, x_alias);
+        {
+            ZeroMallocGuard guard("audit_matvec_static_aliased");
+            matvec_static<M, M>(Asq, x_alias, x_alias);
+        }
         for (std::size_t r = 0; r < M; ++r) AUDIT_ASSERT(std::abs(x_alias[r] - ref_alias[r]) < 1e-12, "matvec_static aliased mismatch");
     }
 
@@ -357,7 +385,10 @@ void audit_solve_4x4() {
         b_soa_storage[r][2] = b2[r];
     }
 
-    solve_batched_soa<4>(A_ptrs.data(), b_ptrs.data(), x_ptrs.data(), num_elements);
+    {
+        ZeroMallocGuard guard("audit_solve_4x4");
+        solve_batched_soa<4>(A_ptrs.data(), b_ptrs.data(), x_ptrs.data(), num_elements);
+    }
 
     // Verify Element 0: x = [1, 1, 1, 1]
     for (int r = 0; r < 4; ++r) {
@@ -411,11 +442,19 @@ void audit_sum_dot_repro() {
     std::vector<std::size_t> sizes = {0, 1, 2, 511, 512, 513, 1023, 1024, 1025, 2048, 5000};
     for (auto n : sizes) {
         std::vector<double> v(n, 1.0);
-        double s = sum_reproducible(v);
+        double s = 0.0;
+        {
+            ZeroMallocGuard guard("audit_sum_reproducible");
+            s = sum_reproducible(v);
+        }
         AUDIT_ASSERT(std::abs(s - static_cast<double>(n)) < 1e-12, "sum_reproducible size test failed");
 
         std::vector<double> u(n, 2.0);
-        double d = dot_reproducible(u, v);
+        double d = 0.0;
+        {
+            ZeroMallocGuard guard("audit_dot_reproducible");
+            d = dot_reproducible(u, v);
+        }
         AUDIT_ASSERT(std::abs(d - 2.0 * static_cast<double>(n)) < 1e-12, "dot_reproducible size test failed");
     }
 
@@ -480,25 +519,28 @@ void audit_workspace_arena() {
 
     // Multiple allocations of irregular byte sizes
     std::vector<std::size_t> counts = {1, 3, 7, 15, 64, 127, 33};
-    for (auto c : counts) {
-        auto span_double = arena.allocate<double>(c);
-        uintptr_t addr = reinterpret_cast<uintptr_t>(span_double.data());
-        AUDIT_ASSERT(addr % 64 == 0, "Span not 64-byte aligned");
-        AUDIT_ASSERT(span_double.size() == c, "Span size mismatch");
+    {
+        ZeroMallocGuard guard("audit_workspace_arena");
+        for (auto c : counts) {
+            auto span_double = arena.allocate<double>(c);
+            uintptr_t addr = reinterpret_cast<uintptr_t>(span_double.data());
+            AUDIT_ASSERT(addr % 64 == 0, "Span not 64-byte aligned");
+            AUDIT_ASSERT(span_double.size() == c, "Span size mismatch");
 
-        // Write and read
-        for (std::size_t i = 0; i < c; ++i) span_double[i] = static_cast<double>(i + 1);
-        for (std::size_t i = 0; i < c; ++i) AUDIT_ASSERT(span_double[i] == static_cast<double>(i + 1), "Value corrupted");
+            // Write and read
+            for (std::size_t i = 0; i < c; ++i) span_double[i] = static_cast<double>(i + 1);
+            for (std::size_t i = 0; i < c; ++i) AUDIT_ASSERT(span_double[i] == static_cast<double>(i + 1), "Value corrupted");
+        }
+
+        // Check allocated bytes calculation
+        AUDIT_ASSERT(arena.allocated_bytes() > 0, "Allocated bytes not updated");
+
+        // Reset test
+        arena.reset();
+        AUDIT_ASSERT(arena.allocated_bytes() == 0, "Reset did not reset offset");
+        auto first = arena.allocate<float>(10);
+        AUDIT_ASSERT(reinterpret_cast<uintptr_t>(first.data()) % 64 == 0, "Post-reset alignment failed");
     }
-
-    // Check allocated bytes calculation
-    AUDIT_ASSERT(arena.allocated_bytes() > 0, "Allocated bytes not updated");
-
-    // Reset test
-    arena.reset();
-    AUDIT_ASSERT(arena.allocated_bytes() == 0, "Reset did not reset offset");
-    auto first = arena.allocate<float>(10);
-    AUDIT_ASSERT(reinterpret_cast<uintptr_t>(first.data()) % 64 == 0, "Post-reset alignment failed");
 
 #if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     // Capacity overflow test
@@ -548,11 +590,17 @@ void audit_primitives() {
     // broadcast_multiply
     {
         std::vector<double> v = {1.0, 2.0, 3.0, 4.0};
-        broadcast_multiply(v.data(), v.size(), 2.5);
+        {
+            ZeroMallocGuard guard("audit_broadcast_multiply");
+            broadcast_multiply(v.data(), v.size(), 2.5);
+        }
         AUDIT_ASSERT(v[0] == 2.5 && v[1] == 5.0 && v[2] == 7.5 && v[3] == 10.0, "broadcast_multiply raw failed");
 
         std::span<double> sp(v);
-        broadcast_multiply(sp, 2.0);
+        {
+            ZeroMallocGuard guard("audit_broadcast_multiply_span");
+            broadcast_multiply(sp, 2.0);
+        }
         AUDIT_ASSERT(v[0] == 5.0 && v[1] == 10.0 && v[2] == 15.0 && v[3] == 20.0, "broadcast_multiply span failed");
     }
 
@@ -562,7 +610,10 @@ void audit_primitives() {
         std::vector<int> indices = {4, 1, 3, 1, 0};
         std::vector<double> dst(5, 0.0);
 
-        gather(dst.data(), src.data(), indices.data(), 5);
+        {
+            ZeroMallocGuard guard("audit_gather");
+            gather(dst.data(), src.data(), indices.data(), 5);
+        }
         AUDIT_ASSERT(dst[0] == 500.0, "gather[0] failed");
         AUDIT_ASSERT(dst[1] == 200.0, "gather[1] failed");
         AUDIT_ASSERT(dst[2] == 400.0, "gather[2] failed");
@@ -571,7 +622,10 @@ void audit_primitives() {
 
         // span gather
         std::vector<double> dst2(5, 0.0);
-        gather(std::span(dst2), std::span<const double>(src), std::span<const int>(indices));
+        {
+            ZeroMallocGuard guard("audit_gather_span");
+            gather(std::span(dst2), std::span<const double>(src), std::span<const int>(indices));
+        }
         for (int i = 0; i < 5; ++i) AUDIT_ASSERT(dst[i] == dst2[i], "span gather mismatch");
     }
 
@@ -581,7 +635,10 @@ void audit_primitives() {
         std::vector<int> indices = {1, 0, 1, 2, 1}; // repeated index 1 three times
         std::vector<double> src = {10.0, 5.0, 20.0, 3.0, 2.0};
 
-        scatter_add(dst.data(), src.data(), indices.data(), 5);
+        {
+            ZeroMallocGuard guard("audit_scatter_add");
+            scatter_add(dst.data(), src.data(), indices.data(), 5);
+        }
         // dst[0] = 5.0
         // dst[1] = 10.0 + 20.0 + 2.0 = 32.0
         // dst[2] = 3.0
@@ -591,7 +648,10 @@ void audit_primitives() {
 
         // span scatter_add
         std::vector<double> dst2 = {1.0, 2.0, 3.0};
-        scatter_add(std::span(dst2), std::span<const double>(src), std::span<const int>(indices));
+        {
+            ZeroMallocGuard guard("audit_scatter_add_span");
+            scatter_add(std::span(dst2), std::span<const double>(src), std::span<const int>(indices));
+        }
         AUDIT_ASSERT(dst2[0] == 6.0, "span scatter_add[0] failed");
         AUDIT_ASSERT(dst2[1] == 34.0, "span scatter_add[1] failed");
         AUDIT_ASSERT(dst2[2] == 6.0, "span scatter_add[2] failed");
