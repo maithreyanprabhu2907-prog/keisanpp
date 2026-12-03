@@ -16,6 +16,7 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -426,15 +427,471 @@ namespace keisan {
         aligned_vector<T> inv_diag_;
     };
 
+    template<typename T, typename IndexT = std::size_t>
+    class BlockJacobiPreconditioner {
+    public:
+        using value_type = T;
+        using index_type = IndexT;
+        using size_type = std::size_t;
+
+        BlockJacobiPreconditioner() noexcept = default;
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        BlockJacobiPreconditioner(CsrMatrixView<MatT, IndexT> A, std::size_t block_size) {
+            setup(A, block_size);
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        BlockJacobiPreconditioner(const CsrMatrix<MatT, IndexT>& A, std::size_t block_size) {
+            setup(A.view(), block_size);
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void setup(CsrMatrixView<MatT, IndexT> A, std::size_t block_size) {
+            KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: BlockJacobiPreconditioner requires a square matrix");
+            if (block_size == 0) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: BlockJacobiPreconditioner block_size must be >= 1");
+            }
+            const std::size_t n = A.rows();
+            if (n % block_size != 0) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: BlockJacobiPreconditioner matrix size must be divisible by block_size");
+            }
+
+            n_ = n;
+            block_size_ = block_size;
+            num_blocks_ = n / block_size;
+            inv_blocks_.assign(num_blocks_ * block_size * block_size, T{0});
+            if (n == 0) return;
+
+            const IndexT* KEISAN_RESTRICT row_ptr = A.row_ptr();
+            const IndexT* KEISAN_RESTRICT col_idx = A.col_idx();
+            const MatT* KEISAN_RESTRICT vals = A.values();
+
+            aligned_vector<T> work(block_size * block_size, T{0});
+            const std::size_t bs = block_size;
+            using RealT = real_of_t<T>;
+
+            auto set_identity = [&](T* blk) noexcept {
+                std::fill_n(blk, bs * bs, T{0});
+                for (std::size_t i = 0; i < bs; ++i) {
+                    blk[i * bs + i] = T{1};
+                }
+            };
+
+            for (std::size_t b = 0; b < num_blocks_; ++b) {
+                const std::size_t row_base = b * bs;
+                T* inv_blk = inv_blocks_.data() + b * bs * bs;
+                std::fill_n(work.data(), bs * bs, T{0});
+                set_identity(inv_blk);
+
+                for (std::size_t r = 0; r < bs; ++r) {
+                    const std::size_t global_r = row_base + r;
+                    const std::size_t r_start = static_cast<std::size_t>(row_ptr[global_r]);
+                    const std::size_t r_end = static_cast<std::size_t>(row_ptr[global_r + 1]);
+                    for (std::size_t k = r_start; k < r_end; ++k) {
+                        const std::size_t global_c = static_cast<std::size_t>(col_idx[k]);
+                        if (global_c >= row_base && global_c < row_base + bs) {
+                            work[r * bs + (global_c - row_base)] += static_cast<T>(vals[k]);
+                        }
+                    }
+                }
+
+                // Gauss-Jordan inversion with partial pivoting
+                bool singular = false;
+                for (std::size_t col = 0; col < bs; ++col) {
+                    std::size_t piv = col;
+                    RealT best = std::abs(work[col * bs + col]);
+                    for (std::size_t r = col + 1; r < bs; ++r) {
+                        const RealT cand = std::abs(work[r * bs + col]);
+                        if (cand > best) {
+                            best = cand;
+                            piv = r;
+                        }
+                    }
+                    if (!(best > RealT{0}) || !std::isfinite(best)) {
+                        singular = true;
+                        break;
+                    }
+                    if (piv != col) {
+                        for (std::size_t c = 0; c < bs; ++c) {
+                            std::swap(work[col * bs + c], work[piv * bs + c]);
+                            std::swap(inv_blk[col * bs + c], inv_blk[piv * bs + c]);
+                        }
+                    }
+                    const T inv_piv = T{1} / work[col * bs + col];
+                    for (std::size_t c = 0; c < bs; ++c) {
+                        work[col * bs + c] *= inv_piv;
+                        inv_blk[col * bs + c] *= inv_piv;
+                    }
+                    for (std::size_t r = 0; r < bs; ++r) {
+                        if (r == col) continue;
+                        const T factor = work[r * bs + col];
+                        if (factor == T{0}) continue;
+                        for (std::size_t c = 0; c < bs; ++c) {
+                            work[r * bs + c] -= factor * work[col * bs + c];
+                            inv_blk[r * bs + c] -= factor * inv_blk[col * bs + c];
+                        }
+                    }
+                }
+                if (singular) {
+                    set_identity(inv_blk);
+                }
+            }
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void setup(const CsrMatrix<MatT, IndexT>& A, std::size_t block_size) {
+            setup(A.view(), block_size);
+        }
+
+        template<typename VecInT, typename VecOutT>
+            requires (!std::is_const_v<VecOutT>)
+        void apply(std::span<VecInT> in, std::span<VecOutT> out) const {
+            KEISAN_CHECK_SIZE_EQ(in.size(), n_, "keisan: BlockJacobiPreconditioner::apply input size mismatch");
+            KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: BlockJacobiPreconditioner::apply output size mismatch");
+            if (n_ == 0) return;
+
+            const VecInT* KEISAN_RESTRICT x = in.data();
+            VecOutT* KEISAN_RESTRICT y = out.data();
+            const T* KEISAN_RESTRICT blks = inv_blocks_.data();
+            const std::size_t bs = block_size_;
+
+#if !defined(KEISAN_NO_CHECKS)
+            if (bs > 1 && detail::memory_ranges_overlap(x, n_ * sizeof(VecInT), y, n_ * sizeof(VecOutT))) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: BlockJacobiPreconditioner::apply input and output must not alias");
+            }
+#endif
+
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            #pragma omp parallel for schedule(static) if(num_blocks_ >= 1024)
+            for (std::ptrdiff_t b_signed = 0; b_signed < static_cast<std::ptrdiff_t>(num_blocks_); ++b_signed) {
+                const std::size_t b = static_cast<std::size_t>(b_signed);
+                const std::size_t base = b * bs;
+                const T* KEISAN_RESTRICT blk = blks + b * bs * bs;
+                for (std::size_t r = 0; r < bs; ++r) {
+                    VecOutT sum{0};
+                    const T* KEISAN_RESTRICT row = blk + r * bs;
+                    for (std::size_t c = 0; c < bs; ++c) {
+                        sum += static_cast<VecOutT>(row[c]) * static_cast<VecOutT>(x[base + c]);
+                    }
+                    y[base + r] = sum;
+                }
+            }
+#else
+            for (std::size_t b = 0; b < num_blocks_; ++b) {
+                const std::size_t base = b * bs;
+                const T* KEISAN_RESTRICT blk = blks + b * bs * bs;
+                for (std::size_t r = 0; r < bs; ++r) {
+                    VecOutT sum{0};
+                    const T* KEISAN_RESTRICT row = blk + r * bs;
+                    for (std::size_t c = 0; c < bs; ++c) {
+                        sum += static_cast<VecOutT>(row[c]) * static_cast<VecOutT>(x[base + c]);
+                    }
+                    y[base + r] = sum;
+                }
+            }
+#endif
+        }
+
+        template<typename VecInT, typename VecOutT>
+            requires (!std::is_const_v<VecOutT>)
+        void operator()(std::span<VecInT> in, std::span<VecOutT> out) const {
+            apply(in, out);
+        }
+
+        [[nodiscard]] std::size_t size() const noexcept { return n_; }
+        [[nodiscard]] std::size_t block_size() const noexcept { return block_size_; }
+        [[nodiscard]] std::size_t num_blocks() const noexcept { return num_blocks_; }
+        [[nodiscard]] const aligned_vector<T>& inv_blocks() const noexcept { return inv_blocks_; }
+        [[nodiscard]] std::span<const T> inv_blocks_span() const noexcept {
+            return std::span<const T>(inv_blocks_.data(), inv_blocks_.size());
+        }
+
+    private:
+        std::size_t n_ = 0;
+        std::size_t block_size_ = 0;
+        std::size_t num_blocks_ = 0;
+        aligned_vector<T> inv_blocks_;
+    };
+
+    template<typename T, typename IndexT = std::size_t>
+    class Ilu0Preconditioner {
+    public:
+        using value_type = T;
+        using index_type = IndexT;
+        using size_type = std::size_t;
+
+        Ilu0Preconditioner() noexcept = default;
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        explicit Ilu0Preconditioner(CsrMatrixView<MatT, IndexT> A) {
+            setup(A);
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        explicit Ilu0Preconditioner(const CsrMatrix<MatT, IndexT>& A) {
+            setup(A.view());
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void analyze(CsrMatrixView<MatT, IndexT> A) {
+            KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: Ilu0Preconditioner requires a square matrix");
+            const std::size_t n = A.rows();
+            n_ = n;
+            expected_a_nnz_ = A.nnz();
+            row_ptr_.assign(n + 1, IndexT{0});
+            col_idx_.clear();
+            diag_idx_.assign(n, IndexT{0});
+            a_to_lu_.assign(expected_a_nnz_, IndexT{0});
+            col_marker_.assign(n, kInvalidIndex);
+            lu_vals_.clear();
+            if (n == 0) {
+                analyzed_ = true;
+                return;
+            }
+
+            const IndexT* a_row_ptr = A.row_ptr();
+            const IndexT* a_col_idx = A.col_idx();
+            col_idx_.reserve(expected_a_nnz_ + n);
+
+            for (std::size_t r = 0; r < n; ++r) {
+                const std::size_t r_start = static_cast<std::size_t>(a_row_ptr[r]);
+                const std::size_t r_end = static_cast<std::size_t>(a_row_ptr[r + 1]);
+                const std::size_t lu_row_start = col_idx_.size();
+                row_ptr_[r] = static_cast<IndexT>(lu_row_start);
+
+                bool has_diag = false;
+                for (std::size_t k = r_start; k < r_end; ++k) {
+                    const std::size_t c = static_cast<std::size_t>(a_col_idx[k]);
+                    if (c >= n) {
+                        KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: Ilu0Preconditioner column index out of range");
+                    }
+                    if (col_marker_[c] == kInvalidIndex) {
+                        col_marker_[c] = IndexT{1};
+                        col_idx_.push_back(static_cast<IndexT>(c));
+                        if (c == r) has_diag = true;
+                    }
+                }
+                if (!has_diag) {
+                    col_idx_.push_back(static_cast<IndexT>(r));
+                }
+
+                const std::size_t lu_row_end = col_idx_.size();
+                std::sort(
+                    col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_start),
+                    col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_end)
+                );
+
+                // Reset markers for row r
+                for (std::size_t k = r_start; k < r_end; ++k) {
+                    col_marker_[static_cast<std::size_t>(a_col_idx[k])] = kInvalidIndex;
+                }
+
+                auto row_begin_it = col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_start);
+                auto row_end_it = col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_end);
+                auto diag_it = std::lower_bound(row_begin_it, row_end_it, static_cast<IndexT>(r));
+                diag_idx_[r] = static_cast<IndexT>(static_cast<std::size_t>(diag_it - col_idx_.begin()));
+
+                for (std::size_t k = r_start; k < r_end; ++k) {
+                    auto it = std::lower_bound(row_begin_it, row_end_it, a_col_idx[k]);
+                    a_to_lu_[k] = static_cast<IndexT>(static_cast<std::size_t>(it - col_idx_.begin()));
+                }
+            }
+            row_ptr_[n] = static_cast<IndexT>(col_idx_.size());
+            lu_vals_.assign(col_idx_.size(), T{0});
+            analyzed_ = true;
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void analyze(const CsrMatrix<MatT, IndexT>& A) {
+            analyze(A.view());
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void factorize(CsrMatrixView<MatT, IndexT> A) {
+            if (!analyzed_) {
+                KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: Ilu0Preconditioner::factorize called before analyze");
+            }
+            KEISAN_CHECK_SIZE_EQ(A.rows(), n_, "keisan: Ilu0Preconditioner::factorize matrix rows mismatch");
+            KEISAN_CHECK_SIZE_EQ(A.cols(), n_, "keisan: Ilu0Preconditioner::factorize matrix cols mismatch");
+            KEISAN_CHECK_SIZE_EQ(A.nnz(), expected_a_nnz_, "keisan: Ilu0Preconditioner::factorize matrix nnz mismatch");
+            if (n_ == 0) return;
+
+            std::fill_n(lu_vals_.data(), lu_vals_.size(), T{0});
+            const MatT* KEISAN_RESTRICT a_vals = A.values();
+            const IndexT* KEISAN_RESTRICT map = a_to_lu_.data();
+            T* KEISAN_RESTRICT lu = lu_vals_.data();
+            for (std::size_t k = 0; k < expected_a_nnz_; ++k) {
+                lu[static_cast<std::size_t>(map[k])] += static_cast<T>(a_vals[k]);
+            }
+
+            const IndexT* KEISAN_RESTRICT rptr = row_ptr_.data();
+            const IndexT* KEISAN_RESTRICT cidx = col_idx_.data();
+            const IndexT* KEISAN_RESTRICT didx = diag_idx_.data();
+            IndexT* KEISAN_RESTRICT marker = col_marker_.data();
+
+            for (std::size_t i = 0; i < n_; ++i) {
+                const std::size_t row_start = static_cast<std::size_t>(rptr[i]);
+                const std::size_t row_end = static_cast<std::size_t>(rptr[i + 1]);
+                const std::size_t diag_i = static_cast<std::size_t>(didx[i]);
+
+                for (std::size_t p = row_start; p < row_end; ++p) {
+                    marker[static_cast<std::size_t>(cidx[p])] = static_cast<IndexT>(p);
+                }
+
+                for (std::size_t p = row_start; p < diag_i; ++p) {
+                    const std::size_t k = static_cast<std::size_t>(cidx[p]);
+                    const std::size_t k_diag = static_cast<std::size_t>(didx[k]);
+                    const T u_kk = lu[k_diag];
+                    if (u_kk == T{0}) {
+                        lu[p] = T{0};
+                        continue;
+                    }
+                    const T l_ik = lu[p] / u_kk;
+                    lu[p] = l_ik;
+
+                    const std::size_t k_end = static_cast<std::size_t>(rptr[k + 1]);
+                    for (std::size_t q = k_diag + 1; q < k_end; ++q) {
+                        const IndexT pos_ij = marker[static_cast<std::size_t>(cidx[q])];
+                        if (pos_ij != kInvalidIndex) {
+                            lu[static_cast<std::size_t>(pos_ij)] -= l_ik * lu[q];
+                        }
+                    }
+                }
+
+                for (std::size_t p = row_start; p < row_end; ++p) {
+                    marker[static_cast<std::size_t>(cidx[p])] = kInvalidIndex;
+                }
+
+                if (lu[diag_i] == T{0}) {
+                    lu[diag_i] = T{1};
+                }
+            }
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void factorize(const CsrMatrix<MatT, IndexT>& A) {
+            factorize(A.view());
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void update(CsrMatrixView<MatT, IndexT> A) {
+            factorize(A);
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void update(const CsrMatrix<MatT, IndexT>& A) {
+            factorize(A.view());
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void setup(CsrMatrixView<MatT, IndexT> A) {
+            analyze(A);
+            factorize(A);
+        }
+
+        template<typename MatT>
+            requires std::is_convertible_v<std::remove_const_t<MatT>, T>
+        void setup(const CsrMatrix<MatT, IndexT>& A) {
+            setup(A.view());
+        }
+
+        template<typename VecInT, typename VecOutT>
+            requires (!std::is_const_v<VecOutT>)
+        void apply(std::span<VecInT> in, std::span<VecOutT> out) const {
+            KEISAN_CHECK_SIZE_EQ(in.size(), n_, "keisan: Ilu0Preconditioner::apply input size mismatch");
+            KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: Ilu0Preconditioner::apply output size mismatch");
+            if (n_ == 0) return;
+
+            const VecInT* x = in.data();
+            VecOutT* y = out.data();
+            const IndexT* KEISAN_RESTRICT rptr = row_ptr_.data();
+            const IndexT* KEISAN_RESTRICT cidx = col_idx_.data();
+            const IndexT* KEISAN_RESTRICT didx = diag_idx_.data();
+            const T* KEISAN_RESTRICT lu = lu_vals_.data();
+
+            // Forward substitution: L * y = x (unit diagonal on L)
+            for (std::size_t i = 0; i < n_; ++i) {
+                const std::size_t row_start = static_cast<std::size_t>(rptr[i]);
+                const std::size_t diag_i = static_cast<std::size_t>(didx[i]);
+                VecOutT sum = static_cast<VecOutT>(x[i]);
+                for (std::size_t p = row_start; p < diag_i; ++p) {
+                    sum -= static_cast<VecOutT>(lu[p]) * y[static_cast<std::size_t>(cidx[p])];
+                }
+                y[i] = sum;
+            }
+
+            // Backward substitution: U * out = y
+            for (std::size_t i = n_; i-- > 0;) {
+                const std::size_t diag_i = static_cast<std::size_t>(didx[i]);
+                const std::size_t row_end = static_cast<std::size_t>(rptr[i + 1]);
+                VecOutT sum = y[i];
+                for (std::size_t p = diag_i + 1; p < row_end; ++p) {
+                    sum -= static_cast<VecOutT>(lu[p]) * y[static_cast<std::size_t>(cidx[p])];
+                }
+                y[i] = sum / static_cast<VecOutT>(lu[diag_i]);
+            }
+        }
+
+        template<typename VecInT, typename VecOutT>
+            requires (!std::is_const_v<VecOutT>)
+        void operator()(std::span<VecInT> in, std::span<VecOutT> out) const {
+            apply(in, out);
+        }
+
+        [[nodiscard]] std::size_t size() const noexcept { return n_; }
+        [[nodiscard]] std::size_t nnz() const noexcept { return lu_vals_.size(); }
+        [[nodiscard]] const aligned_vector<T>& lu_values() const noexcept { return lu_vals_; }
+        [[nodiscard]] std::span<const T> lu_values_span() const noexcept {
+            return std::span<const T>(lu_vals_.data(), lu_vals_.size());
+        }
+
+    private:
+        static constexpr IndexT kInvalidIndex = std::numeric_limits<IndexT>::max();
+
+        std::size_t n_ = 0;
+        std::size_t expected_a_nnz_ = 0;
+        bool analyzed_ = false;
+        aligned_vector<IndexT> row_ptr_;
+        aligned_vector<IndexT> col_idx_;
+        aligned_vector<IndexT> diag_idx_;
+        aligned_vector<IndexT> a_to_lu_;
+        aligned_vector<IndexT> col_marker_;
+        aligned_vector<T> lu_vals_;
+    };
+
     // ============================================================================
     // Zero-Malloc Krylov Solvers (CG & Restarted GMRES(m))
     // ============================================================================
+
+    enum class KrylovStatus {
+        converged,
+        max_iterations,
+        stagnated,
+        breakdown,
+        non_finite
+    };
 
     template<typename RealT = double>
     struct KrylovResult {
         bool converged = false;
         std::size_t iterations = 0;
         RealT residual_norm = RealT{0};
+        bool stagnated = false;
+        KrylovStatus status = KrylovStatus::max_iterations;
     };
 
     [[nodiscard]] constexpr std::size_t cg_scratch_size(std::size_t n) noexcept {
@@ -455,6 +912,10 @@ namespace keisan {
 
     namespace detail {
         struct IdentityPrecondTag {};
+        struct NoopObserverTag {};
+
+        template<typename Fn, typename RealT>
+        concept KrylovObserver = std::invocable<Fn&, std::size_t, RealT>;
 
         template<typename T>
         inline void apply_givens_rotation(T h0, T h1, real_of_t<T>& cs, T& sn, T& r_out) noexcept {
@@ -492,15 +953,17 @@ namespace keisan {
     } // namespace detail
 
     namespace detail {
-        template<bool HasPrecond, typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
+        template<bool HasPrecond, bool HasObserver = false, typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn = NoopObserverTag>
         inline KrylovResult<real_of_t<VecT>> cg_solve_impl(
             CsrMatrixView<MatT, IndexT> A,
             std::span<B_T> b,
             std::span<VecT> x,
             std::span<VecT> scratch,
             PrecondFn&& apply_precond,
-            real_of_t<VecT> tol,
-            std::size_t max_iters
+            ObserverFn&& observer,
+            real_of_t<VecT> rtol,
+            std::size_t max_iters,
+            real_of_t<VecT> atol
         ) {
             using namespace keisan::ops;
             using RealT = real_of_t<VecT>;
@@ -513,7 +976,7 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: cg_solve scratch span too small");
             }
             if (n == 0) {
-                return KrylovResult<RealT>{true, 0, RealT{0}};
+                return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
 
             std::span<VecT> r = scratch.subspan(0, n);
@@ -526,15 +989,22 @@ namespace keisan {
                 (void)apply_precond;
             }
 
+            if constexpr (!HasObserver) {
+                (void)observer;
+            }
+
             const RealT b_norm = norm_l2(b);
             if (!std::isfinite(b_norm)) {
-                return KrylovResult<RealT>{false, 0, b_norm};
+                return KrylovResult<RealT>{false, 0, b_norm, false, KrylovStatus::non_finite};
             }
             if (b_norm == RealT{0}) {
                 std::fill_n(x.data(), n, VecT{0});
-                return KrylovResult<RealT>{true, 0, RealT{0}};
+                if constexpr (HasObserver) {
+                    observer(std::size_t{0}, RealT{0});
+                }
+                return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
-            const RealT tol_abs = tol * b_norm;
+            const RealT tol_abs = (atol > RealT{0} ? atol : RealT{0}) + (rtol > RealT{0} ? rtol : RealT{0}) * b_norm;
 
             // r = b - A * x
             spmv(A, x, Ap);
@@ -542,10 +1012,13 @@ namespace keisan {
 
             RealT r_norm = norm_l2(r);
             if (!std::isfinite(r_norm)) {
-                return KrylovResult<RealT>{false, 0, r_norm};
+                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::non_finite};
+            }
+            if constexpr (HasObserver) {
+                observer(std::size_t{0}, r_norm);
             }
             if (r_norm <= tol_abs) {
-                return KrylovResult<RealT>{true, 0, r_norm};
+                return KrylovResult<RealT>{true, 0, r_norm, false, KrylovStatus::converged};
             }
 
             if constexpr (HasPrecond) {
@@ -555,32 +1028,71 @@ namespace keisan {
                 assign_into(p.data(), n, std::span<const VecT>(r.data(), n));
             }
             RealT rz_old = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
+            if (!std::isfinite(rz_old) || rz_old <= RealT{0}) {
+                return KrylovResult<RealT>{false, 0, r_norm, false,
+                    std::isfinite(rz_old) ? KrylovStatus::breakdown : KrylovStatus::non_finite};
+            }
+
+            const RealT eps = std::numeric_limits<RealT>::epsilon();
+            const RealT flat_tol = RealT{64} * eps;
+            constexpr std::size_t kStagnationWindow = 16;
+            RealT best_r_norm = r_norm;
+            RealT prev_r_norm = r_norm;
+            std::size_t flat_iters = 0;
 
             for (std::size_t iter = 1; iter <= max_iters; ++iter) {
                 spmv(A, p, Ap);
                 const RealT pAp = std::real(dot_conj(p, Ap));
-                if (!(pAp > RealT{0}) || !std::isfinite(pAp)) {
-                    return KrylovResult<RealT>{false, iter - 1, r_norm};
+                if (!std::isfinite(pAp)) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (!(pAp > RealT{0})) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::breakdown};
                 }
 
                 const VecT alpha = static_cast<VecT>(rz_old / pAp);
+                if (!std::isfinite(std::real(alpha)) || !std::isfinite(std::imag(alpha))) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (alpha == VecT{0}) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, true, KrylovStatus::stagnated};
+                }
                 assign_into(x.data(), n, std::span<const VecT>(x.data(), n) + alpha * std::span<const VecT>(p.data(), n));
                 assign_into(r.data(), n, std::span<const VecT>(r.data(), n) - alpha * std::span<const VecT>(Ap.data(), n));
 
                 r_norm = norm_l2(r);
                 if (!std::isfinite(r_norm)) {
-                    return KrylovResult<RealT>{false, iter, r_norm};
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
+                if constexpr (HasObserver) {
+                    observer(iter, r_norm);
                 }
                 if (r_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, iter, r_norm};
+                    return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
                 }
+
+                if (r_norm < best_r_norm * (RealT{1} - flat_tol)) {
+                    best_r_norm = r_norm;
+                    flat_iters = 0;
+                } else if (std::abs(r_norm - prev_r_norm) <= flat_tol * (best_r_norm > RealT{0} ? best_r_norm : RealT{1})) {
+                    ++flat_iters;
+                    if (flat_iters >= kStagnationWindow) {
+                        return KrylovResult<RealT>{false, iter, r_norm, true, KrylovStatus::stagnated};
+                    }
+                } else {
+                    flat_iters = 0;
+                }
+                prev_r_norm = r_norm;
 
                 if constexpr (HasPrecond) {
                     apply_precond(std::span<const VecT>(r.data(), n), z);
                 }
                 const RealT rz_new = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
-                if (rz_old == RealT{0}) {
-                    return KrylovResult<RealT>{false, iter, r_norm};
+                if (!std::isfinite(rz_new)) {
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (rz_old == RealT{0} || rz_new <= RealT{0}) {
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::breakdown};
                 }
                 const VecT beta = static_cast<VecT>(rz_new / rz_old);
                 const std::span<const VecT> dir = HasPrecond
@@ -590,7 +1102,7 @@ namespace keisan {
                 rz_old = rz_new;
             }
 
-            return KrylovResult<RealT>{false, max_iters, r_norm};
+            return KrylovResult<RealT>{false, max_iters, r_norm, false, KrylovStatus::max_iterations};
         }
     } // namespace detail
 
@@ -602,11 +1114,29 @@ namespace keisan {
         std::span<B_T> b,
         std::span<VecT> x,
         std::span<VecT> scratch,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return detail::cg_solve_impl<false>(
-            A, b, x, scratch, detail::IdentityPrecondTag{}, tol, max_iters
+        return detail::cg_solve_impl<false, false>(
+            A, b, x, scratch, detail::IdentityPrecondTag{}, detail::NoopObserverTag{}, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::cg_solve_impl<false, true>(
+            A, b, x, scratch, detail::IdentityPrecondTag{}, std::forward<ObserverFn>(observer), rtol, max_iters, atol
         );
     }
 
@@ -619,11 +1149,32 @@ namespace keisan {
         std::span<VecT> x,
         std::span<VecT> scratch,
         PrecondFn&& apply_precond,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return detail::cg_solve_impl<true>(
-            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), tol, max_iters
+        return detail::cg_solve_impl<true, false>(
+            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), detail::NoopObserverTag{}, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::cg_solve_impl<true, true>(
+            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol
         );
     }
 
@@ -635,12 +1186,13 @@ namespace keisan {
         std::span<B_T> b,
         std::span<VecT> x,
         WorkspaceArena& arena,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
         auto guard = arena.scope();
         auto scratch = arena.allocate<VecT>(cg_scratch_size(A.rows()));
-        return cg_solve(A, b, x, scratch, tol, max_iters);
+        return cg_solve(A, b, x, scratch, rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
@@ -651,12 +1203,50 @@ namespace keisan {
         std::span<VecT> x,
         WorkspaceArena& arena,
         PrecondFn&& apply_precond,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
         auto guard = arena.scope();
         auto scratch = arena.allocate<VecT>(cg_preconditioned_scratch_size(A.rows()));
-        return cg_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), tol, max_iters);
+        return cg_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(cg_scratch_size(A.rows()));
+        return cg_solve(A, b, x, scratch, std::forward<ObserverFn>(observer), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(cg_preconditioned_scratch_size(A.rows()));
+        return cg_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT>
@@ -666,10 +1256,26 @@ namespace keisan {
         std::span<B_T> b,
         std::span<VecT> x,
         std::span<VecT> scratch,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return cg_solve(A.view(), b, x, scratch, tol, max_iters);
+        return cg_solve(A.view(), b, x, scratch, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return cg_solve(A.view(), b, x, scratch, std::forward<ObserverFn>(observer), rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
@@ -680,10 +1286,29 @@ namespace keisan {
         std::span<VecT> x,
         std::span<VecT> scratch,
         PrecondFn&& apply_precond,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return cg_solve(A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), tol, max_iters);
+        return cg_solve(A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return cg_solve(A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT>
@@ -693,10 +1318,26 @@ namespace keisan {
         std::span<B_T> b,
         std::span<VecT> x,
         WorkspaceArena& arena,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return cg_solve(A.view(), b, x, arena, tol, max_iters);
+        return cg_solve(A.view(), b, x, arena, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return cg_solve(A.view(), b, x, arena, std::forward<ObserverFn>(observer), rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
@@ -707,24 +1348,45 @@ namespace keisan {
         std::span<VecT> x,
         WorkspaceArena& arena,
         PrecondFn&& apply_precond,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return cg_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), tol, max_iters);
+        return cg_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> cg_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return cg_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol);
     }
 
     namespace detail {
 
-        template<bool HasPrecond, typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
+        template<bool HasPrecond, bool HasObserver = false, typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn = NoopObserverTag>
         inline KrylovResult<real_of_t<VecT>> gmres_solve_impl(
             CsrMatrixView<MatT, IndexT> A,
             std::span<B_T> b,
             std::span<VecT> x,
             std::span<VecT> scratch,
             PrecondFn&& apply_precond,
+            ObserverFn&& observer,
             std::size_t restart,
-            real_of_t<VecT> tol,
-            std::size_t max_iters
+            real_of_t<VecT> rtol,
+            std::size_t max_iters,
+            real_of_t<VecT> atol
         ) {
             using namespace keisan::ops;
             using RealT = real_of_t<VecT>;
@@ -742,18 +1404,24 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gmres_solve scratch span too small");
             }
             if (n == 0) {
-                return KrylovResult<RealT>{true, 0, RealT{0}};
+                return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
 
+            if constexpr (!HasObserver) {
+                (void)observer;
+            }
             const RealT b_norm = norm_l2(b);
             if (!std::isfinite(b_norm)) {
-                return KrylovResult<RealT>{false, 0, b_norm};
+                return KrylovResult<RealT>{false, 0, b_norm, false, KrylovStatus::non_finite};
             }
             if (b_norm == RealT{0}) {
                 std::fill_n(x.data(), n, VecT{0});
-                return KrylovResult<RealT>{true, 0, RealT{0}};
+                if constexpr (HasObserver) {
+                    observer(std::size_t{0}, RealT{0});
+                }
+                return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
-            const RealT tol_abs = tol * b_norm;
+            const RealT tol_abs = (atol > RealT{0} ? atol : RealT{0}) + (rtol > RealT{0} ? rtol : RealT{0}) * b_norm;
 
             // Partition scratch buffer:
             // V: (restart + 1) * n
@@ -786,6 +1454,11 @@ namespace keisan {
 
             std::size_t total_iters = 0;
             RealT res_norm = RealT{0};
+            const RealT eps = std::numeric_limits<RealT>::epsilon();
+            const RealT flat_tol = RealT{64} * eps;
+            constexpr std::size_t kStagnationWindow = 10;
+            RealT prev_res_norm = RealT{0};
+            std::size_t flat_iters = 0;
 
             while (total_iters < max_iters) {
                 // Compute initial residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
@@ -797,10 +1470,16 @@ namespace keisan {
                 RealT beta = norm_l2(v0);
                 res_norm = beta;
                 if (!std::isfinite(beta)) {
-                    return KrylovResult<RealT>{false, total_iters, res_norm};
+                    return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
+                }
+                if (total_iters == 0) {
+                    prev_res_norm = res_norm;
+                    if constexpr (HasObserver) {
+                        observer(std::size_t{0}, res_norm);
+                    }
                 }
                 if (res_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, total_iters, res_norm};
+                    return KrylovResult<RealT>{true, total_iters, res_norm, false, KrylovStatus::converged};
                 }
 
                 assign_into(v0.data(), n, static_cast<VecT>(RealT{1} / beta) * std::span<const VecT>(v0.data(), n));
@@ -808,6 +1487,8 @@ namespace keisan {
                 g[0] = static_cast<VecT>(beta);
 
                 std::size_t inner_dim = 0;
+                bool cycle_stagnated = false;
+                bool cycle_breakdown = false;
                 for (std::size_t j = 0; j < restart && total_iters < max_iters; ++j) {
                     std::span<VecT> vj = V_col(j);
                     std::span<VecT> w = V_col(j + 1);
@@ -828,7 +1509,7 @@ namespace keisan {
 
                     const RealT h_next = norm_l2(w);
                     if (!std::isfinite(h_next)) {
-                        return KrylovResult<RealT>{false, total_iters, h_next};
+                        return KrylovResult<RealT>{false, total_iters, h_next, false, KrylovStatus::non_finite};
                     }
                     H_at(j + 1, j) = static_cast<VecT>(h_next);
                     if (h_next > RealT{0}) {
@@ -873,11 +1554,28 @@ namespace keisan {
                     inner_dim = j + 1;
                     res_norm = std::abs(g[j + 1]);
                     if (!std::isfinite(res_norm)) {
-                        return KrylovResult<RealT>{false, total_iters, res_norm};
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
+                    }
+                    if constexpr (HasObserver) {
+                        observer(total_iters, res_norm);
                     }
                     if (res_norm <= tol_abs) {
                         break;
                     }
+                    if (h_next == RealT{0}) {
+                        cycle_breakdown = true;
+                        break;
+                    }
+                    if (std::abs(prev_res_norm - res_norm) <= flat_tol * (prev_res_norm > RealT{0} ? prev_res_norm : RealT{1})) {
+                        ++flat_iters;
+                        if (flat_iters >= kStagnationWindow) {
+                            cycle_stagnated = true;
+                            break;
+                        }
+                    } else {
+                        flat_iters = 0;
+                    }
+                    prev_res_norm = res_norm;
                 }
 
                 // Back-substitution for upper triangular H(0:inner_dim, 0:inner_dim) * y = g(0:inner_dim)
@@ -888,7 +1586,7 @@ namespace keisan {
                     }
                     const VecT diag = H_at(idx, idx);
                     if (std::abs(diag) == RealT{0}) {
-                        return KrylovResult<RealT>{false, total_iters, res_norm};
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::breakdown};
                     }
                     y[idx] = sum / diag;
                 }
@@ -909,11 +1607,17 @@ namespace keisan {
                 }
 
                 if (res_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, total_iters, res_norm};
+                    return KrylovResult<RealT>{true, total_iters, res_norm, false, KrylovStatus::converged};
+                }
+                if (cycle_breakdown) {
+                    return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::breakdown};
+                }
+                if (cycle_stagnated) {
+                    return KrylovResult<RealT>{false, total_iters, res_norm, true, KrylovStatus::stagnated};
                 }
             }
 
-            return KrylovResult<RealT>{false, total_iters, res_norm};
+            return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::max_iterations};
         }
     } // namespace detail
 
@@ -926,11 +1630,30 @@ namespace keisan {
         std::span<VecT> x,
         std::span<VecT> scratch,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return detail::gmres_solve_impl<false>(
-            A, b, x, scratch, detail::IdentityPrecondTag{}, restart, tol, max_iters
+        return detail::gmres_solve_impl<false, false>(
+            A, b, x, scratch, detail::IdentityPrecondTag{}, detail::NoopObserverTag{}, restart, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::gmres_solve_impl<false, true>(
+            A, b, x, scratch, detail::IdentityPrecondTag{}, std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol
         );
     }
 
@@ -944,11 +1667,33 @@ namespace keisan {
         std::span<VecT> scratch,
         PrecondFn&& apply_precond,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return detail::gmres_solve_impl<true>(
-            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), restart, tol, max_iters
+        return detail::gmres_solve_impl<true, false>(
+            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), detail::NoopObserverTag{}, restart, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::gmres_solve_impl<true, true>(
+            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol
         );
     }
 
@@ -960,10 +1705,27 @@ namespace keisan {
         std::span<VecT> x,
         std::span<VecT> scratch,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return gmres_solve(A.view(), b, x, scratch, restart, tol, max_iters);
+        return gmres_solve(A.view(), b, x, scratch, restart, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return gmres_solve(A.view(), b, x, scratch, std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
@@ -975,11 +1737,33 @@ namespace keisan {
         std::span<VecT> scratch,
         PrecondFn&& apply_precond,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
         return gmres_solve(
-            A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), restart, tol, max_iters
+            A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), restart, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return gmres_solve(
+            A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol
         );
     }
 
@@ -992,12 +1776,31 @@ namespace keisan {
         std::span<VecT> x,
         WorkspaceArena& arena,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
         auto guard = arena.scope();
         auto scratch = arena.allocate<VecT>(gmres_scratch_size(A.rows(), restart));
-        return gmres_solve(A, b, x, scratch, restart, tol, max_iters);
+        return gmres_solve(A, b, x, scratch, restart, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(gmres_scratch_size(A.rows(), restart));
+        return gmres_solve(A, b, x, scratch, std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
@@ -1009,12 +1812,34 @@ namespace keisan {
         WorkspaceArena& arena,
         PrecondFn&& apply_precond,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
         auto guard = arena.scope();
         auto scratch = arena.allocate<VecT>(gmres_preconditioned_scratch_size(A.rows(), restart));
-        return gmres_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), restart, tol, max_iters);
+        return gmres_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), restart, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(gmres_preconditioned_scratch_size(A.rows(), restart));
+        return gmres_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT>
@@ -1025,10 +1850,27 @@ namespace keisan {
         std::span<VecT> x,
         WorkspaceArena& arena,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return gmres_solve(A.view(), b, x, arena, restart, tol, max_iters);
+        return gmres_solve(A.view(), b, x, arena, restart, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return gmres_solve(A.view(), b, x, arena, std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol);
     }
 
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
@@ -1040,10 +1882,30 @@ namespace keisan {
         WorkspaceArena& arena,
         PrecondFn&& apply_precond,
         std::size_t restart = 30,
-        real_of_t<VecT> tol = static_cast<real_of_t<VecT>>(1e-8),
-        std::size_t max_iters = 1000
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
-        return gmres_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), restart, tol, max_iters);
+        return gmres_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), restart, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> gmres_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        std::size_t restart = 30,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return gmres_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol);
     }
 
 } // namespace keisan
