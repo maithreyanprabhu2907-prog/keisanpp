@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -147,6 +148,13 @@
 
 namespace keisan::simd {
 
+    template<std::size_t Alignment>
+    [[nodiscard]] KEISAN_FORCE_INLINE bool is_aligned(const void* ptr) noexcept {
+        static_assert(Alignment > 0 && (Alignment & (Alignment - 1)) == 0,
+                      "keisan::simd::is_aligned requires a power-of-two alignment");
+        return (reinterpret_cast<std::uintptr_t>(ptr) & (Alignment - 1)) == 0;
+    }
+
     template<typename T>
     struct SimdTraits {
         static constexpr bool is_supported = false;
@@ -210,6 +218,13 @@ namespace keisan::simd {
         }
         KEISAN_FORCE_INLINE void storeu(T* p) const noexcept {
             std::simd::unchecked_store(v_, std::span<T>(p, width));
+        }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const T* p) noexcept {
+            return SimdVec(std::simd::unchecked_load<raw_type>(
+                std::span<const T>(std::assume_aligned<alignof(raw_type)>(p), width)));
+        }
+        KEISAN_FORCE_INLINE void storea(T* p) const noexcept {
+            std::simd::unchecked_store(v_, std::span<T>(std::assume_aligned<alignof(raw_type)>(p), width));
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE T operator[](std::size_t lane) const noexcept { return v_[lane]; }
@@ -364,6 +379,10 @@ namespace keisan::simd {
             return SimdVec(_mm256_loadu_pd(p));
         }
         KEISAN_FORCE_INLINE void storeu(double* p) const noexcept { _mm256_storeu_pd(p, v_); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const double* p) noexcept {
+            return SimdVec(_mm256_load_pd(p));
+        }
+        KEISAN_FORCE_INLINE void storea(double* p) const noexcept { _mm256_store_pd(p, v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE double operator[](std::size_t lane) const noexcept {
             double tmp[4];
@@ -410,6 +429,10 @@ namespace keisan::simd {
             return SimdVec(_mm256_loadu_ps(p));
         }
         KEISAN_FORCE_INLINE void storeu(float* p) const noexcept { _mm256_storeu_ps(p, v_); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const float* p) noexcept {
+            return SimdVec(_mm256_load_ps(p));
+        }
+        KEISAN_FORCE_INLINE void storea(float* p) const noexcept { _mm256_store_ps(p, v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE float operator[](std::size_t lane) const noexcept {
             float tmp[8];
@@ -588,6 +611,10 @@ namespace keisan::simd {
             return SimdVec(_mm_loadu_pd(p));
         }
         KEISAN_FORCE_INLINE void storeu(double* p) const noexcept { _mm_storeu_pd(p, v_); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const double* p) noexcept {
+            return SimdVec(_mm_load_pd(p));
+        }
+        KEISAN_FORCE_INLINE void storea(double* p) const noexcept { _mm_store_pd(p, v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE double operator[](std::size_t lane) const noexcept {
             alignas(16) double tmp[2];
@@ -634,6 +661,10 @@ namespace keisan::simd {
             return SimdVec(_mm_loadu_ps(p));
         }
         KEISAN_FORCE_INLINE void storeu(float* p) const noexcept { _mm_storeu_ps(p, v_); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const float* p) noexcept {
+            return SimdVec(_mm_load_ps(p));
+        }
+        KEISAN_FORCE_INLINE void storea(float* p) const noexcept { _mm_store_ps(p, v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE float operator[](std::size_t lane) const noexcept {
             alignas(16) float tmp[4];
@@ -807,6 +838,10 @@ namespace keisan::simd {
             return SimdVec(vld1q_f64(p));
         }
         KEISAN_FORCE_INLINE void storeu(double* p) const noexcept { vst1q_f64(p, v_); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const double* p) noexcept {
+            return SimdVec(vld1q_f64(std::assume_aligned<16>(p)));
+        }
+        KEISAN_FORCE_INLINE void storea(double* p) const noexcept { vst1q_f64(std::assume_aligned<16>(p), v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE double operator[](std::size_t lane) const noexcept {
             double tmp[2];
@@ -851,6 +886,10 @@ namespace keisan::simd {
             return SimdVec(vld1q_f32(p));
         }
         KEISAN_FORCE_INLINE void storeu(float* p) const noexcept { vst1q_f32(p, v_); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const float* p) noexcept {
+            return SimdVec(vld1q_f32(std::assume_aligned<16>(p)));
+        }
+        KEISAN_FORCE_INLINE void storea(float* p) const noexcept { vst1q_f32(std::assume_aligned<16>(p), v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE float operator[](std::size_t lane) const noexcept {
             float tmp[4];
@@ -959,6 +998,8 @@ namespace keisan::simd {
         [[nodiscard]] static KEISAN_FORCE_INLINE constexpr std::size_t size() noexcept { return 1; }
         [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loadu(const T* p) noexcept { return SimdVec(*p); }
         KEISAN_FORCE_INLINE void storeu(T* p) const noexcept { *p = v_; }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const T* p) noexcept { return SimdVec(*p); }
+        KEISAN_FORCE_INLINE void storea(T* p) const noexcept { *p = v_; }
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr T operator[](std::size_t) const noexcept { return v_; }
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec operator+() const noexcept { return *this; }
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec operator-() const noexcept { return SimdVec(-v_); }

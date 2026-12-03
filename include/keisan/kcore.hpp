@@ -422,9 +422,19 @@ namespace keisan {
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr value_type operator[](std::size_t i) const noexcept { return ptr_[i]; }
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr const value_type* data() const noexcept { return ptr_; }
 
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_FORCE_INLINE bool is_aligned() const noexcept {
+                return simd::is_aligned<Align>(ptr_);
+            }
+
             template<typename V>
             [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
                 return V::loadu(ptr_ + i);
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_aligned(std::size_t i) const noexcept {
+                return V::loada(ptr_ + i);
             }
         };
 
@@ -447,9 +457,19 @@ namespace keisan {
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE value_type operator[](std::size_t i) const noexcept { return vec_[i]; }
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE const value_type* data() const noexcept { return vec_.data(); }
 
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_FORCE_INLINE bool is_aligned() const noexcept {
+                return simd::is_aligned<Align>(vec_.data());
+            }
+
             template<typename V>
             [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
                 return V::loadu(vec_.data() + i);
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_aligned(std::size_t i) const noexcept {
+                return V::loada(vec_.data() + i);
             }
         };
 
@@ -479,8 +499,18 @@ namespace keisan {
 
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr S operator[](std::size_t) const noexcept { return val; }
 
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_FORCE_INLINE constexpr bool is_aligned() const noexcept {
+                return true;
+            }
+
             template<typename V>
             [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t) const noexcept {
+                return V(static_cast<typename V::value_type>(val));
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_aligned(std::size_t) const noexcept {
                 return V(static_cast<typename V::value_type>(val));
             }
         };
@@ -573,10 +603,21 @@ namespace keisan {
                 return static_cast<value_type>(op(lhs[i], rhs[i]));
             }
 
-            template<typename V>
-            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
-                const V l = lhs.template eval_simd<V>(i);
-                const V r = rhs.template eval_simd<V>(i);
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_FORCE_INLINE bool is_aligned() const noexcept {
+                return lhs.template is_aligned<Align>() && rhs.template is_aligned<Align>();
+            }
+
+            template<bool Aligned, typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_impl(std::size_t i) const noexcept {
+                const V l = [&]() {
+                    if constexpr (Aligned) { return lhs.template eval_simd_aligned<V>(i); }
+                    else { return lhs.template eval_simd<V>(i); }
+                }();
+                const V r = [&]() {
+                    if constexpr (Aligned) { return rhs.template eval_simd_aligned<V>(i); }
+                    else { return rhs.template eval_simd<V>(i); }
+                }();
                 if constexpr (std::is_same_v<Op, OpMin>) {
                     return simd::select(l < r, l, r);
                 } else if constexpr (std::is_same_v<Op, OpMax>) {
@@ -584,6 +625,16 @@ namespace keisan {
                 } else {
                     return op(l, r);
                 }
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
+                return eval_simd_impl<false, V>(i);
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_aligned(std::size_t i) const noexcept {
+                return eval_simd_impl<true, V>(i);
             }
 
             template<typename Alloc = std::allocator<value_type>>
@@ -620,14 +671,32 @@ namespace keisan {
                 return static_cast<value_type>(op(operand[i]));
             }
 
-            template<typename V>
-            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
-                const V v = operand.template eval_simd<V>(i);
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_FORCE_INLINE bool is_aligned() const noexcept {
+                return operand.template is_aligned<Align>();
+            }
+
+            template<bool Aligned, typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_impl(std::size_t i) const noexcept {
+                const V v = [&]() {
+                    if constexpr (Aligned) { return operand.template eval_simd_aligned<V>(i); }
+                    else { return operand.template eval_simd<V>(i); }
+                }();
                 if constexpr (std::is_same_v<Op, OpAbs>) {
                     return simd::abs(v);
                 } else {
                     return op(v);
                 }
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
+                return eval_simd_impl<false, V>(i);
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_aligned(std::size_t i) const noexcept {
+                return eval_simd_impl<true, V>(i);
             }
 
             template<typename Alloc = std::allocator<value_type>>
@@ -695,11 +764,27 @@ namespace keisan {
                 return static_cast<value_type>(op(a[i], b[i], c[i]));
             }
 
-            template<typename V>
-            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
-                const V va = a.template eval_simd<V>(i);
-                const V vb = b.template eval_simd<V>(i);
-                const V vc = c.template eval_simd<V>(i);
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_FORCE_INLINE bool is_aligned() const noexcept {
+                return a.template is_aligned<Align>() &&
+                       b.template is_aligned<Align>() &&
+                       c.template is_aligned<Align>();
+            }
+
+            template<bool Aligned, typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_impl(std::size_t i) const noexcept {
+                const V va = [&]() {
+                    if constexpr (Aligned) { return a.template eval_simd_aligned<V>(i); }
+                    else { return a.template eval_simd<V>(i); }
+                }();
+                const V vb = [&]() {
+                    if constexpr (Aligned) { return b.template eval_simd_aligned<V>(i); }
+                    else { return b.template eval_simd<V>(i); }
+                }();
+                const V vc = [&]() {
+                    if constexpr (Aligned) { return c.template eval_simd_aligned<V>(i); }
+                    else { return c.template eval_simd<V>(i); }
+                }();
                 if constexpr (std::is_same_v<Op, OpClamp>) {
                     return simd::select(va < vb, vb, simd::select(va > vc, vc, va));
                 } else if constexpr (std::is_same_v<Op, OpFma>) {
@@ -707,6 +792,16 @@ namespace keisan {
                 } else {
                     return op(va, vb, vc);
                 }
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd(std::size_t i) const noexcept {
+                return eval_simd_impl<false, V>(i);
+            }
+
+            template<typename V>
+            [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_aligned(std::size_t i) const noexcept {
+                return eval_simd_impl<true, V>(i);
             }
 
             template<typename Alloc = std::allocator<value_type>>
@@ -845,6 +940,31 @@ namespace keisan {
 #endif
         }
 
+        template<typename T, std::size_t StackCap = 1024, typename FillFn, typename ConsumeFn>
+        inline void with_overlap_scratch(
+            std::size_t count,
+            WorkspaceArena& arena,
+            const char* /*err_ctx*/,
+            FillFn&& fill_fn,
+            ConsumeFn&& consume_fn
+        ) {
+#if defined(__SYCL_DEVICE_ONLY__)
+            constexpr std::size_t effective_cap = (StackCap < 128) ? StackCap : 128;
+#else
+            constexpr std::size_t effective_cap = StackCap;
+#endif
+            if (count <= effective_cap) {
+                T local_buf[effective_cap];
+                fill_fn(local_buf);
+                consume_fn(local_buf);
+                return;
+            }
+            auto scope = arena.scope();
+            std::span<T> buf = arena.allocate<T>(count);
+            fill_fn(buf.data());
+            consume_fn(buf.data());
+        }
+
         // Compile-time SIMD vectorization eligibility trait
         template<typename Expr, typename V>
         struct can_eval_simd : std::false_type {};
@@ -909,77 +1029,115 @@ namespace keisan {
                                  can_eval_simd<std::remove_cvref_t<B>, V>::value &&
                                  can_eval_simd<std::remove_cvref_t<C>, V>::value &&
                                  ternary_op_supports_simd<Op, V>()> {};
+        template<std::size_t EffectiveExtent, bool DstAligned, bool SrcAligned, typename T, typename StorageT>
+        KEISAN_HOST_DEVICE_INLINE void assign_simd_loop(T* dst, std::size_t count, const StorageT& storage) noexcept {
+            using V = simd::SimdVec<T>;
+            constexpr std::size_t W = V::width;
+            if constexpr (EffectiveExtent != std::dynamic_extent) {
+                constexpr std::size_t vec_end = (EffectiveExtent / W) * W;
+                for (std::size_t i = 0; i < vec_end; i += W) {
+                    const V v = [&]() {
+                        if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
+                        else { return storage.template eval_simd<V>(i); }
+                    }();
+                    if constexpr (DstAligned) { v.storea(dst + i); }
+                    else { v.storeu(dst + i); }
+                }
+                for (std::size_t i = vec_end; i < EffectiveExtent; ++i) {
+                    dst[i] = static_cast<T>(storage[i]);
+                }
+            } else {
+                std::size_t i = 0;
+                for (; i + W <= count; i += W) {
+                    const V v = [&]() {
+                        if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
+                        else { return storage.template eval_simd<V>(i); }
+                    }();
+                    if constexpr (DstAligned) { v.storea(dst + i); }
+                    else { v.storeu(dst + i); }
+                }
+                for (; i < count; ++i) {
+                    dst[i] = static_cast<T>(storage[i]);
+                }
+            }
+        }
+
+        template<std::size_t StaticExtent = std::dynamic_extent, typename T, VectorOperand Src, typename Scratch>
+        KEISAN_HOST_DEVICE_INLINE void assign_fixed_extent_impl(T* dst, std::size_t count, const Src& src, Scratch&& scratch) {
+            if (count != src.size()) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: destination size mismatch in assign_into");
+                return;
+            }
+            if (count == 0) return;
+            decltype(auto) storage = detail::as_operand_ref(src);
+            using StorageT = std::remove_cvref_t<decltype(storage)>;
+            constexpr std::size_t EffectiveExtent =
+                (StaticExtent != std::dynamic_extent) ? StaticExtent : detail::static_extent_v<StorageT>;
+            const char* dst_begin = reinterpret_cast<const char*>(dst);
+            const char* dst_end = dst_begin + count * sizeof(T);
+            if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+                detail::with_overlap_scratch<T, 1024>(
+                    count, std::forward<Scratch>(scratch),
+                    "keisan: assign_into partial overlap scratch/buffer error",
+                    [&](T* buf) {
+                        for (std::size_t i = 0; i < count; ++i) {
+                            buf[i] = static_cast<T>(storage[i]);
+                        }
+                    },
+                    [&](const T* buf) {
+                        for (std::size_t i = 0; i < count; ++i) {
+                            dst[i] = buf[i];
+                        }
+                    }
+                );
+                return;
+            }
+
+            if constexpr (simd::is_supported_v<T>) {
+                using V = simd::SimdVec<T>;
+                if constexpr (detail::can_eval_simd_v<StorageT, V>) {
+                    const bool dst_aligned = simd::is_aligned<alignof(V)>(dst);
+                    const bool src_aligned = storage.template is_aligned<alignof(V)>();
+                    if (dst_aligned && src_aligned) {
+                        assign_simd_loop<EffectiveExtent, true, true>(dst, count, storage);
+                    } else if (dst_aligned) {
+                        assign_simd_loop<EffectiveExtent, true, false>(dst, count, storage);
+                    } else if (src_aligned) {
+                        assign_simd_loop<EffectiveExtent, false, true>(dst, count, storage);
+                    } else {
+                        assign_simd_loop<EffectiveExtent, false, false>(dst, count, storage);
+                    }
+                    return;
+                }
+            }
+
+            if constexpr (EffectiveExtent != std::dynamic_extent) {
+                KEISAN_PRAGMA_SIMD
+                for (std::size_t i = 0; i < EffectiveExtent; ++i) {
+                    dst[i] = static_cast<T>(storage[i]);
+                }
+            } else {
+                KEISAN_PRAGMA_SIMD
+                for (std::size_t i = 0; i < count; ++i) {
+                    dst[i] = static_cast<T>(storage[i]);
+                }
+            }
+        }
     } // namespace detail
 
     template<std::size_t StaticExtent = std::dynamic_extent, typename T, VectorOperand Src>
     KEISAN_HOST_DEVICE_INLINE void assign_fixed_extent(T* dst, std::size_t count, const Src& src, std::span<T> scratch) {
-        if (count != src.size()) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: destination size mismatch in assign_into");
-            return;
-        }
-        if (count == 0) return;
-        decltype(auto) storage = detail::as_operand_ref(src);
-        using StorageT = std::remove_cvref_t<decltype(storage)>;
-        constexpr std::size_t EffectiveExtent =
-            (StaticExtent != std::dynamic_extent) ? StaticExtent : detail::static_extent_v<StorageT>;
-        const char* dst_begin = reinterpret_cast<const char*>(dst);
-        const char* dst_end = dst_begin + count * sizeof(T);
-        if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
-            detail::with_overlap_scratch<T, 1024>(
-                count, scratch,
-                "keisan: assign_into partial overlap scratch/buffer error",
-                [&](T* buf) {
-                    for (std::size_t i = 0; i < count; ++i) {
-                        buf[i] = static_cast<T>(storage[i]);
-                    }
-                },
-                [&](const T* buf) {
-                    for (std::size_t i = 0; i < count; ++i) {
-                        dst[i] = buf[i];
-                    }
-                }
-            );
-            return;
-        }
+        detail::assign_fixed_extent_impl<StaticExtent>(dst, count, src, scratch);
+    }
 
-        if constexpr (simd::is_supported_v<T>) {
-            using V = simd::SimdVec<T>;
-            if constexpr (detail::can_eval_simd_v<StorageT, V>) {
-                constexpr std::size_t W = V::width;
-                if constexpr (EffectiveExtent != std::dynamic_extent) {
-                    constexpr std::size_t vec_end = (EffectiveExtent / W) * W;
-                    for (std::size_t i = 0; i < vec_end; i += W) {
-                        const V v = storage.template eval_simd<V>(i);
-                        v.storeu(dst + i);
-                    }
-                    for (std::size_t i = vec_end; i < EffectiveExtent; ++i) {
-                        dst[i] = static_cast<T>(storage[i]);
-                    }
-                } else {
-                    std::size_t i = 0;
-                    for (; i + W <= count; i += W) {
-                        const V v = storage.template eval_simd<V>(i);
-                        v.storeu(dst + i);
-                    }
-                    for (; i < count; ++i) {
-                        dst[i] = static_cast<T>(storage[i]);
-                    }
-                }
-                return;
-            }
-        }
+    template<std::size_t StaticExtent = std::dynamic_extent, typename T, VectorOperand Src>
+    inline void assign_fixed_extent(T* dst, std::size_t count, const Src& src, WorkspaceArena& arena) {
+        detail::assign_fixed_extent_impl<StaticExtent>(dst, count, src, arena);
+    }
 
-        if constexpr (EffectiveExtent != std::dynamic_extent) {
-            KEISAN_PRAGMA_SIMD
-            for (std::size_t i = 0; i < EffectiveExtent; ++i) {
-                dst[i] = static_cast<T>(storage[i]);
-            }
-        } else {
-            KEISAN_PRAGMA_SIMD
-            for (std::size_t i = 0; i < count; ++i) {
-                dst[i] = static_cast<T>(storage[i]);
-            }
-        }
+    template<typename T, VectorOperand Src>
+    KEISAN_HOST_DEVICE_INLINE void assign_into(T* dst, std::size_t count, const Src& src, WorkspaceArena& arena) {
+        assign_fixed_extent<std::dynamic_extent>(dst, count, src, arena);
     }
 
     template<std::size_t StaticExtent = std::dynamic_extent, typename T, VectorOperand Src>
@@ -1007,10 +1165,18 @@ namespace keisan {
                     constexpr std::size_t W = V::width;
                     const V vs(s);
                     std::size_t i = 0;
-                    for (; i + W <= n; i += W) {
-                        V va = V::loadu(p + i);
-                        fn(va, vs);
-                        va.storeu(p + i);
+                    if (simd::is_aligned<alignof(V)>(p)) {
+                        for (; i + W <= n; i += W) {
+                            V va = V::loada(p + i);
+                            fn(va, vs);
+                            va.storea(p + i);
+                        }
+                    } else {
+                        for (; i + W <= n; i += W) {
+                            V va = V::loadu(p + i);
+                            fn(va, vs);
+                            va.storeu(p + i);
+                        }
                     }
                     for (; i < n; ++i) { fn(p[i], s); }
                     return;
@@ -1018,6 +1184,27 @@ namespace keisan {
             }
             KEISAN_PRAGMA_SIMD
             for (std::size_t i = 0; i < n; ++i) { fn(p[i], s); }
+        }
+
+        template<bool DstAligned, bool SrcAligned, typename T, typename StorageT, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_simd_loop(T* p, std::size_t n, const StorageT& storage, CompoundFn fn) noexcept {
+            using V = simd::SimdVec<T>;
+            constexpr std::size_t W = V::width;
+            std::size_t i = 0;
+            for (; i + W <= n; i += W) {
+                V va = [&]() {
+                    if constexpr (DstAligned) { return V::loada(p + i); }
+                    else { return V::loadu(p + i); }
+                }();
+                const V vb = [&]() {
+                    if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
+                    else { return storage.template eval_simd<V>(i); }
+                }();
+                fn(va, vb);
+                if constexpr (DstAligned) { va.storea(p + i); }
+                else { va.storeu(p + i); }
+            }
+            for (; i < n; ++i) { fn(p[i], static_cast<T>(storage[i])); }
         }
 
         template<typename T, VectorOperand Src, typename CompoundFn>
@@ -1048,15 +1235,17 @@ namespace keisan {
                 using V = simd::SimdVec<T>;
                 if constexpr (can_eval_simd_v<StorageT, V> &&
                               requires(V& va, const V& vb) { fn(va, vb); }) {
-                    constexpr std::size_t W = V::width;
-                    std::size_t i = 0;
-                    for (; i + W <= n; i += W) {
-                        V va = V::loadu(p + i);
-                        const V vb = storage.template eval_simd<V>(i);
-                        fn(va, vb);
-                        va.storeu(p + i);
+                    const bool dst_aligned = simd::is_aligned<alignof(V)>(p);
+                    const bool src_aligned = storage.template is_aligned<alignof(V)>();
+                    if (dst_aligned && src_aligned) {
+                        apply_vec_inplace_simd_loop<true, true>(p, n, storage, fn);
+                    } else if (dst_aligned) {
+                        apply_vec_inplace_simd_loop<true, false>(p, n, storage, fn);
+                    } else if (src_aligned) {
+                        apply_vec_inplace_simd_loop<false, true>(p, n, storage, fn);
+                    } else {
+                        apply_vec_inplace_simd_loop<false, false>(p, n, storage, fn);
                     }
-                    for (; i < n; ++i) { fn(p[i], static_cast<T>(storage[i])); }
                     return;
                 }
             }
@@ -1157,10 +1346,33 @@ namespace keisan {
             }
         }
 
+        template<typename T, typename Alloc, VectorOperand Src>
+        inline void assign_zero_malloc(std::vector<T, Alloc>& dst, const Src& src, WorkspaceArena& arena) {
+            const std::size_t n = src.size();
+            if (dst.capacity() < n) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error,
+                                      "keisan: destination capacity < source size (zero-malloc invariant violated)");
+                return;
+            }
+            if (n < dst.size()) {
+                assign_into(dst.data(), n, src, arena);
+                dst.resize(n);
+            } else {
+                dst.resize(n);
+                assign_into(dst.data(), n, src, arena);
+            }
+        }
+
         template<typename T, std::size_t Extent, VectorOperand Src>
         KEISAN_HOST_DEVICE_INLINE void assign_zero_malloc(std::span<T, Extent> dst, const Src& src) {
             KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: span size mismatch in assignment");
             assign_fixed_extent<Extent>(dst.data(), dst.size(), src);
+        }
+
+        template<typename T, std::size_t Extent, VectorOperand Src>
+        inline void assign_zero_malloc(std::span<T, Extent> dst, const Src& src, WorkspaceArena& arena) {
+            KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: span size mismatch in assignment");
+            assign_fixed_extent<Extent>(dst.data(), dst.size(), src, arena);
         }
 
         template<typename T, std::size_t N, VectorOperand Src>
@@ -1169,9 +1381,15 @@ namespace keisan {
             assign_fixed_extent<N>(dst.data(), N, src);
         }
 
-        template<typename T, VectorOperand Src>
+        template<typename T, std::size_t N, VectorOperand Src>
+        inline void assign_zero_malloc(std::array<T, N>& dst, const Src& src, WorkspaceArena& arena) {
+            KEISAN_CHECK_SIZE_EQ(N, src.size(), "keisan: array size mismatch in assignment");
+            assign_fixed_extent<N>(dst.data(), N, src, arena);
+        }
+
+        template<typename T, VectorOperand Src, typename Scratch>
             requires (!std::is_const_v<T>)
-        KEISAN_HOST_DEVICE_INLINE void assign_zero_malloc(StridedSpan<T> dst, const Src& src) {
+        KEISAN_HOST_DEVICE_INLINE void assign_strided_impl(StridedSpan<T> dst, const Src& src, Scratch&& scratch) {
             KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: StridedSpan size mismatch in assignment");
             const std::size_t n = dst.size();
             if (n == 0) return;
@@ -1181,7 +1399,7 @@ namespace keisan {
             const char* dst_end = dst_begin + span_elems * sizeof(T);
             if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
                 with_overlap_scratch<T, 1024>(
-                    n, std::span<T>{},
+                    n, std::forward<Scratch>(scratch),
                     "keisan: StridedSpan assignment overlap exceeds stack buffer",
                     [&](T* buf) {
                         for (std::size_t i = 0; i < n; ++i) { buf[i] = static_cast<T>(storage[i]); }
@@ -1195,6 +1413,18 @@ namespace keisan {
             for (std::size_t i = 0; i < n; ++i) {
                 dst[i] = static_cast<T>(storage[i]);
             }
+        }
+
+        template<typename T, VectorOperand Src>
+            requires (!std::is_const_v<T>)
+        KEISAN_HOST_DEVICE_INLINE void assign_zero_malloc(StridedSpan<T> dst, const Src& src) {
+            assign_strided_impl(dst, src, std::span<T>{});
+        }
+
+        template<typename T, VectorOperand Src>
+            requires (!std::is_const_v<T>)
+        inline void assign_zero_malloc(StridedSpan<T> dst, const Src& src, WorkspaceArena& arena) {
+            assign_strided_impl(dst, src, arena);
         }
     } // namespace detail
 
@@ -1418,9 +1648,16 @@ namespace keisan {
                 using V = simd::SimdVec<T>;
                 constexpr std::size_t W = V::width;
                 std::size_t i = 0;
-                for (; i + W <= n; i += W) {
-                    const V val = V::loadu(p + i);
-                    (-val).storeu(p + i);
+                if (simd::is_aligned<alignof(V)>(p)) {
+                    for (; i + W <= n; i += W) {
+                        const V val = V::loada(p + i);
+                        (-val).storea(p + i);
+                    }
+                } else {
+                    for (; i + W <= n; i += W) {
+                        const V val = V::loadu(p + i);
+                        (-val).storeu(p + i);
+                    }
                 }
                 for (; i < n; ++i) { p[i] = -p[i]; }
                 return std::move(v);
@@ -1635,16 +1872,38 @@ namespace keisan {
         detail::assign_zero_malloc(dst, src);
     }
 
+    template<typename T, typename Alloc, VectorOperand Src>
+    inline void assign(std::vector<T, Alloc>& dst, const Src& src, WorkspaceArena& arena) {
+        detail::assign_zero_malloc(dst, src, arena);
+    }
+
     template<typename T, std::size_t Extent, VectorOperand Src>
         requires (!std::is_const_v<T>)
     KEISAN_HOST_DEVICE_INLINE void assign(std::span<T, Extent> dst, const Src& src) {
         detail::assign_zero_malloc(dst, src);
     }
 
+    template<typename T, std::size_t Extent, VectorOperand Src>
+        requires (!std::is_const_v<T>)
+    inline void assign(std::span<T, Extent> dst, const Src& src, WorkspaceArena& arena) {
+        detail::assign_zero_malloc(dst, src, arena);
+    }
+
+    template<typename T, std::size_t N, VectorOperand Src>
+    inline void assign(std::array<T, N>& dst, const Src& src, WorkspaceArena& arena) {
+        detail::assign_zero_malloc(dst, src, arena);
+    }
+
     template<typename T, VectorOperand Src>
         requires (!std::is_const_v<T>)
     KEISAN_HOST_DEVICE_INLINE void assign(StridedSpan<T> dst, const Src& src) {
         detail::assign_zero_malloc(dst, src);
+    }
+
+    template<typename T, VectorOperand Src>
+        requires (!std::is_const_v<T>)
+    inline void assign(StridedSpan<T> dst, const Src& src, WorkspaceArena& arena) {
+        detail::assign_zero_malloc(dst, src, arena);
     }
 
     // ============================================================================
@@ -1822,13 +2081,17 @@ namespace keisan {
                 if constexpr (simd::is_supported_v<T>) {
                     using V = simd::SimdVec<T>;
                     if constexpr (detail::can_eval_simd_v<StorageT, V>) {
-                        constexpr std::size_t W = V::width;
-                        std::size_t i = 0;
-                        for (; i + W <= n; i += W) {
-                            const V v = storage.template eval_simd<V>(i);
-                            v.storeu(p + i);
+                        const bool dst_aligned = simd::is_aligned<alignof(V)>(p);
+                        const bool src_aligned = storage.template is_aligned<alignof(V)>();
+                        if (dst_aligned && src_aligned) {
+                            detail::assign_simd_loop<std::dynamic_extent, true, true>(p, n, storage);
+                        } else if (dst_aligned) {
+                            detail::assign_simd_loop<std::dynamic_extent, true, false>(p, n, storage);
+                        } else if (src_aligned) {
+                            detail::assign_simd_loop<std::dynamic_extent, false, true>(p, n, storage);
+                        } else {
+                            detail::assign_simd_loop<std::dynamic_extent, false, false>(p, n, storage);
                         }
-                        for (; i < n; ++i) { p[i] = static_cast<T>(storage[i]); }
                         return;
                     }
                 }
