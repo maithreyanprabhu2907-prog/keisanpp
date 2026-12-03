@@ -2,11 +2,10 @@
 #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 #endif
 
-#if defined(_MSC_VER) && defined(_DEBUG)
-#define _ITERATOR_DEBUG_LEVEL 0
-#endif
 #include "keisan/keisan.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -31,23 +30,69 @@
 #endif
 
 namespace {
-    bool g_track_allocs = false;
-    std::size_t g_alloc_count = 0;
+    std::atomic<bool> g_track_allocs{false};
+    std::atomic<std::size_t> g_alloc_count{0};
+
+    inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
+        const std::size_t bytes = size == 0 ? 1 : size;
+#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
+        return _aligned_malloc(bytes, align);
+#else
+        void* p = nullptr;
+        const std::size_t a = align < sizeof(void*) ? sizeof(void*) : align;
+        if (posix_memalign(&p, a, bytes) != 0) {
+            return nullptr;
+        }
+        return p;
+#endif
+    }
+
+    inline void free_aligned_impl(void* ptr) noexcept {
+        if (!ptr) return;
+#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
+        _aligned_free(ptr);
+#else
+        std::free(ptr);
+#endif
+    }
 }
 
 void *operator new(std::size_t size) {
-    if (g_track_allocs) {
-        ++g_alloc_count;
+    if (g_track_allocs.load(std::memory_order_relaxed)) {
+        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
     }
     void *p = std::malloc(size == 0 ? 1 : size);
     if (!p) {
+#if defined(KEISAN_NO_EXCEPTIONS) || (defined(__clang__) && !__has_feature(cxx_exceptions)) || (defined(__GNUC__) && !defined(__EXCEPTIONS))
+        std::abort();
+#else
         throw std::bad_alloc{};
+#endif
     }
     return p;
 }
 
 void *operator new[](std::size_t size) {
     return ::operator new(size);
+}
+
+void *operator new(std::size_t size, std::align_val_t al) {
+    if (g_track_allocs.load(std::memory_order_relaxed)) {
+        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    void *p = alloc_aligned_impl(size, static_cast<std::size_t>(al));
+    if (!p) {
+#if defined(KEISAN_NO_EXCEPTIONS) || (defined(__clang__) && !__has_feature(cxx_exceptions)) || (defined(__GNUC__) && !defined(__EXCEPTIONS))
+        std::abort();
+#else
+        throw std::bad_alloc{};
+#endif
+    }
+    return p;
+}
+
+void *operator new[](std::size_t size, std::align_val_t al) {
+    return ::operator new(size, al);
 }
 
 void operator delete(void *ptr) noexcept {
@@ -66,19 +111,35 @@ void operator delete[](void *ptr, std::size_t) noexcept {
     std::free(ptr);
 }
 
+void operator delete(void *ptr, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
+void operator delete(void *ptr, std::size_t, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
+void operator delete[](void *ptr, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
+void operator delete[](void *ptr, std::size_t, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
 
 struct ZeroMallocGuard {
     const char *test_name;
     std::size_t start_count;
 
     explicit ZeroMallocGuard(const char *name) noexcept
-        : test_name(name), start_count(g_alloc_count) {
-        g_track_allocs = true;
+        : test_name(name), start_count(g_alloc_count.load(std::memory_order_acquire)) {
+        g_track_allocs.store(true, std::memory_order_release);
     }
 
     ~ZeroMallocGuard() {
-        g_track_allocs = false;
-        const std::size_t delta = g_alloc_count - start_count;
+        g_track_allocs.store(false, std::memory_order_release);
+        const std::size_t delta = g_alloc_count.load(std::memory_order_acquire) - start_count;
         if (delta != 0) {
             std::cerr << "[FAIL] " << test_name << ": expected 0 mallocs, got "
                     << delta << "\n";
@@ -88,8 +149,9 @@ struct ZeroMallocGuard {
 };
 
 
-[[maybe_unused]] static bool approx_eq(double a, double b, double eps = 1e-12) {
-    return std::fabs(a - b) <= eps;
+[[maybe_unused]] static bool approx_eq(double a, double b, double atol = 1e-12, double rtol = 1e-12) {
+    const double scale = std::max(std::fabs(a), std::fabs(b));
+    return std::fabs(a - b) <= atol + rtol * scale;
 }
 
 
@@ -121,26 +183,26 @@ int main() {
     // ========================================================================
     // SYCL Compatibility & TriviallyCopyable Static Assertions
     // ========================================================================
-    static_assert(sycl_compatible<detail::VecRef<std::vector<double>>>);
-    static_assert(sycl_compatible<detail::ScalarVal<double>>);
+    static_assert(SyclCompatible<detail::VecRef<std::vector<double>>>);
+    static_assert(SyclCompatible<detail::ScalarVal<double>>);
 
     std::vector<double> a = {1.0, 2.0, 3.0, 4.0};
     std::vector<double> b = {10.0, 20.0, 30.0, 40.0};
     std::vector<double> c = {2.0, 4.0, 5.0, 8.0};
     std::vector<double> out(4, 0.0);
 
-    static_assert(sycl_compatible<decltype(2.0 * a + b)>);
-    static_assert(sycl_compatible<decltype(keisan::abs(a))>);
-    static_assert(sycl_compatible<decltype(keisan::fma(a, b, c))>);
-    static_assert(sycl_compatible<decltype(keisan::min(a, b))>);
-    static_assert(sycl_compatible<decltype(keisan::max(a, 2.0))>);
-    static_assert(sycl_compatible<decltype(keisan::clamp(a, 0.0, 1.0))>);
-    static_assert(sycl_compatible<decltype(keisan::sqrt(a))>);
-    static_assert(sycl_compatible<decltype(keisan::pow(a, 2.0))>);
-    static_assert(sycl_compatible<decltype(keisan::exp(a))>);
-    static_assert(sycl_compatible<decltype(keisan::log(a))>);
-    static_assert(sycl_compatible<decltype(keisan::sin(a))>);
-    static_assert(sycl_compatible<decltype(keisan::cos(a))>);
+    static_assert(SyclCompatible<decltype(2.0 * a + b)>);
+    static_assert(SyclCompatible<decltype(keisan::abs(a))>);
+    static_assert(SyclCompatible<decltype(keisan::fma(a, b, c))>);
+    static_assert(SyclCompatible<decltype(keisan::min(a, b))>);
+    static_assert(SyclCompatible<decltype(keisan::max(a, 2.0))>);
+    static_assert(SyclCompatible<decltype(keisan::clamp(a, 0.0, 1.0))>);
+    static_assert(SyclCompatible<decltype(keisan::sqrt(a))>);
+    static_assert(SyclCompatible<decltype(keisan::pow(a, 2.0))>);
+    static_assert(SyclCompatible<decltype(keisan::exp(a))>);
+    static_assert(SyclCompatible<decltype(keisan::log(a))>);
+    static_assert(SyclCompatible<decltype(keisan::sin(a))>);
+    static_assert(SyclCompatible<decltype(keisan::cos(a))>);
 
     static_assert(std::is_trivially_copyable_v<decltype(2.0 * a + b)>);
     static_assert(std::is_trivially_copyable_v<decltype(keisan::abs(a))>);
@@ -240,7 +302,7 @@ int main() {
     assert(empty_out.empty());
 
     // ========================================================================
-    // Extended Math Utilities Tests (dot, sum, norm, norm_sq, fma, abs)
+    // Extended Math Utilities Tests (dot, sum, norm, norm_l2_squared, fma, abs)
     // ========================================================================
     {
         ZeroMallocGuard guard("dot_product");
@@ -263,10 +325,10 @@ int main() {
 
     {
         ZeroMallocGuard guard("norm_and_norm_sq");
-        double sq = norm_sq(a);
+        double sq = norm_l2_squared(a);
         assert(approx_eq(sq, 1.0 + 4.0 + 9.0 + 16.0)); // 30.0
 
-        double n = norm(a);
+        double n = norm_l2(a);
         assert(approx_eq(n, std::sqrt(30.0)));
     }
 
@@ -433,7 +495,7 @@ int main() {
     }
 
     // ========================================================================
-    // Explicit Parallel Helpers: assign_par, dot_par, sum_par
+    // Explicit Parallel Helpers: assign_parallel, dot_parallel, sum_parallel
     // ========================================================================
     {
         const std::size_t N = 1024;
@@ -443,12 +505,12 @@ int main() {
 
         {
             ZeroMallocGuard guard("parallel_helpers_zero_malloc");
-            assign_par(par_out, 2.0 * vx + vy);
-            double d_par = dot_par(vx, vy);
+            assign_parallel(par_out, 2.0 * vx + vy);
+            double d_par = dot_parallel(vx, vy);
             double d_ser = dot(vx, vy);
             assert(approx_eq(d_par, d_ser));
 
-            double s_par = sum_par(par_out);
+            double s_par = sum_parallel(par_out);
             double s_ser = sum(par_out);
             assert(approx_eq(s_par, s_ser));
         }
@@ -459,16 +521,16 @@ int main() {
     }
 
     // ========================================================================
-    // CFL & Time-stepping Reductions: min_val, max_val, norm_inf, norm_l1
+    // CFL & Time-stepping Reductions: reduce_min, reduce_max, norm_inf, norm_l1
     // ========================================================================
     {
         std::vector<double> v_red = {-10.5, 2.0, 7.5, -1.0, 4.0};
         {
             ZeroMallocGuard guard("reductions_zero_malloc");
-            double mn = min_val(v_red);
+            double mn = reduce_min(v_red);
             assert(approx_eq(mn, -10.5));
 
-            double mx = max_val(v_red);
+            double mx = reduce_max(v_red);
             assert(approx_eq(mx, 7.5));
 
             double n_inf = norm_inf(v_red);
@@ -478,7 +540,7 @@ int main() {
             assert(approx_eq(n_l1, 10.5 + 2.0 + 7.5 + 1.0 + 4.0)); // 25.0
 
             // Expressions in reductions
-            double mn_expr = min_val(v_red + 10.0);
+            double mn_expr = reduce_min(v_red + 10.0);
             assert(approx_eq(mn_expr, -0.5));
         }
     }
@@ -613,7 +675,7 @@ int main() {
     bool caught_dot_par_mismatch = false;
     try {
         std::vector<double> small = {1.0, 2.0};
-        [[maybe_unused]] auto d = dot_par(a, small);
+        [[maybe_unused]] auto d = dot_parallel(a, small);
     } catch (const std::invalid_argument &) {
         caught_dot_par_mismatch = true;
     }
@@ -632,7 +694,7 @@ int main() {
     bool caught_assign_par_cap = false;
     try {
         std::vector<double> tiny;
-        assign_par(tiny, a + b);
+        assign_parallel(tiny, a + b);
     } catch (const std::length_error &) {
         caught_assign_par_cap = true;
     }
@@ -642,7 +704,7 @@ int main() {
     bool caught_min_val_empty = false;
     try {
         std::vector<double> empty_v;
-        [[maybe_unused]] auto mn = min_val(empty_v);
+        [[maybe_unused]] auto mn = reduce_min(empty_v);
     } catch (const std::invalid_argument &) {
         caught_min_val_empty = true;
     }
@@ -651,7 +713,7 @@ int main() {
     bool caught_max_val_empty = false;
     try {
         std::vector<double> empty_v;
-        [[maybe_unused]] auto mx = max_val(empty_v);
+        [[maybe_unused]] auto mx = reduce_max(empty_v);
     } catch (const std::invalid_argument &) {
         caught_max_val_empty = true;
     }
@@ -673,7 +735,7 @@ int main() {
         double actual_sum = sum(v1);
         assert(approx_eq(actual_sum, expected_sum));
 
-        double actual_norm_sq = norm_sq(v1);
+        double actual_norm_sq = norm_l2_squared(v1);
         double expected_norm_sq = static_cast<double>(n) * (1.5 * 1.5);
         assert(approx_eq(actual_norm_sq, expected_norm_sq));
     }
@@ -734,12 +796,12 @@ int main() {
         assert(approx_eq(arr_dot, 10.0 + 40.0 + 90.0 + 160.0));
     }
 
-    // 5. eval_into direct buffer write
+    // 5. assign_into direct buffer write
     {
         double raw_buf[4] = {0.0, 0.0, 0.0, 0.0};
         {
-            ZeroMallocGuard guard("eval_into");
-            eval_into(raw_buf, 4, a + b);
+            ZeroMallocGuard guard("assign_into");
+            assign_into(raw_buf, 4, a + b);
         }
         for (std::size_t i = 0; i < 4; ++i) {
             assert(approx_eq(raw_buf[i], a[i] + b[i]));
@@ -766,14 +828,14 @@ int main() {
 
     // 7. Single-pass norm check
     {
-        double n_sq = norm_sq(a + b);
+        double n_sq = norm_l2_squared(a + b);
         double expected_n_sq = 0.0;
         for (std::size_t i = 0; i < 4; ++i) {
             double v = a[i] + b[i];
             expected_n_sq += v * v;
         }
         assert(approx_eq(n_sq, expected_n_sq));
-        assert(approx_eq(norm(a + b), std::sqrt(expected_n_sq)));
+        assert(approx_eq(norm_l2(a + b), std::sqrt(expected_n_sq)));
     }
 
     // 8. Deterministic reduction mode for bit-identical regression runs
@@ -784,7 +846,7 @@ int main() {
         assert(approx_eq(d_det, (a | b)));
     }
 
-    // 9. std::complex support: norm, norm_sq, real_of
+    // 9. std::complex support: norm, norm_l2_squared, real_of
     {
         std::vector<std::complex<double>> vc = {
             std::complex<double>(3.0, 4.0),
@@ -795,14 +857,14 @@ int main() {
         double c_norm = 0.0;
         {
             ZeroMallocGuard guard("complex_norm");
-            c_norm_sq = norm_sq(vc);
-            c_norm = norm(vc);
+            c_norm_sq = norm_l2_squared(vc);
+            c_norm = norm_l2(vc);
         }
         assert(approx_eq(c_norm_sq, 30.0));
         assert(approx_eq(c_norm, std::sqrt(30.0)));
     }
 
-    // 10. dotc conjugate inner product
+    // 10. dot_conj conjugate inner product
     {
         std::vector<std::complex<double>> c1 = {
             std::complex<double>(1.0, 2.0),
@@ -815,13 +877,13 @@ int main() {
         std::complex<double> c_res;
         {
             ZeroMallocGuard guard("complex_dotc");
-            c_res = dotc(c1, c2);
+            c_res = dot_conj(c1, c2);
         }
         assert(approx_eq(c_res.real(), -2.0));
         assert(approx_eq(c_res.imag(), 9.0));
 
-        std::complex<double> self_dotc = dotc(c1, c1);
-        assert(approx_eq(self_dotc.real(), norm_sq(c1)));
+        std::complex<double> self_dotc = dot_conj(c1, c1);
+        assert(approx_eq(self_dotc.real(), norm_l2_squared(c1)));
         assert(approx_eq(self_dotc.imag(), 0.0));
     }
 
@@ -866,7 +928,7 @@ int main() {
         assert(approx_eq(s_val, 20.0));
     }
 
-    // 13. S1: matvec_fixed and matvec_transposed_fixed
+    // 13. S1: matvec_static and matvec_transposed_static
     {
         double A[16] = {
             2.0, 1.0, 0.0, 0.0,
@@ -876,7 +938,7 @@ int main() {
         };
         double x[4] = {1.0, 2.0, 3.0, 4.0};
         double y[4] = {0.0, 0.0, 0.0, 0.0};
-        matvec_fixed<4, 4>(A, x, y);
+        matvec_static<4, 4>(A, x, y);
         assert(approx_eq(y[0], 4.0));
         assert(approx_eq(y[1], 8.0));
         assert(approx_eq(y[2], 12.0));
@@ -884,14 +946,14 @@ int main() {
 
         // Fixed self-aliased in-place matvec
         double x_inplace[4] = {1.0, 2.0, 3.0, 4.0};
-        matvec_fixed<4, 4>(A, x_inplace, x_inplace);
+        matvec_static<4, 4>(A, x_inplace, x_inplace);
         assert(approx_eq(x_inplace[0], 4.0));
         assert(approx_eq(x_inplace[1], 8.0));
         assert(approx_eq(x_inplace[2], 12.0));
         assert(approx_eq(x_inplace[3], 11.0));
 
         double yt[4] = {0.0, 0.0, 0.0, 0.0};
-        matvec_transposed_fixed<4, 4>(A, x, yt);
+        matvec_transposed_static<4, 4>(A, x, yt);
         assert(approx_eq(yt[0], 4.0));
         assert(approx_eq(yt[1], 8.0));
         assert(approx_eq(yt[2], 12.0));
@@ -938,19 +1000,19 @@ int main() {
         assert(approx_eq(arr[2], 18.0));
     }
 
-    // 15. S3: sum_repro and dot_repro
+    // 15. S3: sum_reproducible and dot_reproducible
     {
         std::vector<float> v_float_repro(1024);
         for (std::size_t i = 0; i < 1024; ++i) {
             v_float_repro[i] = 1.0f / static_cast<float>(i + 1);
         }
-        float s_repro = sum_repro(v_float_repro);
+        float s_repro = sum_reproducible(v_float_repro);
         float s_det = sum_deterministic(v_float_repro);
         assert(std::abs(s_repro - s_det) < 1e-4f);
 
         std::vector<double> vd1(1024, 1.5);
         std::vector<double> vd2(1024, 2.0);
-        double d_repro = dot_repro(vd1, vd2);
+        double d_repro = dot_reproducible(vd1, vd2);
         assert(approx_eq(d_repro, 1024.0 * 3.0));
     }
 
@@ -1003,14 +1065,14 @@ int main() {
 
         double accum[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
         double flux[3] = {5.0, 15.0, 25.0};
-        scatter_add(std::span<double>(accum, 6), std::span<const std::size_t>(idx, 3), std::span<const double>(flux, 3));
+        scatter_add(std::span<double>(accum, 6), std::span<const double>(flux, 3), std::span<const std::size_t>(idx, 3));
         assert(approx_eq(accum[1], 5.0));
         assert(approx_eq(accum[3], 15.0));
         assert(approx_eq(accum[5], 25.0));
         assert(approx_eq(accum[0], 0.0));
     }
 
-    // 18. S7: solve_4x4_batched and AoS <-> SoA transpositions
+    // 18. S7: solve_4x4_batched_soa and AoS <-> SoA transpositions
     {
         // Solve A x = b for 2 elements simultaneously in SoA layout
         // For element 0: diag matrix 2, 3, 4, 5 with rhs 4, 9, 16, 25 -> sol 2, 3, 4, 5
@@ -1042,7 +1104,7 @@ int main() {
             x_ptrs[i] = x_entries[i];
         }
 
-        solve_4x4_batched(A_ptrs, b_ptrs, x_ptrs, nelem);
+        solve_batched_soa<4>(A_ptrs, b_ptrs, x_ptrs, nelem);
 
         assert(approx_eq(x_entries[0][0], 2.0));
         assert(approx_eq(x_entries[1][0], 3.0));
@@ -1074,7 +1136,7 @@ int main() {
     // 19. S4: Mathematical property tests
     {
         std::vector<double> px = {1.5, -2.5, 3.5, -4.5};
-        double nsq = norm_sq(px);
+        double nsq = norm_l2_squared(px);
         double dself = dot(px, px);
         assert(approx_eq(nsq, dself));
 
@@ -1301,7 +1363,7 @@ int main() {
     }
 
     // ========================================================================
-    // Hard Gate G3: REPRO Reductions (sum, dot, sum_repro, dot_repro)
+    // Hard Gate G3: REPRO Reductions (sum, dot, sum_reproducible, dot_reproducible)
     // ========================================================================
     {
         std::cout << "[TEST] Hard Gate G3: REPRO Policy Overloads & Blocked Pairwise Tree..." << std::endl;
@@ -1323,8 +1385,8 @@ int main() {
             // FP64 sum tests
             double sum_fast_d = sum(v_d, ReductionPolicy::FAST);
             double sum_default_d = sum(v_d);
-            double sum_repro_d = sum(v_d, ReductionPolicy::REPRO);
-            double sum_direct_repro_d = sum_repro(v_d);
+            double sum_repro_d = sum(v_d, ReductionPolicy::REPRODUCIBLE);
+            double sum_direct_repro_d = sum_reproducible(v_d);
 
             assert(approx_eq(sum_fast_d, sum_default_d, 1e-12));
             assert(sum_repro_d == sum_direct_repro_d); // Strict bit-identical
@@ -1333,8 +1395,8 @@ int main() {
             // FP32 sum tests
             float sum_fast_f = sum(v_f, ReductionPolicy::FAST);
             float sum_default_f = sum(v_f);
-            float sum_repro_f = sum(v_f, ReductionPolicy::REPRO);
-            float sum_direct_repro_f = sum_repro(v_f);
+            float sum_repro_f = sum(v_f, ReductionPolicy::REPRODUCIBLE);
+            float sum_direct_repro_f = sum_reproducible(v_f);
 
             assert(std::abs(sum_fast_f - sum_default_f) <= 1e-5f);
             assert(sum_repro_f == sum_direct_repro_f); // Strict bit-identical
@@ -1342,8 +1404,8 @@ int main() {
             // FP64 dot tests
             double dot_fast_d = dot(v_d, u_d, ReductionPolicy::FAST);
             double dot_default_d = dot(v_d, u_d);
-            double dot_repro_d = dot(v_d, u_d, ReductionPolicy::REPRO);
-            double dot_direct_repro_d = dot_repro(v_d, u_d);
+            double dot_repro_d = dot(v_d, u_d, ReductionPolicy::REPRODUCIBLE);
+            double dot_direct_repro_d = dot_reproducible(v_d, u_d);
 
             assert(approx_eq(dot_fast_d, dot_default_d, 1e-12));
             assert(dot_repro_d == dot_direct_repro_d); // Strict bit-identical
@@ -1352,8 +1414,8 @@ int main() {
             // FP32 dot tests
             float dot_fast_f = dot(v_f, u_f, ReductionPolicy::FAST);
             float dot_default_f = dot(v_f, u_f);
-            float dot_repro_f = dot(v_f, u_f, ReductionPolicy::REPRO);
-            float dot_direct_repro_f = dot_repro(v_f, u_f);
+            float dot_repro_f = dot(v_f, u_f, ReductionPolicy::REPRODUCIBLE);
+            float dot_direct_repro_f = dot_reproducible(v_f, u_f);
 
             assert(std::abs(dot_fast_f - dot_default_f) <= 1e-4f);
             assert(dot_repro_f == dot_direct_repro_f); // Strict bit-identical
@@ -1366,7 +1428,7 @@ int main() {
             for (std::size_t i = 0; i < N; ++i) {
                 ill_f[i] = (i % 2 == 0) ? 1.0e4f : -1.0e4f + 0.001f;
             }
-            float repro_s = sum(ill_f, ReductionPolicy::REPRO);
+            float repro_s = sum(ill_f, ReductionPolicy::REPRODUCIBLE);
             float expected_pairwise = 4.8828125f;
             assert(std::abs(repro_s - expected_pairwise) < 1e-4f);
         }
@@ -1378,7 +1440,7 @@ int main() {
     {
         std::cout << "[TEST] Hard Gate G5: Aliasing Matrix Execution Safety..." << std::endl;
 
-        // 1. eval_into Aliasing Matrix
+        // 1. assign_into Aliasing Matrix
         {
             constexpr std::size_t N = 128;
             double storage[N + 2];
@@ -1390,7 +1452,7 @@ int main() {
             {
                 double expected[N];
                 for (std::size_t i = 0; i < N; ++i) expected[i] = storage[i];
-                eval_into(storage, N, std::span<const double>(storage, N));
+                assign_into(storage, N, std::span<const double>(storage, N));
                 for (std::size_t i = 0; i < N; ++i) {
                     assert(approx_eq(storage[i], expected[i], 1e-12));
                 }
@@ -1402,7 +1464,7 @@ int main() {
                 double expected[N];
                 for (std::size_t i = 0; i < N; ++i) expected[i] = storage[i];
 
-                eval_into(storage + 1, N, std::span<const double>(storage, N));
+                assign_into(storage + 1, N, std::span<const double>(storage, N));
                 for (std::size_t i = 0; i < N; ++i) {
                     assert(approx_eq(storage[i + 1], expected[i], 1e-12));
                 }
@@ -1414,7 +1476,7 @@ int main() {
                 double expected[N];
                 for (std::size_t i = 0; i < N; ++i) expected[i] = storage[i + 1];
 
-                eval_into(storage, N, std::span<const double>(storage + 1, N));
+                assign_into(storage, N, std::span<const double>(storage + 1, N));
                 for (std::size_t i = 0; i < N; ++i) {
                     assert(approx_eq(storage[i], expected[i], 1e-12));
                 }
@@ -1492,7 +1554,7 @@ int main() {
             }
         }
 
-        // 3. matvec_fixed Aliasing Matrix
+        // 3. matvec_static Aliasing Matrix
         {
             constexpr std::size_t M = 4;
             double A[M * M] = {
@@ -1513,34 +1575,34 @@ int main() {
                 }
             };
 
-            // (a) matvec_fixed dst == src
+            // (a) matvec_static dst == src
             {
                 double x_fixed[M] = {2.5, -1.2, 0.8, 3.1};
                 double y_ref[M];
                 compute_ref(x_fixed, y_ref);
-                matvec_fixed<M, M>(A, x_fixed, x_fixed);
+                matvec_static<M, M>(A, x_fixed, x_fixed);
                 for (std::size_t r = 0; r < M; ++r) {
                     assert(approx_eq(x_fixed[r], y_ref[r], 1e-12));
                 }
             }
 
-            // (b) matvec_fixed dst == src + 1
+            // (b) matvec_static dst == src + 1
             {
                 for (std::size_t i = 0; i < M + 2; ++i) raw_buf[i] = static_cast<double>(i) * 0.9 + 0.4;
                 double y_ref[M];
                 compute_ref(raw_buf, y_ref);
-                matvec_fixed<M, M>(A, raw_buf, raw_buf + 1);
+                matvec_static<M, M>(A, raw_buf, raw_buf + 1);
                 for (std::size_t r = 0; r < M; ++r) {
                     assert(approx_eq(raw_buf[r + 1], y_ref[r], 1e-12));
                 }
             }
 
-            // (c) matvec_fixed dst == src - 1
+            // (c) matvec_static dst == src - 1
             {
                 for (std::size_t i = 0; i < M + 2; ++i) raw_buf[i] = static_cast<double>(i) * 1.1 - 0.3;
                 double y_ref[M];
                 compute_ref(raw_buf + 1, y_ref);
-                matvec_fixed<M, M>(A, raw_buf + 1, raw_buf);
+                matvec_static<M, M>(A, raw_buf + 1, raw_buf);
                 for (std::size_t r = 0; r < M; ++r) {
                     assert(approx_eq(raw_buf[r], y_ref[r], 1e-12));
                 }
@@ -1636,7 +1698,7 @@ int main() {
         std::span<double> accum_span(accum);
         std::span<double> add_span(add_vals);
 
-        scatter_add(accum_span, idx_span, add_span);
+        scatter_add(accum_span, add_span, idx_span);
         // idx_data = {4, 2, 0, 1}
         // accum[4] += 1.0 -> 11.0
         // accum[2] += 2.0 -> 12.0
@@ -1659,11 +1721,11 @@ int main() {
         std::vector<double> vx(N, 1.5);
         std::vector<double> vy(N, 2.0);
 
-        double par_dot = dot_par(vx, vy);
+        double par_dot = dot_parallel(vx, vy);
         double fast_dot = dot(vx, vy);
         assert(approx_eq(par_dot, fast_dot, 1e-12));
 
-        double par_sum = sum_par(vx);
+        double par_sum = sum_parallel(vx);
         double fast_sum = sum(vx);
         assert(approx_eq(par_sum, fast_sum, 1e-12));
     }

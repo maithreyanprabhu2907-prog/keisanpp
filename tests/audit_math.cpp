@@ -195,7 +195,7 @@ void audit_contract_axis() {
 }
 
 void audit_matvec() {
-    std::cout << "[AUDIT] 2. Testing matvec & matvec_fixed..." << std::endl;
+    std::cout << "[AUDIT] 2. Testing matvec & matvec_static..." << std::endl;
     using namespace keisan;
 
     std::vector<std::pair<std::size_t, std::size_t>> dims = {
@@ -274,8 +274,8 @@ void audit_matvec() {
             for (std::size_t c = 0; c < N; ++c) sum += A[r * N + c] * x[c];
             y_ref[r] = sum;
         }
-        matvec_fixed<M, N>(A, x, y);
-        for (std::size_t r = 0; r < M; ++r) AUDIT_ASSERT(std::abs(y[r] - y_ref[r]) < 1e-12, "matvec_fixed mismatch");
+        matvec_static<M, N>(A, x, y);
+        for (std::size_t r = 0; r < M; ++r) AUDIT_ASSERT(std::abs(y[r] - y_ref[r]) < 1e-12, "matvec_static mismatch");
 
         // Fixed square aliased
         double Asq[M * M], x_alias[M];
@@ -287,15 +287,15 @@ void audit_matvec() {
             for (std::size_t c = 0; c < M; ++c) sum += Asq[r * M + c] * x_alias[c];
             ref_alias[r] = sum;
         }
-        matvec_fixed<M, M>(Asq, x_alias, x_alias);
-        for (std::size_t r = 0; r < M; ++r) AUDIT_ASSERT(std::abs(x_alias[r] - ref_alias[r]) < 1e-12, "matvec_fixed aliased mismatch");
+        matvec_static<M, M>(Asq, x_alias, x_alias);
+        for (std::size_t r = 0; r < M; ++r) AUDIT_ASSERT(std::abs(x_alias[r] - ref_alias[r]) < 1e-12, "matvec_static aliased mismatch");
     }
 
     std::cout << "  -> matvec: PASSED all tests!" << std::endl;
 }
 
 void audit_solve_4x4() {
-    std::cout << "[AUDIT] 3. Testing solve_4x4_batched..." << std::endl;
+    std::cout << "[AUDIT] 3. Testing solve_4x4_batched_soa..." << std::endl;
     using namespace keisan;
 
     const std::size_t num_elements = 3;
@@ -357,7 +357,7 @@ void audit_solve_4x4() {
         b_soa_storage[r][2] = b2[r];
     }
 
-    solve_4x4_batched(A_ptrs.data(), b_ptrs.data(), x_ptrs.data(), num_elements);
+    solve_batched_soa<4>(A_ptrs.data(), b_ptrs.data(), x_ptrs.data(), num_elements);
 
     // Verify Element 0: x = [1, 1, 1, 1]
     for (int r = 0; r < 4; ++r) {
@@ -386,32 +386,37 @@ void audit_solve_4x4() {
         for (int i = 0; i < 4; ++i) bsp[i] = bs[i].data();
         for (int i = 0; i < 4; ++i) xsp[i] = xs[i].data();
 
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
         bool threw = false;
         try {
-            solve_4x4_batched(Asp.data(), bsp.data(), xsp.data(), 1);
+            solve_batched_soa<4>(Asp.data(), bsp.data(), xsp.data(), 1);
         } catch (const std::exception &) {
             threw = true;
         }
-        AUDIT_ASSERT(threw, "solve_4x4_batched did not diagnose singular system");
+        AUDIT_ASSERT(threw, "solve_4x4_batched_soa did not diagnose singular system");
+#else
+        auto res = try_solve_batched_soa<4>(Asp.data(), bsp.data(), xsp.data(), 1);
+        AUDIT_ASSERT(!res.ok && res.failed_batch_index == 0, "try_solve_batched_soa<4> did not diagnose singular system");
+#endif
     }
 
-    std::cout << "  -> solve_4x4_batched: PASSED all tests!" << std::endl;
+    std::cout << "  -> solve_4x4_batched_soa: PASSED all tests!" << std::endl;
 }
 
 void audit_sum_dot_repro() {
-    std::cout << "[AUDIT] 4. Testing sum_repro & dot_repro..." << std::endl;
+    std::cout << "[AUDIT] 4. Testing sum_reproducible & dot_reproducible..." << std::endl;
     using namespace keisan;
 
     // Boundary sizes around BLOCK_SIZE (512)
     std::vector<std::size_t> sizes = {0, 1, 2, 511, 512, 513, 1023, 1024, 1025, 2048, 5000};
     for (auto n : sizes) {
         std::vector<double> v(n, 1.0);
-        double s = sum_repro(v);
-        AUDIT_ASSERT(std::abs(s - static_cast<double>(n)) < 1e-12, "sum_repro size test failed");
+        double s = sum_reproducible(v);
+        AUDIT_ASSERT(std::abs(s - static_cast<double>(n)) < 1e-12, "sum_reproducible size test failed");
 
         std::vector<double> u(n, 2.0);
-        double d = dot_repro(u, v);
-        AUDIT_ASSERT(std::abs(d - 2.0 * static_cast<double>(n)) < 1e-12, "dot_repro size test failed");
+        double d = dot_reproducible(u, v);
+        AUDIT_ASSERT(std::abs(d - 2.0 * static_cast<double>(n)) < 1e-12, "dot_reproducible size test failed");
     }
 
     // FP32 Rounding error behavior: Swallowing test
@@ -419,7 +424,7 @@ void audit_sum_dot_repro() {
     // In naive sequential reduction:
     // (1e7 + 0.1f) == 1e7 in FP32 because 0.1f is smaller than the precision gap (ulp = 1e7 * 2^-24 = ~0.6).
     // So naive summation completely loses all 100,000 small additions!
-    // But in sum_repro, each block of 512 accumulates 512 * 0.1f = 51.2f before adding to total!
+    // But in sum_reproducible, each block of 512 accumulates 512 * 0.1f = 51.2f before adding to total!
     // 51.2f is larger than 0.6, so it is NOT completely swallowed!
     {
         const std::size_t count = 100000;
@@ -430,17 +435,17 @@ void audit_sum_dot_repro() {
         }
 
         float naive_sum = sum_deterministic(data);
-        float repro_sum = sum_repro(data);
+        float repro_sum = sum_reproducible(data);
 
         // In naive sum, 0.01f is swallowed immediately:
         // naive_sum stays 1000000.0f!
         // In repro_sum, each 512 block sums to 5.12f, which is > 0.0625 and gets preserved!
         std::cout << "    [FP32 swallow test] True sum: 1001000.0f" << std::endl;
         std::cout << "    [FP32 swallow test] Naive sequential sum: " << naive_sum << std::endl;
-        std::cout << "    [FP32 swallow test] sum_repro:            " << repro_sum << std::endl;
+        std::cout << "    [FP32 swallow test] sum_reproducible:            " << repro_sum << std::endl;
 
         AUDIT_ASSERT(naive_sum == 1000000.0f, "Naive sum did not exhibit expected floating point absorption");
-        AUDIT_ASSERT(repro_sum > naive_sum, "sum_repro failed to preserve precision over naive reduction");
+        AUDIT_ASSERT(repro_sum > naive_sum, "sum_reproducible failed to preserve precision over naive reduction");
     }
 
     // Test bit-identical determinism across multiple invocations
@@ -453,16 +458,16 @@ void audit_sum_dot_repro() {
             b[i] = dist(rng);
         }
 
-        float s1 = sum_repro(a);
-        float s2 = sum_repro(a);
-        AUDIT_ASSERT(s1 == s2, "sum_repro is not bit-identical");
+        float s1 = sum_reproducible(a);
+        float s2 = sum_reproducible(a);
+        AUDIT_ASSERT(s1 == s2, "sum_reproducible is not bit-identical");
 
-        float d1 = dot_repro(a, b);
-        float d2 = dot_repro(a, b);
-        AUDIT_ASSERT(d1 == d2, "dot_repro is not bit-identical");
+        float d1 = dot_reproducible(a, b);
+        float d2 = dot_reproducible(a, b);
+        AUDIT_ASSERT(d1 == d2, "dot_reproducible is not bit-identical");
     }
 
-    std::cout << "  -> sum_repro & dot_repro: PASSED all tests!" << std::endl;
+    std::cout << "  -> sum_reproducible & dot_reproducible: PASSED all tests!" << std::endl;
 }
 
 void audit_workspace_arena() {
@@ -495,6 +500,7 @@ void audit_workspace_arena() {
     auto first = arena.allocate<float>(10);
     AUDIT_ASSERT(reinterpret_cast<uintptr_t>(first.data()) % 64 == 0, "Post-reset alignment failed");
 
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     // Capacity overflow test
     bool caught = false;
     try {
@@ -503,6 +509,7 @@ void audit_workspace_arena() {
         caught = true;
     }
     AUDIT_ASSERT(caught, "Capacity overflow did not throw length_error");
+#endif
 
     // Move semantics test
     WorkspaceArena arena2 = std::move(arena);
@@ -574,7 +581,7 @@ void audit_primitives() {
         std::vector<int> indices = {1, 0, 1, 2, 1}; // repeated index 1 three times
         std::vector<double> src = {10.0, 5.0, 20.0, 3.0, 2.0};
 
-        scatter_add(dst.data(), indices.data(), src.data(), 5);
+        scatter_add(dst.data(), src.data(), indices.data(), 5);
         // dst[0] = 5.0
         // dst[1] = 10.0 + 20.0 + 2.0 = 32.0
         // dst[2] = 3.0
@@ -584,7 +591,7 @@ void audit_primitives() {
 
         // span scatter_add
         std::vector<double> dst2 = {1.0, 2.0, 3.0};
-        scatter_add(std::span(dst2), std::span<const int>(indices), std::span<const double>(src));
+        scatter_add(std::span(dst2), std::span<const double>(src), std::span<const int>(indices));
         AUDIT_ASSERT(dst2[0] == 6.0, "span scatter_add[0] failed");
         AUDIT_ASSERT(dst2[1] == 34.0, "span scatter_add[1] failed");
         AUDIT_ASSERT(dst2[2] == 6.0, "span scatter_add[2] failed");

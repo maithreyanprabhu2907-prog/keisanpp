@@ -1,31 +1,28 @@
 #include <keisan/keisan.hpp>
-#include <array>
 #include <iostream>
+#include <span>
 #include <vector>
 
 int main() {
-    constexpr std::size_t N = 3;
-    constexpr std::size_t E = 16;
+    constexpr std::size_t system_size = 3;
+    constexpr std::size_t num_elements = 16;
 
-    std::vector<double> A(N * N * E, 0.0), b(N * E, 0.0), x(N * E, 0.0);
-    std::array<const double*, N * N> Ap{};
-    std::array<const double*, N> bp{};
-    std::array<double*, N> xp{};
+    std::vector<double> matrices_soa(system_size * system_size * num_elements, 0.0);
+    std::vector<double> rhs_soa(system_size * num_elements, 0.0);
+    std::vector<double> solutions_soa(system_size * num_elements, 0.0);
 
-    for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A.data() + i * E;
-    for (std::size_t i = 0; i < N; ++i) {
-        bp[i] = b.data() + i * E;
-        xp[i] = x.data() + i * E;
-    }
-
-    for (std::size_t e = 0; e < E; ++e) {
-        for (std::size_t r = 0; r < N; ++r) {
-            A[(r * N + r) * E + e] = 4.0 + static_cast<double>(r);
-            b[r * E + e] = (4.0 + static_cast<double>(r)) * static_cast<double>(r + 1);
+    for (std::size_t elem_idx = 0; elem_idx < num_elements; ++elem_idx) {
+        for (std::size_t row = 0; row < system_size; ++row) {
+            matrices_soa[(row * system_size + row) * num_elements + elem_idx] = 4.0 + static_cast<double>(row);
+            rhs_soa[row * num_elements + elem_idx] = (4.0 + static_cast<double>(row)) * static_cast<double>(row + 1);
         }
     }
 
-    keisan::solve_nxn_batched<N>(Ap.data(), bp.data(), xp.data(), E);
-    std::cout << "x[0][0]=" << x[0] << " x[2][0]=" << x[2 * E] << "\n";
+    keisan::solve_batched_soa<system_size>(
+        keisan::SoaBatchView<const double, system_size * system_size>(std::span<const double>(matrices_soa), num_elements),
+        keisan::SoaBatchView<const double, system_size>(std::span<const double>(rhs_soa), num_elements),
+        keisan::SoaBatchView<double, system_size>(std::span<double>(solutions_soa), num_elements)
+    );
+    std::cout << "solutions_soa[0][0]=" << solutions_soa[0] << " solutions_soa[2][0]=" << solutions_soa[2 * num_elements] << "\n";
     return 0;
 }

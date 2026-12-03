@@ -12,7 +12,9 @@ project(keisan
 
 )
 
-set(CMAKE_CXX_STANDARD 26)
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+    set(CMAKE_CXX_STANDARD 20)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -30,7 +32,7 @@ add_library(keisan::keisan ALIAS keisan)
 
 
 
-target_compile_features(keisan INTERFACE cxx_std_26)
+target_compile_features(keisan INTERFACE cxx_std_20)
 
 target_include_directories(keisan
 
@@ -50,6 +52,21 @@ target_include_directories(keisan
 
 option(KEISAN_BUILD_TESTS "Build keisan unit and zero-malloc tests" ${PROJECT_IS_TOP_LEVEL})
 option(KEISAN_BUILD_BENCHMARKS "Build keisan performance benchmarks" ${PROJECT_IS_TOP_LEVEL})
+option(KEISAN_BUILD_EXAMPLES "Build keisan runnable examples" OFF)
+option(KEISAN_ENABLE_AVX2 "Enable AVX2/FMA flags on tests and examples on x86_64" OFF)
+
+if(KEISAN_BUILD_TESTS OR KEISAN_BUILD_BENCHMARKS OR KEISAN_BUILD_EXAMPLES)
+    find_package(OpenMP)
+endif()
+
+set(KEISAN_ARCH_FLAGS "")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64|x86_64|AMD64")
+    if(MSVC)
+        set(KEISAN_ARCH_FLAGS "/arch:AVX2")
+    else()
+        set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
+    endif()
+endif()
 
 function(keisan_apply_warnings target)
     if(MSVC)
@@ -64,18 +81,25 @@ function(keisan_apply_warnings target)
     endif()
 endfunction()
 
+function(keisan_apply_arch target)
+    if(KEISAN_ENABLE_AVX2 AND KEISAN_ARCH_FLAGS)
+        target_compile_options(${target} PRIVATE ${KEISAN_ARCH_FLAGS})
+    endif()
+endfunction()
+
 if(KEISAN_BUILD_TESTS)
     enable_testing()
-    find_package(OpenMP)
 
     add_executable(vector_math_test tests/vector_math_test.cpp)
     target_link_libraries(vector_math_test PRIVATE keisan::keisan)
     keisan_apply_warnings(vector_math_test)
+    keisan_apply_arch(vector_math_test)
     add_test(NAME vector_math_test COMMAND vector_math_test)
 
     add_executable(audit_math tests/audit_math.cpp)
     target_link_libraries(audit_math PRIVATE keisan::keisan)
     keisan_apply_warnings(audit_math)
+    keisan_apply_arch(audit_math)
     add_test(NAME audit_math COMMAND audit_math)
 
     add_executable(edge_cases_test tests/edge_cases_test.cpp)
@@ -84,6 +108,7 @@ if(KEISAN_BUILD_TESTS)
         target_link_libraries(edge_cases_test PRIVATE OpenMP::OpenMP_CXX)
     endif()
     keisan_apply_warnings(edge_cases_test)
+    keisan_apply_arch(edge_cases_test)
     add_test(NAME edge_cases_test COMMAND edge_cases_test)
 
     add_executable(no_intrinsics_test tests/edge_cases_test.cpp)
@@ -93,19 +118,11 @@ if(KEISAN_BUILD_TESTS)
         target_link_libraries(no_intrinsics_test PRIVATE OpenMP::OpenMP_CXX)
     endif()
     keisan_apply_warnings(no_intrinsics_test)
+    keisan_apply_arch(no_intrinsics_test)
     add_test(NAME no_intrinsics_test COMMAND no_intrinsics_test)
 endif()
 
 if(KEISAN_BUILD_BENCHMARKS)
-    find_package(OpenMP)
-    set(KEISAN_ARCH_FLAGS "")
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64|x86_64|AMD64")
-        if(MSVC)
-            set(KEISAN_ARCH_FLAGS "/arch:AVX2")
-        else()
-            set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
-        endif()
-    endif()
 
     add_executable(benchmark benchmarks/benchmark.cpp)
     target_link_libraries(benchmark PRIVATE keisan::keisan)
@@ -115,13 +132,13 @@ if(KEISAN_BUILD_BENCHMARKS)
     if(MSVC)
         target_compile_options(benchmark PRIVATE
             $<$<CONFIG:Release>:/O2>
-            $<$<CONFIG:Release>:/fp:fast>
+            $<$<CONFIG:Release>:/fp:precise>
             ${KEISAN_ARCH_FLAGS}
             /W4
         )
     else()
         target_compile_options(benchmark PRIVATE
-            $<$<CONFIG:Release>:-Ofast>
+            $<$<CONFIG:Release>:-O3>
             ${KEISAN_ARCH_FLAGS}
             -Wall
             -Wextra
@@ -136,7 +153,7 @@ if(KEISAN_BUILD_BENCHMARKS)
     if(MSVC)
         target_compile_options(regression_bench PRIVATE
             $<$<CONFIG:Release>:/O2>
-            $<$<CONFIG:Release>:/fp:fast>
+            $<$<CONFIG:Release>:/fp:precise>
             ${KEISAN_ARCH_FLAGS}
             /W4 /WX
         )
@@ -171,11 +188,15 @@ if(KEISAN_BUILD_BENCHMARKS)
     else()
         target_compile_options(bench_ofast PRIVATE $<$<CONFIG:Release>:-Ofast> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
         target_compile_options(bench_o3 PRIVATE $<$<CONFIG:Release>:-O3> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-        target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-Os> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
+        if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            # MinGW GCC + libstdc++ under C++20 hits an undefined reference to std::string(std::string&&) with -Os
+            target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-O1> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
+        else()
+            target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-Os> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
+        endif()
     endif()
 endif()
 
-option(KEISAN_BUILD_EXAMPLES "Build keisan runnable examples" OFF)
 if(KEISAN_BUILD_EXAMPLES)
     foreach(ex_name
             01_fused_expressions
@@ -189,6 +210,7 @@ if(KEISAN_BUILD_EXAMPLES)
             target_link_libraries(${ex_name} PRIVATE OpenMP::OpenMP_CXX)
         endif()
         keisan_apply_warnings(${ex_name})
+        keisan_apply_arch(${ex_name})
     endforeach()
 endif()
 

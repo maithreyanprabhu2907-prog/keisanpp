@@ -2,17 +2,15 @@
 #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 #endif
 
-#if defined(_MSC_VER) && defined(_DEBUG)
-#define _ITERATOR_DEBUG_LEVEL 0
-#endif
-
 #include <keisan/keisan.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -40,20 +38,21 @@
 
 namespace {
 
-bool g_track_allocs = false;
-std::size_t g_alloc_count = 0;
+std::atomic<bool> g_track_allocs{false};
+std::atomic<std::size_t> g_alloc_count{0};
 
 struct ZeroMallocGuard {
     const char* name;
     std::size_t start;
 
-    explicit ZeroMallocGuard(const char* n) noexcept : name(n), start(g_alloc_count) {
-        g_track_allocs = true;
+    explicit ZeroMallocGuard(const char* n) noexcept
+        : name(n), start(g_alloc_count.load(std::memory_order_acquire)) {
+        g_track_allocs.store(true, std::memory_order_release);
     }
 
     ~ZeroMallocGuard() {
-        g_track_allocs = false;
-        const std::size_t delta = g_alloc_count - start;
+        g_track_allocs.store(false, std::memory_order_release);
+        const std::size_t delta = g_alloc_count.load(std::memory_order_acquire) - start;
         if (delta != 0) {
             std::cerr << "[FAIL] ZeroMallocGuard(" << name << "): expected 0 mallocs, got "
                       << delta << "\n";
@@ -62,11 +61,34 @@ struct ZeroMallocGuard {
     }
 };
 
+inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
+    const std::size_t bytes = size == 0 ? 1 : size;
+#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
+    return _aligned_malloc(bytes, align);
+#else
+    void* p = nullptr;
+    const std::size_t a = align < sizeof(void*) ? sizeof(void*) : align;
+    if (posix_memalign(&p, a, bytes) != 0) {
+        return nullptr;
+    }
+    return p;
+#endif
+}
+
+inline void free_aligned_impl(void* ptr) noexcept {
+    if (!ptr) return;
+#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
+    _aligned_free(ptr);
+#else
+    std::free(ptr);
+#endif
+}
+
 } // namespace
 
 void* operator new(std::size_t size) {
-    if (g_track_allocs) {
-        ++g_alloc_count;
+    if (g_track_allocs.load(std::memory_order_relaxed)) {
+        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
     }
     void* p = std::malloc(size == 0 ? 1 : size);
     if (!p) {
@@ -81,6 +103,32 @@ void* operator new(std::size_t size) {
 
 void* operator new[](std::size_t size) {
     return ::operator new(size);
+}
+
+void* operator new(std::size_t size, std::align_val_t al) {
+    if (g_track_allocs.load(std::memory_order_relaxed)) {
+        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    void* p = alloc_aligned_impl(size, static_cast<std::size_t>(al));
+    if (!p) {
+#if defined(KEISAN_NO_EXCEPTIONS) || (defined(__clang__) && !__has_feature(cxx_exceptions)) || (defined(__GNUC__) && !defined(__EXCEPTIONS))
+        std::abort();
+#else
+        throw std::bad_alloc{};
+#endif
+    }
+    return p;
+}
+
+void* operator new[](std::size_t size, std::align_val_t al) {
+    return ::operator new(size, al);
+}
+
+void* operator new(std::size_t size, std::align_val_t al, const std::nothrow_t&) noexcept {
+    if (g_track_allocs.load(std::memory_order_relaxed)) {
+        g_alloc_count.fetch_add(1, std::memory_order_relaxed);
+    }
+    return alloc_aligned_impl(size, static_cast<std::size_t>(al));
 }
 
 void operator delete(void* ptr) noexcept {
@@ -99,11 +147,30 @@ void operator delete[](void* ptr, std::size_t) noexcept {
     std::free(ptr);
 }
 
+void operator delete(void* ptr, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
+void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
+void operator delete[](void* ptr, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
+void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept {
+    free_aligned_impl(ptr);
+}
+
 namespace {
 
 template <typename T, typename U>
-bool approx_eq(T a, U b, double eps = 1e-12) {
-    return std::abs(static_cast<double>(a) - static_cast<double>(b)) <= eps;
+bool approx_eq(T a, U b, double atol = 1e-12, double rtol = 1e-12) {
+    const double da = static_cast<double>(a);
+    const double db = static_cast<double>(b);
+    const double scale = std::max(std::abs(da), std::abs(db));
+    return std::abs(da - db) <= atol + rtol * scale;
 }
 
 template <typename T>
@@ -123,21 +190,21 @@ constexpr double test_constexpr_ops() {
     constexpr std::array<double, 4> c{-1.0, 0.5, -2.0, 3.0};
 
     auto expr = 2.0 * a + b - c;
-    static_assert(sycl_compatible<decltype(expr)>);
+    static_assert(SyclCompatible<decltype(expr)>);
     static_assert(is_sycl_compatible_v<decltype(expr)>);
 
     const double s = sum(expr);
     const double d = a | b;
     const double d2 = dot(a, b);
-    const double nsq = norm_sq(a);
-    const double mn = min_val(c);
-    const double mx = max_val(c);
+    const double nsq = norm_l2_squared(a);
+    const double mn = reduce_min(c);
+    const double mx = reduce_max(c);
     const double s_abs = sum(abs(c));
     const double s_fma = sum(fma(a, 2.0, b));
     const double s_clamp = sum(clamp(c, 0.0, 2.0));
     const double s_minmax = sum(min(a, 2.5)) + sum(max(a, 2.5));
-    const double s_repro = sum(a, ReductionPolicy::REPRO);
-    const double d_repro = dot(a, b, ReductionPolicy::REPRO);
+    const double s_repro = sum(a, ReductionPolicy::REPRODUCIBLE);
+    const double d_repro = dot(a, b, ReductionPolicy::REPRODUCIBLE);
 
     return s + d + d2 + nsq + mn + mx + s_abs + s_fma + s_clamp + s_minmax + s_repro + d_repro;
 }
@@ -157,11 +224,11 @@ void test_complex_runtime() {
     {
         ZeroMallocGuard guard("complex_double_ops");
         outd <<= zd + wd;
-        const auto dc = dotc(zd, wd);
+        const auto dc = dot_conj(zd, wd);
         TEST_ASSERT(approx_eq(dc.real(), 5.0));
         TEST_ASSERT(approx_eq(dc.imag(), 1.0));
-        TEST_ASSERT(approx_eq(norm_sq(zd), 30.0));
-        TEST_ASSERT(approx_eq(norm(zd), std::sqrt(30.0)));
+        TEST_ASSERT(approx_eq(norm_l2_squared(zd), 30.0));
+        TEST_ASSERT(approx_eq(norm_l2(zd), std::sqrt(30.0)));
     }
     TEST_ASSERT(approx_eq(outd[0].real(), 2.0) && approx_eq(outd[0].imag(), 2.0));
 
@@ -169,10 +236,10 @@ void test_complex_runtime() {
     std::vector<std::complex<float>> wf{{1.0f, 0.0f}, {0.0f, 1.0f}};
     {
         ZeroMallocGuard guard("complex_float_ops");
-        const auto dc = dotc(zf, wf);
+        const auto dc = dot_conj(zf, wf);
         TEST_ASSERT(approx_eq(dc.real(), 5.0f, 1e-5));
         TEST_ASSERT(approx_eq(dc.imag(), 1.0f, 1e-5));
-        TEST_ASSERT(approx_eq(norm_sq(zf), 30.0f, 1e-5));
+        TEST_ASSERT(approx_eq(norm_l2_squared(zf), 30.0f, 1e-5));
     }
 }
 
@@ -192,7 +259,7 @@ void test_concepts_and_constexpr() {
     static_assert(!Scalar<std::string>);
     static_assert(!NumericVector<std::vector<bool>>);
     static_assert(!NumericVector<std::string>);
-    static_assert(!VecExpression<std::vector<double>>);
+    static_assert(!VectorExpression<std::vector<double>>);
 
     // NumericVector & VectorOperand checks
     static_assert(NumericVector<std::vector<double>>);
@@ -244,13 +311,16 @@ void test_sizes_for_type() {
             aout <<= T{2} * aa + ab;
             assign(out, T{2} * a + b);
             assign_stream(aout, T{2} * aa + ab);
-            assign_par(out, T{2} * a + b);
+            assign_parallel(out, T{2} * a + b);
         }
+
+        constexpr double atol = std::is_same_v<T, float> ? 1e-5 : 1e-11;
+        constexpr double rtol = std::is_same_v<T, float> ? 1e-5 : 1e-11;
 
         for (std::size_t i = 0; i < n; ++i) {
             const T expected = T{2} * a[i] + b[i];
-            TEST_ASSERT(approx_eq(out[i], expected, 1e-5));
-            TEST_ASSERT(approx_eq(aout[i], expected, 1e-5));
+            TEST_ASSERT(approx_eq(out[i], expected, atol, rtol));
+            TEST_ASSERT(approx_eq(aout[i], expected, atol, rtol));
         }
 
         // Reference reductions
@@ -271,34 +341,34 @@ void test_sizes_for_type() {
 
         {
             ZeroMallocGuard guard("sizes_reductions");
-            TEST_ASSERT(approx_eq(sum(a), ref_sum, 1e-3));
-            TEST_ASSERT(approx_eq(sum(a, ReductionPolicy::REPRO), ref_sum, 1e-3));
-            TEST_ASSERT(approx_eq(sum_deterministic(a), ref_sum, 1e-3));
-            TEST_ASSERT(approx_eq(sum_par(a), ref_sum, 1e-3));
+            TEST_ASSERT(approx_eq(sum(a), ref_sum, atol, rtol));
+            TEST_ASSERT(approx_eq(sum(a, ReductionPolicy::REPRODUCIBLE), ref_sum, atol, rtol));
+            TEST_ASSERT(approx_eq(sum_deterministic(a), ref_sum, atol, rtol));
+            TEST_ASSERT(approx_eq(sum_parallel(a), ref_sum, atol, rtol));
 
-            TEST_ASSERT(approx_eq(dot(a, b), ref_dot, 1e-2));
-            TEST_ASSERT(approx_eq(dot(a, b, ReductionPolicy::REPRO), ref_dot, 1e-2));
-            TEST_ASSERT(approx_eq(dot_deterministic(a, b), ref_dot, 1e-2));
-            TEST_ASSERT(approx_eq(dot_par(a, b), ref_dot, 1e-2));
+            TEST_ASSERT(approx_eq(dot(a, b), ref_dot, atol, rtol));
+            TEST_ASSERT(approx_eq(dot(a, b, ReductionPolicy::REPRODUCIBLE), ref_dot, atol, rtol));
+            TEST_ASSERT(approx_eq(dot_deterministic(a, b), ref_dot, atol, rtol));
+            TEST_ASSERT(approx_eq(dot_parallel(a, b), ref_dot, atol, rtol));
 
-            TEST_ASSERT(approx_eq(norm_sq(a), static_cast<double>(dot(a, a)), 1e-2));
-            TEST_ASSERT(approx_eq(norm(a), std::sqrt(static_cast<double>(dot(a, a))), 1e-3));
-            TEST_ASSERT(approx_eq(norm_l1(a), ref_l1, 1e-3));
-            TEST_ASSERT(approx_eq(norm_inf(a), ref_linf, 1e-5));
+            TEST_ASSERT(approx_eq(norm_l2_squared(a), static_cast<double>(dot(a, a)), atol, rtol));
+            TEST_ASSERT(approx_eq(norm_l2(a), std::sqrt(static_cast<double>(dot(a, a))), atol, rtol));
+            TEST_ASSERT(approx_eq(norm_l1(a), ref_l1, atol, rtol));
+            TEST_ASSERT(approx_eq(norm_inf(a), ref_linf, atol, rtol));
 
             if (n > 0) {
-                TEST_ASSERT(approx_eq(min_val(a), ref_min, 1e-5));
-                TEST_ASSERT(approx_eq(max_val(a), ref_max, 1e-5));
+                TEST_ASSERT(approx_eq(reduce_min(a), ref_min, atol, rtol));
+                TEST_ASSERT(approx_eq(reduce_max(a), ref_max, atol, rtol));
             }
         }
 #if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
         if (n == 0) {
             bool threw_min = false;
-            try { (void)min_val(a); } catch (const std::invalid_argument&) { threw_min = true; }
+            try { (void)reduce_min(a); } catch (const std::invalid_argument&) { threw_min = true; }
             TEST_ASSERT(threw_min);
 
             bool threw_max = false;
-            try { (void)max_val(a); } catch (const std::invalid_argument&) { threw_max = true; }
+            try { (void)reduce_max(a); } catch (const std::invalid_argument&) { threw_max = true; }
             TEST_ASSERT(threw_max);
         }
 #endif
@@ -370,9 +440,9 @@ void test_strided_span_and_views() {
         ZeroMallocGuard guard("strided_span_expressions");
         out <<= 2.0 * x_view + y_view - dense;
         const double s = sum(x_view);
-        const double sr = sum(x_view, ReductionPolicy::REPRO);
+        const double sr = sum(x_view, ReductionPolicy::REPRODUCIBLE);
         const double d = dot(x_view, y_view);
-        const double dr = dot(x_view, y_view, ReductionPolicy::REPRO);
+        const double dr = dot(x_view, y_view, ReductionPolicy::REPRODUCIBLE);
         const double linf = norm_inf(y_view);
         const double l1_x = norm_l1(x_cview);
         const double l1_y = norm_l1(y_view);
@@ -444,7 +514,7 @@ void test_strided_span_and_views() {
 void test_dg_kernels_edge_cases() {
     using namespace keisan;
 
-    // matvec_fixed & matvec_transposed_fixed: aliasing
+    // matvec_static & matvec_transposed_static: aliasing
     {
         constexpr std::size_t M = 4;
         double A[M * M] = {
@@ -460,14 +530,14 @@ void test_dg_kernels_edge_cases() {
             for (std::size_t r = 0; r < M; ++r) s += A[r * M + c] * buf[r];
             ref[c] = s;
         }
-        // dst == src + 1 for matvec_transposed_fixed
-        matvec_transposed_fixed<M, M>(A, buf, buf + 1);
+        // dst == src + 1 for matvec_transposed_static
+        matvec_transposed_static<M, M>(A, buf, buf + 1);
         for (std::size_t c = 0; c < M; ++c) {
             TEST_ASSERT(approx_eq(buf[c + 1], ref[c]));
         }
     }
 
-    // solve_4x4_batched: size 0, tail sizes (1, 3, 7, 15, 31, 37, 64), float & double, in-place (x == b)
+    // solve_4x4_batched_soa: size 0, tail sizes (1, 3, 7, 15, 31, 37, 64), float & double, in-place (x == b)
     for (std::size_t E : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{7},
                           std::size_t{15}, std::size_t{31}, std::size_t{37}, std::size_t{64}}) {
         std::vector<double> A16(16 * E), b(4 * E);
@@ -493,7 +563,7 @@ void test_dg_kernels_edge_cases() {
             }
         }
 
-        solve_4x4_batched(Ap.data(), bp.data(), xp_inplace.data(), E);
+        solve_batched_soa<4>(Ap.data(), bp.data(), xp_inplace.data(), E);
         for (std::size_t e = 0; e < E; ++e) {
             for (int r = 0; r < 4; ++r) {
                 TEST_ASSERT(approx_eq(b[r * E + e], static_cast<double>(r + 1), 1e-11));
@@ -501,7 +571,7 @@ void test_dg_kernels_edge_cases() {
         }
     }
 
-    // solve_nxn_batched<N>: N in {2, 3, 4, 5, 6}, double & float, tail sizes, pivoting, in-place, singular
+    // solve_batched_soa<N>: N in {2, 3, 4, 5, 6}, double & float, tail sizes, pivoting, in-place, singular
     auto run_solve_nxn = []<std::size_t N, typename T>() {
         const T tol = std::is_same_v<T, float> ? T{1e-4} : T{1e-10};
         for (std::size_t E : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{7},
@@ -531,7 +601,7 @@ void test_dg_kernels_edge_cases() {
                 }
             }
 
-            solve_nxn_batched<N>(Ap.data(), bp.data(), xp.data(), E);
+            solve_batched_soa<N>(Ap.data(), bp.data(), xp.data(), E);
             for (std::size_t e = 0; e < E; ++e) {
                 for (std::size_t r = 0; r < N; ++r) {
                     TEST_ASSERT(approx_eq(x[r * E + e], static_cast<T>(r + 1), tol));
@@ -539,7 +609,7 @@ void test_dg_kernels_edge_cases() {
             }
 
             // In-place (x == b)
-            solve_nxn_batched<N>(Ap.data(), bp.data(), xp_inplace.data(), E);
+            solve_batched_soa<N>(Ap.data(), bp.data(), xp_inplace.data(), E);
             for (std::size_t e = 0; e < E; ++e) {
                 for (std::size_t r = 0; r < N; ++r) {
                     TEST_ASSERT(approx_eq(b[r * E + e], static_cast<T>(r + 1), tol));
@@ -566,7 +636,7 @@ void test_dg_kernels_edge_cases() {
                 }
                 bool threw = false;
                 try {
-                    solve_nxn_batched<N>(Ap.data(), bp.data(), xp.data(), E);
+                    solve_batched_soa<N>(Ap.data(), bp.data(), xp.data(), E);
                 } catch (const std::runtime_error&) {
                     threw = true;
                 }
@@ -602,7 +672,7 @@ void test_dg_kernels_edge_cases() {
             b[0 * E + e] = 2e-8f;
             b[1 * E + e] = 3e-8f;
         }
-        solve_nxn_batched<2>(Ap.data(), bp.data(), xp.data(), E);
+        solve_batched_soa<2>(Ap.data(), bp.data(), xp.data(), E);
         for (std::size_t e = 0; e < E; ++e) {
             TEST_ASSERT(approx_eq(x[0 * E + e], 2.0f, 1e-5f));
             TEST_ASSERT(approx_eq(x[1 * E + e], 3.0f, 1e-5f));
@@ -620,7 +690,7 @@ void test_dg_kernels_edge_cases() {
             }
             bool threw = false;
             try {
-                solve_nxn_batched<2>(Ap.data(), bp.data(), xp.data(), E);
+                solve_batched_soa<2>(Ap.data(), bp.data(), xp.data(), E);
             } catch (const std::runtime_error&) {
                 threw = true;
             }
@@ -629,11 +699,11 @@ void test_dg_kernels_edge_cases() {
 #endif
     }
 
-    // Latent bug regression checks: matvec_fixed<0,0> and sum(StridedSpan<const T>)
+    // Latent bug regression checks: matvec_static<0,0> and sum(StridedSpan<const T>)
     {
         double dummy = 42.0;
-        matvec_fixed<0, 0>(&dummy, &dummy, &dummy);
-        matvec_transposed_fixed<0, 0>(&dummy, &dummy, &dummy);
+        matvec_static<0, 0>(&dummy, &dummy, &dummy);
+        matvec_transposed_static<0, 0>(&dummy, &dummy, &dummy);
         TEST_ASSERT(dummy == 42.0);
 
         const double arr[4] = {1.0, 2.0, 3.0, 4.0};
@@ -657,7 +727,7 @@ void test_dg_kernels_edge_cases() {
         double* null_d = nullptr;
         int* null_i = nullptr;
         gather(null_d, null_d, null_i, 0);
-        scatter_add(null_d, null_i, null_d, 0);
+        scatter_add(null_d, null_d, null_i, 0);
         broadcast_multiply(null_d, 0, 2.0);
     }
 }
@@ -675,9 +745,9 @@ void test_nan_inf_and_errors() {
     std::vector<double> v_nan{1.0, qnan, 3.0, 4.0};
     std::vector<double> v_ones{1.0, 1.0, 1.0, 1.0};
     TEST_ASSERT(std::isnan(sum(v_nan)));
-    TEST_ASSERT(std::isnan(sum_repro(v_nan)));
+    TEST_ASSERT(std::isnan(sum_reproducible(v_nan)));
     TEST_ASSERT(std::isnan(dot(v_nan, v_ones)));
-    TEST_ASSERT(std::isnan(dot_repro(v_nan, v_ones)));
+    TEST_ASSERT(std::isnan(dot_reproducible(v_nan, v_ones)));
     TEST_ASSERT(std::isnan(norm_inf(v_nan)));
     TEST_ASSERT(std::isnan(norm_l1(v_nan)));
 
@@ -702,11 +772,11 @@ void test_nan_inf_and_errors() {
     expect_throw([&] { a <<= b; });
     expect_throw([&] { a += b; });
     expect_throw([&] { (void)dot(a, b); });
-    expect_throw([&] { (void)dot_repro(a, b); });
-    expect_throw([&] { (void)dot_par(a, b); });
+    expect_throw([&] { (void)dot_reproducible(a, b); });
+    expect_throw([&] { (void)dot_parallel(a, b); });
     expect_throw([&] { assign_stream(a, b); });
 #if defined(KEISAN_STRICT_ZERO_MALLOC)
-    expect_throw([&] { assign_par(a, b); });
+    expect_throw([&] { assign_parallel(a, b); });
 #endif
 #endif
 }
@@ -732,35 +802,38 @@ void test_openmp_determinism() {
         bf[i] = fdist(rng);
     }
 
-    const double ref_sd = sum_repro(ad);
-    const double ref_dd = dot_repro(ad, bd);
-    const float ref_sf = sum_repro(af);
-    const float ref_df = dot_repro(af, bf);
+    const double ref_sd = sum_reproducible(ad);
+    const double ref_dd = dot_reproducible(ad, bd);
+    const float ref_sf = sum_reproducible(af);
+    const float ref_df = dot_reproducible(af, bf);
 
 #if defined(_OPENMP)
     const int prev_threads = omp_get_max_threads();
     for (int t : {1, 2, 4}) {
         omp_set_num_threads(t);
-        TEST_ASSERT(bitwise_eq(sum(ad, ReductionPolicy::REPRO), ref_sd));
-        TEST_ASSERT(bitwise_eq(dot(ad, bd, ReductionPolicy::REPRO), ref_dd));
-        TEST_ASSERT(bitwise_eq(sum(af, ReductionPolicy::REPRO), ref_sf));
-        TEST_ASSERT(bitwise_eq(dot(af, bf, ReductionPolicy::REPRO), ref_df));
+        TEST_ASSERT(bitwise_eq(sum(ad, ReductionPolicy::REPRODUCIBLE), ref_sd));
+        TEST_ASSERT(bitwise_eq(dot(ad, bd, ReductionPolicy::REPRODUCIBLE), ref_dd));
+        TEST_ASSERT(bitwise_eq(sum(af, ReductionPolicy::REPRODUCIBLE), ref_sf));
+        TEST_ASSERT(bitwise_eq(dot(af, bf, ReductionPolicy::REPRODUCIBLE), ref_df));
 
         // Parallel fast reductions match serial within floating-point tolerance
-        TEST_ASSERT(approx_eq(sum_par(ad), ref_sd, 1e-8));
-        TEST_ASSERT(approx_eq(dot_par(ad, bd), ref_dd, 1e-6));
+        TEST_ASSERT(approx_eq(sum_parallel(ad), ref_sd, 1e-8));
+        TEST_ASSERT(approx_eq(dot_parallel(ad, bd), ref_dd, 1e-6));
+        TEST_ASSERT(approx_eq(norm_l2_parallel(ad), norm_l2(ad), 1e-8));
+        TEST_ASSERT(approx_eq(norm_inf_parallel(ad), norm_inf(ad), 1e-12));
+        TEST_ASSERT(approx_eq(norm_l1_parallel(ad), norm_l1(ad), 1e-8));
     }
     omp_set_num_threads(prev_threads);
 #else
-    TEST_ASSERT(bitwise_eq(sum(ad, ReductionPolicy::REPRO), ref_sd));
-    TEST_ASSERT(bitwise_eq(dot(ad, bd, ReductionPolicy::REPRO), ref_dd));
-    TEST_ASSERT(bitwise_eq(sum(af, ReductionPolicy::REPRO), ref_sf));
-    TEST_ASSERT(bitwise_eq(dot(af, bf, ReductionPolicy::REPRO), ref_df));
+    TEST_ASSERT(bitwise_eq(sum(ad, ReductionPolicy::REPRODUCIBLE), ref_sd));
+    TEST_ASSERT(bitwise_eq(dot(ad, bd, ReductionPolicy::REPRODUCIBLE), ref_dd));
+    TEST_ASSERT(bitwise_eq(sum(af, ReductionPolicy::REPRODUCIBLE), ref_sf));
+    TEST_ASSERT(bitwise_eq(dot(af, bf, ReductionPolicy::REPRODUCIBLE), ref_df));
 #endif
 }
 
     // ============================================================================
-// 7. SIMD Tail Coverage: Reductions + NaN, Fused eval_simd, and assign_par
+// 7. SIMD Tail Coverage: Reductions + NaN, Fused eval_simd, and assign_parallel
 // ============================================================================
 
 template <typename T>
@@ -779,7 +852,7 @@ void test_simd_tails_reductions_and_fused() {
             c[i] = static_cast<T>(static_cast<int>((i * 7) % 13) - 6) * T{0.5};
         }
 
-        // 1) norm_inf, norm_l1, min_val, max_val across tail sizes with negative/mixed values
+        // 1) norm_inf, norm_l1, reduce_min, reduce_max across tail sizes with negative/mixed values
         double ref_linf = 0.0;
         double ref_l1 = 0.0;
         T ref_min = n > 0 ? a[0] : std::numeric_limits<T>::max();
@@ -797,8 +870,8 @@ void test_simd_tails_reductions_and_fused() {
             TEST_ASSERT(approx_eq(norm_inf(a), ref_linf, tol));
             TEST_ASSERT(approx_eq(norm_l1(a), ref_l1, tol));
             if (n > 0) {
-                TEST_ASSERT(approx_eq(min_val(a), ref_min, tol));
-                TEST_ASSERT(approx_eq(max_val(a), ref_max, tol));
+                TEST_ASSERT(approx_eq(reduce_min(a), ref_min, tol));
+                TEST_ASSERT(approx_eq(reduce_max(a), ref_max, tol));
             }
         }
 
@@ -812,11 +885,11 @@ void test_simd_tails_reductions_and_fused() {
             }
         }
 
-        // 3) eval_into / assign / compound += with fused fma / clamp / arithmetic
+        // 3) assign_into / assign / compound += with fused fma / clamp / arithmetic
         {
             ZeroMallocGuard guard("simd_tail_fused_eval");
             auto expr = fma(a, T{1.5}, clamp(T{2} * b - c, T{-2}, T{2})) + T{0.5};
-            eval_into(out_eval.data(), n, expr);
+            assign_into(out_eval.data(), n, expr);
             assign(out_assign, expr);
             out_comp += expr;
         }
@@ -840,7 +913,7 @@ void test_assign_par_paths() {
         std::vector<double> a(n_serial, 2.0), b(n_serial, 3.0), out(n_serial, 0.0);
         {
             ZeroMallocGuard guard("assign_par_serial_threshold");
-            assign_par(out, 2.0 * a + b);
+            assign_parallel(out, 2.0 * a + b);
         }
         for (std::size_t i = 0; i < n_serial; ++i) {
             TEST_ASSERT(approx_eq(out[i], 7.0));
@@ -852,7 +925,7 @@ void test_assign_par_paths() {
     for (std::size_t n : {std::size_t{511}, std::size_t{20000}}) {
         std::vector<double> a(n, 1.5), b(n, 2.5);
         std::vector<double> empty_dst; // capacity 0
-        assign_par(empty_dst, 2.0 * a + b);
+        assign_parallel(empty_dst, 2.0 * a + b);
         TEST_ASSERT(empty_dst.size() == n);
         for (std::size_t i = 0; i < n; ++i) {
             TEST_ASSERT(approx_eq(empty_dst[i], 5.5));
@@ -909,7 +982,7 @@ void test_audit_regressions() {
         }
     }
 
-    // 3) matvec / matvec_fixed A-vs-y aliasing
+    // 3) matvec / matvec_static A-vs-y aliasing
     {
         std::vector<double> A = {1.0, 2.0, 3.0,
                                  4.0, 5.0, 6.0,
@@ -927,7 +1000,7 @@ void test_audit_regressions() {
         std::vector<double> xf = {2.0, 3.0};
         {
             ZeroMallocGuard guard("matvec_fixed_A_vs_y_alias");
-            matvec_fixed<2, 2>(Af.data(), xf.data(), Af.data());
+            matvec_static<2, 2>(Af.data(), xf.data(), Af.data());
         }
         TEST_ASSERT(approx_eq(Af[0], 8.0));
         TEST_ASSERT(approx_eq(Af[1], 18.0));
@@ -947,7 +1020,7 @@ void test_audit_regressions() {
         TEST_ASSERT(arena.allocated_bytes() == 0);
     }
 
-    // 5) solve_nxn_batched NaN/Inf detection (SIMD N=4 and scalar tail)
+    // 5) solve_batched_soa NaN/Inf detection (SIMD N=4 and scalar tail)
     {
         constexpr std::size_t B = 9;
         std::vector<double> a_buf(16 * B, 0.0), b_buf(4 * B, 1.0), x_buf(4 * B, 0.0);
@@ -967,7 +1040,7 @@ void test_audit_regressions() {
         a_buf[0] = std::numeric_limits<double>::quiet_NaN();
         bool threw_nan = false;
         try {
-            solve_nxn_batched<4>(A_ptr.data(), b_ptr.data(), x_ptr.data(), B);
+            solve_batched_soa<4>(A_ptr.data(), b_ptr.data(), x_ptr.data(), B);
         } catch (const std::runtime_error&) {
             threw_nan = true;
         }
@@ -977,7 +1050,7 @@ void test_audit_regressions() {
         a_buf[8] = std::numeric_limits<double>::infinity();
         bool threw_inf = false;
         try {
-            solve_nxn_batched<4>(A_ptr.data(), b_ptr.data(), x_ptr.data(), B);
+            solve_batched_soa<4>(A_ptr.data(), b_ptr.data(), x_ptr.data(), B);
         } catch (const std::runtime_error&) {
             threw_inf = true;
         }
@@ -985,7 +1058,7 @@ void test_audit_regressions() {
     }
 #endif
 
-    // 6) min_val / max_val NaN propagation at head, middle, and tail
+    // 6) reduce_min / reduce_max NaN propagation at head, middle, and tail
     {
         const double qnan = std::numeric_limits<double>::quiet_NaN();
         for (std::size_t n : {std::size_t{1}, std::size_t{9}, std::size_t{37}}) {
@@ -993,13 +1066,13 @@ void test_audit_regressions() {
                 std::vector<double> v(n, 1.0);
                 v[pos] = qnan;
                 ZeroMallocGuard guard("min_max_nan");
-                TEST_ASSERT(std::isnan(min_val(v)));
-                TEST_ASSERT(std::isnan(max_val(v)));
+                TEST_ASSERT(std::isnan(reduce_min(v)));
+                TEST_ASSERT(std::isnan(reduce_max(v)));
             }
         }
     }
 
-    // 7) SIMD expression reductions + norm() scaled overflow/underflow protection
+    // 7) SIMD expression reductions + norm_l2() scaled overflow/underflow protection
     {
         const std::size_t n = 131;
         std::vector<double> a(n), b(n), c(n);
@@ -1021,25 +1094,25 @@ void test_audit_regressions() {
             ZeroMallocGuard guard("simd_expr_reductions");
             TEST_ASSERT(approx_eq(sum(a + b), ref_sum, 1e-11));
             TEST_ASSERT(approx_eq(dot(a + b, c), ref_dot, 1e-11));
-            TEST_ASSERT(approx_eq(norm_sq(a + b), ref_nsq, 1e-11));
+            TEST_ASSERT(approx_eq(norm_l2_squared(a + b), ref_nsq, 1e-11));
             TEST_ASSERT(approx_eq(norm_l1(a + b), ref_l1, 1e-11));
             TEST_ASSERT(approx_eq(norm_inf(a + b), ref_linf, 1e-11));
         }
 
         std::vector<double> huge = {3.0e200, 4.0e200};
         std::vector<double> tiny = {3.0e-200, 4.0e-200};
-        TEST_ASSERT(std::isfinite(norm(huge)) && approx_eq(norm(huge), 5.0e200, 1e188));
-        TEST_ASSERT(norm(tiny) > 0.0 && approx_eq(norm(tiny), 5.0e-200, 1e-212));
+        TEST_ASSERT(std::isfinite(norm_l2(huge)) && approx_eq(norm_l2(huge), 5.0e200, 1e188));
+        TEST_ASSERT(norm_l2(tiny) > 0.0 && approx_eq(norm_l2(tiny), 5.0e-200, 1e-212));
     }
 
-    // 8) StridedSpan<const T> with sum_deterministic, sum_repro, and sum_par
+    // 8) StridedSpan<const T> with sum_deterministic, sum_reproducible, and sum_parallel
     {
         const std::vector<double> buf = {1.0, 100.0, 2.0, 200.0, 3.0, 300.0, 4.0, 400.0};
         StridedSpan<const double> cs(buf.data(), 4, 2);
         ZeroMallocGuard guard("strided_const_sum");
         TEST_ASSERT(approx_eq(sum_deterministic(cs), 10.0));
-        TEST_ASSERT(approx_eq(sum_repro(cs), 10.0));
-        TEST_ASSERT(approx_eq(sum_par(cs), 10.0));
+        TEST_ASSERT(approx_eq(sum_reproducible(cs), 10.0));
+        TEST_ASSERT(approx_eq(sum_parallel(cs), 10.0));
     }
 }
 
@@ -1048,7 +1121,7 @@ void test_option_a_for_type() {
     using namespace keisan;
     const T tol = std::is_same_v<T, float> ? T{1e-4} : T{1e-11};
 
-    // 1) contract_axis_rect across X, Y, Z axes (both M > N and M < N)
+    // 1) contract_axis_rectangular across X, Y, Z axes (both M > N and M < N)
     {
         const std::size_t nx = 4, ny = 3, nz = 2;
         std::vector<T> in(nx * ny * nz);
@@ -1068,7 +1141,7 @@ void test_option_a_for_type() {
             std::vector<T> out(out_dim * ny * nz, T{0});
             {
                 ZeroMallocGuard guard("contract_axis_rect_x");
-                contract_axis_rect<Axis::X, 6, 4>(D.data(), in.data(), out.data(), out_dim, nx, ny, nz);
+                contract_axis_rectangular<Axis::X, 6, 4>(D.data(), in.data(), out.data(), out_dim, nx, ny, nz);
             }
             for (std::size_t k = 0; k < nz; ++k) {
                 for (std::size_t j = 0; j < ny; ++j) {
@@ -1086,7 +1159,7 @@ void test_option_a_for_type() {
             std::vector<T> D_shrink(2 * nx, T{0.5});
             {
                 ZeroMallocGuard guard("contract_axis_rect_x_alias");
-                contract_axis_rect<Axis::X>(std::span<const T>(D_shrink), std::span<const T>(alias_buf),
+                contract_axis_rectangular<Axis::X>(std::span<const T>(D_shrink), std::span<const T>(alias_buf),
                                             std::span<T>(alias_buf), 2, nx, ny, nz);
             }
             for (std::size_t k = 0; k < nz; ++k) {
@@ -1113,7 +1186,7 @@ void test_option_a_for_type() {
             std::vector<T> out(nx * out_dim * nz, T{0});
             {
                 ZeroMallocGuard guard("contract_axis_rect_y");
-                contract_axis_rect<Axis::Y>(std::span<const T>(D), std::span<const T>(in), std::span<T>(out),
+                contract_axis_rectangular<Axis::Y>(std::span<const T>(D), std::span<const T>(in), std::span<T>(out),
                                             out_dim, nx, ny, nz);
             }
             for (std::size_t k = 0; k < nz; ++k) {
@@ -1141,7 +1214,7 @@ void test_option_a_for_type() {
             std::vector<T> out(nx * ny * out_dim, T{0});
             {
                 ZeroMallocGuard guard("contract_axis_rect_z");
-                contract_axis_rect<Axis::Z>(D.data(), in.data(), out.data(), out_dim, nx, ny, nz);
+                contract_axis_rectangular<Axis::Z>(D.data(), in.data(), out.data(), out_dim, nx, ny, nz);
             }
             for (std::size_t k = 0; k < out_dim; ++k) {
                 for (std::size_t j = 0; j < ny; ++j) {
@@ -1207,7 +1280,7 @@ void test_option_a_for_type() {
         }
         for (std::size_t b = 0; b < B; ++b) {
             std::vector<T> single_out(elem_out, T{0});
-            contract_axis_rect<Axis::X>(D_rect.data(), in.data() + b * elem_in, single_out.data(),
+            contract_axis_rectangular<Axis::X>(D_rect.data(), in.data() + b * elem_in, single_out.data(),
                                         out_dim, nx, ny, nz);
             for (std::size_t i = 0; i < elem_out; ++i) {
                 TEST_ASSERT(approx_eq(out_rect[b * elem_out + i], single_out[i], tol));
@@ -1215,7 +1288,7 @@ void test_option_a_for_type() {
         }
     }
 
-    // 3) lu_factor_nxn_batched + lu_solve_nxn_batched (multi-RHS IMEX reuse, in-place, span)
+    // 3) lu_factor_batched_soa + lu_solve_batched_soa (multi-RHS IMEX reuse, in-place, span)
     auto test_lu_n = [&](auto tag) {
         constexpr std::size_t N = decltype(tag)::value;
         for (std::size_t E : {std::size_t{1}, std::size_t{5}, std::size_t{17}}) {
@@ -1257,8 +1330,8 @@ void test_option_a_for_type() {
                 }
             }
 
-            solve_nxn_batched<N>(Ap.data(), b1p.data(), x1_refp.data(), E);
-            solve_nxn_batched<N>(Ap.data(), b2p.data(), x2_refp.data(), E);
+            solve_batched_soa<N>(Ap.data(), b1p.data(), x1_refp.data(), E);
+            solve_batched_soa<N>(Ap.data(), b2p.data(), x2_refp.data(), E);
 
             std::vector<T> b2_inplace = b2;
             std::array<T*, N> b2_inp{};
@@ -1266,10 +1339,10 @@ void test_option_a_for_type() {
 
             {
                 ZeroMallocGuard guard("lu_factor_solve_nxn");
-                lu_factor_nxn_batched<N>(std::span(Ap), std::span(LUp), std::span(pivp), E);
-                lu_solve_nxn_batched<N>(std::span(LUp), std::span(pivp), std::span(b1p), std::span(x1p), E);
+                lu_factor_batched_soa<N>(std::span(Ap), std::span(LUp), std::span(pivp), E);
+                lu_solve_batched_soa<N>(std::span(LUp), std::span(pivp), std::span(b1p), std::span(x1p), E);
                 // Second RHS reusing the same LU factors + in-place x2 == b2
-                lu_solve_nxn_batched<N>(LUp.data(), pivp.data(), b2_inp.data(), b2_inp.data(), E);
+                lu_solve_batched_soa<N>(LUp.data(), pivp.data(), b2_inp.data(), b2_inp.data(), E);
             }
             x2 = b2_inplace;
 
@@ -1286,7 +1359,7 @@ void test_option_a_for_type() {
     test_lu_n(std::integral_constant<std::size_t, 6>{});
 
 #if !defined(KEISAN_NO_EXCEPTIONS)
-    // Singular & NaN/Inf detection in lu_factor_nxn_batched (SIMD N=4 + scalar tail)
+    // Singular & NaN/Inf detection in lu_factor_batched_soa (SIMD N=4 + scalar tail)
     if constexpr (std::is_same_v<T, double>) {
         constexpr std::size_t B = 9;
         std::vector<double> A(16 * B, 0.0), LU(16 * B, 0.0);
@@ -1307,7 +1380,7 @@ void test_option_a_for_type() {
         A[0 * B + (B - 1)] = 0.0;
         bool threw_sing = false;
         try {
-            lu_factor_nxn_batched<4>(Ap.data(), LUp.data(), pivp.data(), B);
+            lu_factor_batched_soa<4>(Ap.data(), LUp.data(), pivp.data(), B);
         } catch (const std::runtime_error&) {
             threw_sing = true;
         }
@@ -1318,7 +1391,7 @@ void test_option_a_for_type() {
         A[0] = std::numeric_limits<double>::quiet_NaN();
         bool threw_nan = false;
         try {
-            lu_factor_nxn_batched<4>(Ap.data(), LUp.data(), pivp.data(), B);
+            lu_factor_batched_soa<4>(Ap.data(), LUp.data(), pivp.data(), B);
         } catch (const std::runtime_error&) {
             threw_nan = true;
         }
@@ -1358,6 +1431,795 @@ void test_static_extent_preservation() {
     TEST_ASSERT(approx_eq(d_out[0], 4.0) && approx_eq(d_out[2], 10.0));
 }
 
+// ============================================================================
+// 11. Section 3 Hardening: AST Lifetime, Scratch Spans, Complex, Math, StridedSpan, RK4 & Quadrature
+// ============================================================================
+
+void test_ast_lifetime_and_deleted_rvalues() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    // 1) OwnedVecLeaf safely holds moved std::vector rvalues across chained expressions
+    std::vector<double> a = {1.0, 2.0, 3.0, 4.0};
+    std::vector<double> b = {2.0, 3.0, 4.0, 5.0};
+    std::vector<double> c = {3.0, 2.0, 1.0, 0.5};
+    std::vector<double> out(4, 0.0);
+
+    auto expr = (std::move(a) + b) * c;
+    {
+        ZeroMallocGuard guard("ast_owned_vec_leaf");
+        out <<= expr;
+    }
+    TEST_ASSERT(approx_eq(out[0], 9.0));
+    TEST_ASSERT(approx_eq(out[1], 10.0));
+    TEST_ASSERT(approx_eq(out[2], 7.0));
+    TEST_ASSERT(approx_eq(out[3], 4.5));
+
+    // 2) explicit operator std::vector: implicit conversion disallowed, explicit allowed
+    static_assert(!std::is_convertible_v<decltype(b + c), std::vector<double>>);
+    static_assert(std::is_constructible_v<std::vector<double>, decltype(b + c)>);
+    std::vector<double> explicit_vec(b + c);
+    TEST_ASSERT(approx_eq(explicit_vec[0], 5.0) && approx_eq(explicit_vec[3], 5.5));
+
+    // 3) Mixed-precision moved vector rvalues are safely owned by OwnedVecLeaf
+    std::vector<float> vf = {1.0f, 2.0f, 3.0f, 4.0f};
+    auto mixed_expr = std::vector<double>{10.0, 20.0, 30.0, 40.0} + vf;
+    {
+        ZeroMallocGuard guard("ast_mixed_owned_vec_leaf");
+        out <<= mixed_expr;
+    }
+    TEST_ASSERT(approx_eq(out[0], 11.0) && approx_eq(out[3], 44.0));
+
+    // 4) Mixed-precision rvalue where common_type_t<float, double> != float
+    std::vector<double> vd = {10.0, 20.0, 30.0, 40.0};
+    auto mixed_expr2 = (std::vector<float>{1.0f, 2.0f, 3.0f, 4.0f} + vd) * 2.0;
+    {
+        ZeroMallocGuard guard("ast_mixed_float_rvalue_plus_double");
+        out <<= mixed_expr2;
+    }
+    TEST_ASSERT(approx_eq(out[0], 22.0) && approx_eq(out[1], 44.0) &&
+                approx_eq(out[2], 66.0) && approx_eq(out[3], 88.0));
+}
+
+void test_scratch_span_large_zero_malloc() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    // 1) assign_into with n > 1024 and aliasing using explicit scratch span
+    constexpr std::size_t n = 1500;
+    std::vector<double> buf(n);
+    std::vector<double> scratch_buf(n);
+    for (std::size_t i = 0; i < n; ++i) buf[i] = static_cast<double>(i);
+
+    std::span<double> buf_sp(buf);
+    std::span<double> scratch_sp(scratch_buf);
+    {
+        ZeroMallocGuard guard("scratch_assign_into_1500");
+        assign_into(buf.data(), n, buf_sp * 2.0 + 1.0, scratch_sp);
+    }
+    TEST_ASSERT(approx_eq(buf[0], 1.0));
+    TEST_ASSERT(approx_eq(buf[1499], 2999.0));
+
+    // 2) matvec with rows > 128 and aliasing (y == x) using explicit scratch span
+    constexpr std::size_t rows = 160;
+    constexpr std::size_t cols = 160;
+    std::vector<double> A(rows * cols, 0.0);
+    std::vector<double> x(rows, 1.0);
+    std::vector<double> mv_scratch(rows);
+    for (std::size_t r = 0; r < rows; ++r) {
+        A[r * cols + r] = 3.0;
+    }
+    {
+        ZeroMallocGuard guard("scratch_matvec_160");
+        matvec(A.data(), x.data(), x.data(), rows, cols, std::span<double>(mv_scratch));
+    }
+    TEST_ASSERT(approx_eq(x[0], 3.0) && approx_eq(x[159], 3.0));
+
+    // 3) gather with n > 1024 and aliasing (dst == src) using explicit scratch span
+    std::vector<double> gbuf(n);
+    std::vector<std::size_t> gidx(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        gbuf[i] = static_cast<double>(i);
+        gidx[i] = n - 1 - i;
+    }
+    {
+        ZeroMallocGuard guard("scratch_gather_1500");
+        gather(std::span<double>(gbuf), std::span<const double>(gbuf), std::span<const std::size_t>(gidx), scratch_sp);
+    }
+    TEST_ASSERT(approx_eq(gbuf[0], 1499.0) && approx_eq(gbuf[1499], 0.0));
+
+    // 4) contract_axis_rectangular with n = 11^3 = 1331 (> 1024) and in == out
+    constexpr std::size_t P = 11;
+    std::vector<double> D(P * P, 0.0);
+    for (std::size_t r = 0; r < P; ++r) D[r * P + r] = 2.0;
+    std::vector<double> field(P * P * P, 1.5);
+    std::vector<double> c_scratch(P * P * P);
+    {
+        ZeroMallocGuard guard("scratch_contract_1331");
+        contract_axis_rectangular<Axis::X>(D.data(), field.data(), field.data(), P, P, P, P, std::span<double>(c_scratch));
+    }
+    TEST_ASSERT(approx_eq(field[0], 3.0) && approx_eq(field[P * P * P - 1], 3.0));
+}
+
+void test_complex_extended_and_repro() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    // double complex
+    {
+        std::vector<std::complex<double>> u = {{3.0, 4.0}, {0.0, -5.0}, {1.0, 1.0}};
+        std::vector<std::complex<double>> v = {{1.0, 2.0}, {2.0, 1.0}, {1.0, -1.0}};
+
+        const double n_inf = norm_inf(u);
+        const double n_l1 = norm_l1(u);
+        TEST_ASSERT(approx_eq(n_inf, 5.0));
+        TEST_ASSERT(approx_eq(n_l1, 5.0 + 5.0 + std::sqrt(2.0)));
+
+        // u | v must compute conjugate dot product dot_conj(u, v) = sum(conj(u_i) * v_i)
+        const auto uv_op = u | v;
+        const auto uv_fn = dot_conj(u, v);
+        // conj(3+4i)*(1+2i) = (3-4i)(1+2i) = 11 + 2i
+        // conj(0-5i)*(2+1i) = (0+5i)(2+1i) = -5 + 10i
+        // conj(1+1i)*(1-1i) = (1-1i)(1-1i) = 0 - 2i
+        // total = 6 + 10i
+        TEST_ASSERT(approx_eq(uv_op.real(), 6.0) && approx_eq(uv_op.imag(), 10.0));
+        TEST_ASSERT(approx_eq(uv_fn.real(), 6.0) && approx_eq(uv_fn.imag(), 10.0));
+
+        // REPRODUCIBLE reductions on complex
+        const auto s_repro = sum(u, ReductionPolicy::REPRODUCIBLE);
+        const auto d_repro = dot(u, v, ReductionPolicy::REPRODUCIBLE);
+        const auto dc_repro = dot_conj(u, v, ReductionPolicy::REPRODUCIBLE);
+        const double n2_repro = norm_l2(u, ReductionPolicy::REPRODUCIBLE);
+        const double nsq_repro = norm_l2_squared(u, ReductionPolicy::REPRODUCIBLE);
+        const double nl1_repro = norm_l1(u, ReductionPolicy::REPRODUCIBLE);
+
+        TEST_ASSERT(approx_eq(s_repro.real(), 4.0) && approx_eq(s_repro.imag(), 0.0));
+        TEST_ASSERT(approx_eq(dc_repro.real(), 6.0) && approx_eq(dc_repro.imag(), 10.0));
+        TEST_ASSERT(approx_eq(d_repro.real(), (-5.0 + 5.0 + 2.0)) && approx_eq(d_repro.imag(), (10.0 - 10.0 + 0.0)));
+        TEST_ASSERT(approx_eq(nsq_repro, 25.0 + 25.0 + 2.0));
+        TEST_ASSERT(approx_eq(n2_repro, std::sqrt(52.0)));
+        TEST_ASSERT(approx_eq(nl1_repro, n_l1));
+    }
+
+    // float complex
+    {
+        std::vector<std::complex<float>> uf = {{3.0f, 4.0f}, {0.0f, -5.0f}};
+        std::vector<std::complex<float>> vf = {{1.0f, 2.0f}, {2.0f, 1.0f}};
+        TEST_ASSERT(approx_eq(norm_inf(uf), 5.0f, 1e-5));
+        TEST_ASSERT(approx_eq(norm_l1(uf), 10.0f, 1e-5));
+        const auto dc = uf | vf;
+        TEST_ASSERT(approx_eq(dc.real(), 6.0f, 1e-5) && approx_eq(dc.imag(), 12.0f, 1e-5));
+    }
+}
+
+void test_new_math_functions() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    for (std::size_t n : {std::size_t(13), std::size_t(33)}) {
+        std::vector<double> x(n), y(n), out(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            x[i] = 0.05 * static_cast<double>(i + 1);
+            y[i] = (i % 2 == 0) ? -0.3 : 0.7;
+        }
+        {
+            ZeroMallocGuard guard("new_math_double");
+            out <<= tan(x);
+            for (std::size_t i = 0; i < n; ++i) TEST_ASSERT(approx_eq(out[i], std::tan(x[i]), 1e-12));
+
+            out <<= tanh(x);
+            for (std::size_t i = 0; i < n; ++i) TEST_ASSERT(approx_eq(out[i], std::tanh(x[i]), 1e-12));
+
+            out <<= expm1(x);
+            for (std::size_t i = 0; i < n; ++i) TEST_ASSERT(approx_eq(out[i], std::expm1(x[i]), 1e-12));
+
+            out <<= log1p(x);
+            for (std::size_t i = 0; i < n; ++i) TEST_ASSERT(approx_eq(out[i], std::log1p(x[i]), 1e-12));
+
+            out <<= atan2(y, x);
+            for (std::size_t i = 0; i < n; ++i) TEST_ASSERT(approx_eq(out[i], std::atan2(y[i], x[i]), 1e-12));
+
+            out <<= copysign(x, y);
+            for (std::size_t i = 0; i < n; ++i) TEST_ASSERT(approx_eq(out[i], std::copysign(x[i], y[i]), 1e-12));
+        }
+    }
+}
+
+void test_strided_span_operators_and_iterators() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    std::vector<double> buf(10, 0.0);
+    std::vector<double> rhs = {1.0, 2.0, 3.0, 4.0, 5.0};
+    StridedSpan<double> s(buf.data(), 5, 2);
+
+    {
+        ZeroMallocGuard guard("strided_span_ops");
+        s <<= rhs * 2.0; // {2, 4, 6, 8, 10}
+        s += 1.0;        // {3, 5, 7, 9, 11}
+        s -= rhs;        // {2, 3, 4, 5, 6}
+        s *= 2.0;        // {4, 6, 8, 10, 12}
+        s /= 2.0;        // {2, 3, 4, 5, 6}
+    }
+    double sum_iter = 0.0;
+    for (double val : s) {
+        sum_iter += val;
+    }
+    TEST_ASSERT(approx_eq(sum_iter, 20.0));
+
+    auto sub = s.subspan(1, 3);
+    TEST_ASSERT(sub.size() == 3);
+    TEST_ASSERT(approx_eq(sub[0], 3.0) && approx_eq(sub[2], 5.0));
+}
+
+void test_ode_rk4_convergence_and_quadrature_exactness() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    // 1) RK4 O(dt^4) convergence test for y' = -lambda * y, y(0) = 1 on [0, 1]
+    constexpr std::size_t M = 16;
+    std::vector<double> lambda(M);
+    for (std::size_t i = 0; i < M; ++i) {
+        lambda[i] = 0.5 + 0.1 * static_cast<double>(i);
+    }
+
+    WorkspaceArena arena(16 * 1024);
+    auto run_rk4 = [&](std::size_t steps) -> double {
+        const double dt = 1.0 / static_cast<double>(steps);
+        std::vector<double> y(M, 1.0);
+        for (std::size_t step = 0; step < steps; ++step) {
+            arena.reset();
+            auto k1 = arena.allocate<double>(M);
+            auto k2 = arena.allocate<double>(M);
+            auto k3 = arena.allocate<double>(M);
+            auto k4 = arena.allocate<double>(M);
+            auto tmp = arena.allocate<double>(M);
+
+            assign_into(k1.data(), M, -lambda * y);
+            assign_into(tmp.data(), M, y + (0.5 * dt) * k1);
+            assign_into(k2.data(), M, -lambda * tmp);
+            assign_into(tmp.data(), M, y + (0.5 * dt) * k2);
+            assign_into(k3.data(), M, -lambda * tmp);
+            assign_into(tmp.data(), M, y + dt * k3);
+            assign_into(k4.data(), M, -lambda * tmp);
+            y += (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+        }
+        double max_err = 0.0;
+        for (std::size_t i = 0; i < M; ++i) {
+            max_err = std::max(max_err, std::abs(y[i] - std::exp(-lambda[i])));
+        }
+        return max_err;
+    };
+
+    const double err_10 = run_rk4(10);
+    const double err_20 = run_rk4(20);
+    const double err_40 = run_rk4(40);
+    const double order_1 = std::log2(err_10 / err_20);
+    const double order_2 = std::log2(err_20 / err_40);
+    TEST_ASSERT(order_1 > 3.9 && order_2 > 3.95);
+
+    // 2) 4-point Gauss-Legendre 3D tensor-product quadrature exactness (exact for degree <= 7)
+    constexpr std::size_t Q = 4;
+    // 4-point Gauss-Legendre nodes and weights on [-1, 1]
+    const double x0 = std::sqrt(3.0 / 7.0 - (2.0 / 7.0) * std::sqrt(6.0 / 5.0));
+    const double x1 = std::sqrt(3.0 / 7.0 + (2.0 / 7.0) * std::sqrt(6.0 / 5.0));
+    const double w0 = (18.0 + std::sqrt(30.0)) / 36.0;
+    const double w1 = (18.0 - std::sqrt(30.0)) / 36.0;
+    const std::array<double, Q> nodes = {-x1, -x0, x0, x1};
+    const std::array<double, Q> weights = {w1, w0, w0, w1};
+
+    std::vector<double> f(Q * Q * Q);
+    std::vector<double> W(Q * Q * Q);
+    for (std::size_t kz = 0; kz < Q; ++kz) {
+        for (std::size_t jy = 0; jy < Q; ++jy) {
+            for (std::size_t ix = 0; ix < Q; ++ix) {
+                const double xv = nodes[ix];
+                const double yv = nodes[jy];
+                const double zv = nodes[kz];
+                const std::size_t idx = ix + Q * (jy + Q * kz);
+                // Polynomial of degree 6: x^6 + y^4 z^2 + 3 x^2 y^2 z^2
+                f[idx] = std::pow(xv, 6) + std::pow(yv, 4) * (zv * zv) + 3.0 * (xv * xv) * (yv * yv) * (zv * zv);
+                W[idx] = weights[ix] * weights[jy] * weights[kz];
+            }
+        }
+    }
+    const double num_integral = dot(f, W);
+    // Exact integral on [-1,1]^3:
+    // int(x^6) = 2/7 * 2 * 2 = 8/7
+    // int(y^4 z^2) = 2 * (2/5) * (2/3) = 8/15
+    // int(3 x^2 y^2 z^2) = 3 * (2/3)^3 = 8/9
+    const double exact_integral = 8.0 / 7.0 + 8.0 / 15.0 + 8.0 / 9.0;
+    TEST_ASSERT(approx_eq(num_integral, exact_integral, 1e-13));
+}
+
+template <std::size_t N>
+void verify_batched_solve_n(std::size_t E) {
+    using namespace keisan;
+    std::vector<double> A(N * N * E, 0.0);
+    std::vector<double> b(N * E, 0.0);
+    std::vector<double> x(N * E, 0.0);
+    std::array<const double*, N * N> Ap{};
+    std::array<const double*, N> bp{};
+    std::array<double*, N> xp{};
+    for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A.data() + i * E;
+    for (std::size_t i = 0; i < N; ++i) {
+        bp[i] = b.data() + i * E;
+        xp[i] = x.data() + i * E;
+    }
+
+    for (std::size_t e = 0; e < E; ++e) {
+        for (std::size_t r = 0; r < N; ++r) {
+            double row_sum = 0.0;
+            for (std::size_t c = 0; c < N; ++c) {
+                if (r != c) {
+                    const double val = 0.05 * static_cast<double>((r + c + e) % 5 + 1);
+                    A[(r * N + c) * E + e] = val;
+                    row_sum += std::abs(val);
+                }
+            }
+            A[(r * N + r) * E + e] = row_sum + 2.0 + 0.1 * static_cast<double>(r);
+            // Exact solution x_true[c] = c + 1 + 0.01 * e
+        }
+        for (std::size_t r = 0; r < N; ++r) {
+            double rhs = 0.0;
+            for (std::size_t c = 0; c < N; ++c) {
+                rhs += A[(r * N + c) * E + e] * (static_cast<double>(c + 1) + 0.01 * static_cast<double>(e));
+            }
+            b[r * E + e] = rhs;
+        }
+    }
+
+    {
+        ZeroMallocGuard guard("solve_batched_soa_large_n");
+        auto res = try_solve_batched_soa<N>(std::span(Ap), std::span(bp), std::span(xp), E);
+        TEST_ASSERT(static_cast<bool>(res) && res.ok);
+    }
+
+    for (std::size_t e = 0; e < E; ++e) {
+        for (std::size_t r = 0; r < N; ++r) {
+            const double x_true = static_cast<double>(r + 1) + 0.01 * static_cast<double>(e);
+            TEST_ASSERT(approx_eq(x[r * E + e], x_true, 1e-10));
+        }
+    }
+}
+
+void test_batched_solvers_large_n_and_try_api() {
+    using namespace keisan;
+
+    // 1) Batched SIMD solvers for N > 4 (N = 5, 6, 8, 12) with tail batch size E = 17
+    verify_batched_solve_n<5>(17);
+    verify_batched_solve_n<6>(17);
+    verify_batched_solve_n<8>(17);
+    verify_batched_solve_n<12>(17);
+
+    // 2) Poorly-scaled system (row equilibration prevents false singular)
+    {
+        constexpr std::size_t N = 4;
+        constexpr std::size_t E = 5;
+        std::vector<double> A(N * N * E, 0.0), b(N * E, 0.0), x(N * E, 0.0);
+        std::array<const double*, N * N> Ap{};
+        std::array<const double*, N> bp{};
+        std::array<double*, N> xp{};
+        for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A.data() + i * E;
+        for (std::size_t i = 0; i < N; ++i) {
+            bp[i] = b.data() + i * E;
+            xp[i] = x.data() + i * E;
+        }
+        const std::array<double, N> scales = {1e-12, 1e12, 1e-6, 1e6};
+        for (std::size_t e = 0; e < E; ++e) {
+            for (std::size_t r = 0; r < N; ++r) {
+                A[(r * N + r) * E + e] = 2.0 * scales[r];
+                b[r * E + e] = 2.0 * scales[r] * static_cast<double>(r + 1);
+            }
+        }
+        auto res = try_solve_batched_soa<N>(Ap.data(), bp.data(), xp.data(), E);
+        TEST_ASSERT(res.ok);
+        for (std::size_t e = 0; e < E; ++e) {
+            for (std::size_t r = 0; r < N; ++r) {
+                TEST_ASSERT(approx_eq(x[r * E + e], static_cast<double>(r + 1), 1e-10));
+            }
+        }
+    }
+
+    // 3) Singular failure at batch index 5: non-mutation + failed_batch_index + exception message
+    {
+        constexpr std::size_t N = 5;
+        constexpr std::size_t E = 10;
+        std::vector<double> A(N * N * E, 0.0), b(N * E, 1.0), x(N * E, 999.0);
+        std::array<const double*, N * N> Ap{};
+        std::array<const double*, N> bp{};
+        std::array<double*, N> xp{};
+        for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A.data() + i * E;
+        for (std::size_t i = 0; i < N; ++i) {
+            bp[i] = b.data() + i * E;
+            xp[i] = x.data() + i * E;
+        }
+        for (std::size_t e = 0; e < E; ++e) {
+            for (std::size_t r = 0; r < N; ++r) {
+                A[(r * N + r) * E + e] = (e == 5 && r == 2) ? 0.0 : 3.0;
+            }
+        }
+
+        const BatchSolveResult res = try_solve_batched_soa<N>(Ap.data(), bp.data(), xp.data(), E);
+        TEST_ASSERT(!res && !res.ok && res.failed_batch_index == 5);
+        // Must not mutate solution_soa_ptrs for the failing batch element
+        for (std::size_t r = 0; r < N; ++r) {
+            TEST_ASSERT(x[r * E + 5] == 999.0);
+        }
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+        bool threw_with_idx = false;
+        try {
+            solve_batched_soa<N>(Ap.data(), bp.data(), xp.data(), E);
+        } catch (const std::runtime_error& err) {
+            std::string msg(err.what());
+            threw_with_idx = (msg.find('5') != std::string::npos);
+        }
+        TEST_ASSERT(threw_with_idx);
+#endif
+
+        // Also check try_lu_factor_batched_soa
+        std::vector<double> lu(N * N * E, 0.0);
+        std::vector<std::size_t> piv(N * E, 0);
+        std::array<double*, N * N> lup{};
+        std::array<std::size_t*, N> pivp{};
+        for (std::size_t i = 0; i < N * N; ++i) lup[i] = lu.data() + i * E;
+        for (std::size_t i = 0; i < N; ++i) pivp[i] = piv.data() + i * E;
+        const BatchSolveResult lu_res = try_lu_factor_batched_soa<N>(Ap.data(), lup.data(), pivp.data(), E);
+        TEST_ASSERT(!lu_res && lu_res.failed_batch_index == 5);
+    }
+}
+
+void test_views_and_sparse_krylov() {
+    using namespace keisan;
+    using namespace keisan::ops;
+
+    // 1) MatrixView<double> + matvec / matvec_transposed
+    {
+        std::vector<double> mat_buf = {
+            1.0, 2.0, 3.0,
+            4.0, 5.0, 6.0
+        };
+        MatrixView<const double> M(mat_buf.data(), 2, 3);
+        TEST_ASSERT(M(1, 2) == 6.0);
+        TEST_ASSERT(M.row(0).size() == 3 && M.col(1).size() == 2 && M.col(1)[1] == 5.0);
+        auto sub = M.subview(0, 1, 2, 2);
+        TEST_ASSERT(sub(0, 0) == 2.0 && sub(1, 1) == 6.0);
+
+        std::vector<double> x = {1.0, 2.0, 3.0};
+        std::vector<double> y(2, 0.0);
+        std::vector<double> yt(3, 0.0);
+        {
+            ZeroMallocGuard guard("matrix_view_matvec");
+            matvec(M, std::span<const double>(x), std::span<double>(y));
+            matvec_transposed(M, std::span<const double>(y), std::span<double>(yt));
+        }
+        TEST_ASSERT(approx_eq(y[0], 14.0) && approx_eq(y[1], 32.0));
+        TEST_ASSERT(approx_eq(yt[0], 14.0 + 128.0) && approx_eq(yt[1], 28.0 + 160.0));
+    }
+
+    // 2) TensorView3D<double> + contract_axis
+    {
+        constexpr std::size_t N = 3;
+        std::vector<double> D_buf(N * N, 0.0);
+        for (std::size_t i = 0; i < N; ++i) D_buf[i * N + i] = 2.0;
+        std::vector<double> in_buf(N * N * N, 1.5), out_buf(N * N * N, 0.0);
+
+        MatrixView<const double> D(D_buf.data(), N, N);
+        TensorView3D<const double> in_t(in_buf.data(), N, N, N);
+        TensorView3D<double> out_t(out_buf.data(), N, N, N);
+        {
+            ZeroMallocGuard guard("tensor_view_3d_contract");
+            contract_axis<Axis::X>(D, in_t, out_t);
+            contract_axis<Axis::Y>(D, TensorView3D<const double>(out_t), out_t);
+        }
+        TEST_ASSERT(approx_eq(out_t(2, 1, 0), 6.0));
+    }
+
+    // 3) CsrMatrix, spmv, cg_solve (SPD 1D Poisson)
+    {
+        constexpr std::size_t n = 32;
+        std::vector<double> dense(n * n, 0.0);
+        std::vector<double> b(n, 1.0);
+        std::vector<double> x(n, 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            dense[i * n + i] = 2.0;
+            if (i > 0) dense[i * n + (i - 1)] = -1.0;
+            if (i + 1 < n) dense[i * n + (i + 1)] = -1.0;
+        }
+        auto csr = CsrMatrix<double>::from_dense(dense.data(), n, n);
+        std::vector<double> scratch(cg_scratch_size(n));
+        KrylovResult<double> res{};
+        {
+            ZeroMallocGuard guard("csr_cg_solve");
+            res = cg_solve(csr, std::span<const double>(b), std::span<double>(x), std::span<double>(scratch), 1e-10, 500);
+        }
+        TEST_ASSERT(res.converged && res.residual_norm < 1e-9);
+
+        std::vector<double> Ax(n, 0.0);
+        {
+            ZeroMallocGuard guard("csr_spmv");
+            spmv(csr, std::span<const double>(x), std::span<double>(Ax));
+        }
+        TEST_ASSERT(approx_eq(norm_l2(Ax - b), 0.0, 1e-8));
+    }
+
+    // 4) gmres_solve on non-symmetric advection-diffusion matrix
+    {
+        constexpr std::size_t n = 16;
+        std::vector<double> dense(n * n, 0.0);
+        std::vector<double> b(n, 1.0);
+        std::vector<double> x(n, 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            dense[i * n + i] = 4.0;
+            if (i > 0) dense[i * n + (i - 1)] = -1.5;
+            if (i + 1 < n) dense[i * n + (i + 1)] = -0.5;
+        }
+        auto csr = CsrMatrix<double>::from_dense(dense.data(), n, n);
+        constexpr std::size_t restart = 8;
+        std::vector<double> scratch(gmres_scratch_size(n, restart));
+        KrylovResult<double> res{};
+        {
+            ZeroMallocGuard guard("csr_gmres_solve");
+            res = gmres_solve(csr, std::span<const double>(b), std::span<double>(x), std::span<double>(scratch), restart, 1e-10, 200);
+        }
+        TEST_ASSERT(res.converged && res.residual_norm < 1e-9);
+
+        std::vector<double> Ax(n, 0.0);
+        spmv(csr, std::span<const double>(x), std::span<double>(Ax));
+        TEST_ASSERT(approx_eq(norm_l2(Ax - b), 0.0, 1e-8));
+    }
+
+    // 5) JacobiPreconditioner + preconditioned gmres_solve and cg_solve
+    {
+        constexpr std::size_t n = 16;
+        std::vector<double> dense(n * n, 0.0);
+        std::vector<double> b(n, 1.0);
+        std::vector<double> x(n, 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            // Vary diagonal strongly to exercise Jacobi scaling
+            dense[i * n + i] = 10.0 * static_cast<double>(i + 1);
+            if (i > 0) dense[i * n + (i - 1)] = -1.5;
+            if (i + 1 < n) dense[i * n + (i + 1)] = -0.5;
+        }
+        auto csr = CsrMatrix<double>::from_dense(dense.data(), n, n);
+        JacobiPreconditioner<double> jacobi(csr);
+        constexpr std::size_t restart = 6;
+        std::vector<double> scratch(gmres_preconditioned_scratch_size(n, restart));
+        KrylovResult<double> res{};
+        {
+            ZeroMallocGuard guard("csr_precond_gmres_solve");
+            res = gmres_solve(csr, std::span<const double>(b), std::span<double>(x),
+                              std::span<double>(scratch), jacobi, restart, 1e-10, 200);
+        }
+        TEST_ASSERT(res.converged && res.residual_norm < 1e-9);
+
+        std::vector<double> Ax(n, 0.0);
+        spmv(csr, std::span<const double>(x), std::span<double>(Ax));
+        TEST_ASSERT(approx_eq(norm_l2(Ax - b), 0.0, 1e-8));
+
+        // Verify zero-diagonal fallback to 1.0 in JacobiPreconditioner::apply
+        std::vector<double> zero_diag_dense = {0.0, 1.0, 1.0, 4.0};
+        auto zd_csr = CsrMatrix<double>::from_dense(zero_diag_dense.data(), 2, 2);
+        JacobiPreconditioner<double> zd_jacobi(zd_csr);
+        std::vector<double> p_in = {3.0, 8.0}, p_out(2, 0.0);
+        {
+            ZeroMallocGuard guard("jacobi_apply");
+            zd_jacobi.apply(std::span<const double>(p_in), std::span<double>(p_out));
+        }
+        TEST_ASSERT(approx_eq(p_out[0], 3.0) && approx_eq(p_out[1], 2.0));
+    }
+
+    // 6) WorkspaceArena-backed cg_solve & gmres_solve (arena offset restored automatically)
+    {
+        std::vector<double> dense = {4.0, -1.0, 0.0, -1.0, 4.0, -1.0, 0.0, -1.0, 4.0};
+        auto csr = CsrMatrix<double>::from_dense(dense.data(), 3, 3);
+        std::vector<double> b = {1.0, 2.0, 3.0};
+        std::vector<double> x_cg(3, 0.0), x_gmres(3, 0.0);
+        WorkspaceArena arena(16384);
+        {
+            ZeroMallocGuard guard("krylov_arena");
+            auto rc = cg_solve(csr, std::span<const double>(b), std::span<double>(x_cg), arena, 1e-10, 50);
+            TEST_ASSERT(rc.converged && arena.allocated_bytes() == 0);
+            auto rg = gmres_solve(csr, std::span<const double>(b), std::span<double>(x_gmres), arena, 4, 1e-10, 50);
+            TEST_ASSERT(rg.converged && arena.allocated_bytes() == 0);
+        }
+        TEST_ASSERT(approx_eq(norm_l2(x_cg - x_gmres), 0.0, 1e-9));
+    }
+
+    // 7) SoaBatchView batched solve & LU factorize (no raw pointer arrays)
+    {
+        constexpr std::size_t N = 4;
+        constexpr std::size_t E = 11;
+        std::vector<double> A(N * N * E, 0.0), b(N * E, 0.0), x(N * E, 0.0);
+        std::vector<double> lu(N * N * E, 0.0);
+        std::vector<std::uint8_t> piv((N - 1) * E, 0);
+        for (std::size_t e = 0; e < E; ++e) {
+            for (std::size_t r = 0; r < N; ++r) {
+                A[(r * N + r) * E + e] = 5.0 + static_cast<double>(r);
+                b[r * E + e] = (5.0 + static_cast<double>(r)) * static_cast<double>(r + 1);
+            }
+        }
+        SoaBatchView<const double, N * N> Av(std::span<const double>(A), E);
+        SoaBatchView<const double, N> bv(std::span<const double>(b), E);
+        SoaBatchView<double, N> xv(std::span<double>(x), E);
+        SoaBatchView<double, N * N> luv(std::span<double>(lu), E);
+        SoaBatchView<std::uint8_t, N - 1> pivv(std::span<std::uint8_t>(piv), E);
+        {
+            ZeroMallocGuard guard("soa_batch_view");
+            auto res = try_solve_batched_soa<N, double>(Av, bv, xv);
+            TEST_ASSERT(res.ok);
+            auto lu_res = try_lu_factor_batched_soa<N, double>(Av, luv, pivv);
+            TEST_ASSERT(lu_res.ok);
+        }
+        for (std::size_t e = 0; e < E; ++e) {
+            for (std::size_t r = 0; r < N; ++r) {
+                TEST_ASSERT(approx_eq(x[r * E + e], static_cast<double>(r + 1), 1e-11));
+            }
+        }
+    }
+
+    // 8) Strided MatrixView matvec & matvec_transposed with aliased input/output
+    {
+        std::vector<double> buf = {
+            2.0, 1.0, 999.0,
+            0.0, 3.0, 999.0
+        };
+        MatrixView<const double> M(buf.data(), 2, 2, 3);
+        std::vector<double> xy = {3.0, 4.0};
+        {
+            ZeroMallocGuard guard("strided_matvec_alias");
+            matvec(M, std::span<const double>(xy), std::span<double>(xy));
+        }
+        TEST_ASSERT(approx_eq(xy[0], 10.0) && approx_eq(xy[1], 12.0));
+
+        std::vector<double> xy_t = {1.0, 2.0};
+        {
+            ZeroMallocGuard guard("strided_matvec_t_alias");
+            matvec_transposed(M, std::span<const double>(xy_t), std::span<double>(xy_t));
+        }
+        TEST_ASSERT(approx_eq(xy_t[0], 2.0) && approx_eq(xy_t[1], 7.0));
+    }
+}
+
+void test_openmp_large_parallel_and_repro() {
+    using namespace keisan;
+
+    // n = 262144 (>= 131072 parallel threshold and > 65536 block-tree threshold)
+    constexpr std::size_t n = 262144;
+    std::mt19937_64 rng(12345);
+    std::uniform_real_distribution<double> dist(-10.0, 10.0);
+    std::uniform_real_distribution<float> fdist(-10.0f, 10.0f);
+
+    std::vector<double> ad(n), bd(n), out_d(n, 0.0), ref_out_d(n, 0.0);
+    std::vector<float> af(n), bf(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        ad[i] = dist(rng);
+        bd[i] = dist(rng);
+        af[i] = fdist(rng);
+        bf[i] = fdist(rng);
+        ref_out_d[i] = 2.0 * ad[i] + bd[i];
+    }
+
+    const double ref_sd = sum_reproducible(ad);
+    const double ref_dd = dot_reproducible(ad, bd);
+    const float ref_sf = sum_reproducible(af);
+    const float ref_df = dot_reproducible(af, bf);
+    const double ref_n2 = norm_l2(ad);
+    const double ref_ninf = norm_inf(ad);
+    const double ref_nl1 = norm_l1(ad);
+
+    auto run_checks = [&]() {
+        {
+            ZeroMallocGuard guard("openmp_large_parallel");
+            assign_parallel(out_d, 2.0 * ad + bd);
+
+            const double sp_fast = sum_parallel(ad);
+            const double sp_repro = sum_parallel(ad, ReductionPolicy::REPRODUCIBLE);
+            const float sp_repro_f = sum_parallel(af, ReductionPolicy::REPRODUCIBLE);
+
+            const double dp_fast = dot_parallel(ad, bd);
+            const double dp_repro = dot_parallel(ad, bd, ReductionPolicy::REPRODUCIBLE);
+            const float dp_repro_f = dot_parallel(af, bf, ReductionPolicy::REPRODUCIBLE);
+
+            const double n2p = norm_l2_parallel(ad);
+            const double ninfp = norm_inf_parallel(ad);
+            const double nl1p = norm_l1_parallel(ad);
+
+            TEST_ASSERT(bitwise_eq(sp_repro, ref_sd));
+            TEST_ASSERT(bitwise_eq(sp_repro_f, ref_sf));
+            TEST_ASSERT(bitwise_eq(dp_repro, ref_dd));
+            TEST_ASSERT(bitwise_eq(dp_repro_f, ref_df));
+
+            TEST_ASSERT(approx_eq(sp_fast, ref_sd, 1e-8, 1e-11));
+            TEST_ASSERT(approx_eq(dp_fast, ref_dd, 1e-7, 1e-11));
+            TEST_ASSERT(approx_eq(n2p, ref_n2, 1e-8, 1e-11));
+            TEST_ASSERT(approx_eq(ninfp, ref_ninf, 1e-12, 1e-12));
+            TEST_ASSERT(approx_eq(nl1p, ref_nl1, 1e-7, 1e-11));
+        }
+
+        for (std::size_t i = 0; i < n; i += 4093) {
+            TEST_ASSERT(approx_eq(out_d[i], ref_out_d[i], 1e-12, 1e-12));
+        }
+    };
+
+#if defined(_OPENMP)
+    const int prev_threads = omp_get_max_threads();
+    for (int t : {1, 2, 4}) {
+        omp_set_num_threads(t);
+        run_checks();
+    }
+    omp_set_num_threads(prev_threads);
+#else
+    run_checks();
+#endif
+}
+
+void test_zero_malloc_guard_catches_aligned_new() {
+    struct alignas(64) OverAligned {
+        double data[8];
+    };
+    const std::size_t before = g_alloc_count.load(std::memory_order_acquire);
+    g_track_allocs.store(true, std::memory_order_release);
+    OverAligned* p = new OverAligned{};
+    g_track_allocs.store(false, std::memory_order_release);
+    const std::size_t after = g_alloc_count.load(std::memory_order_acquire);
+    delete p;
+    TEST_ASSERT(after > before);
+
+    // aligned_vector must also be caught by ZeroMallocGuard
+    const std::size_t before_av = g_alloc_count.load(std::memory_order_acquire);
+    g_track_allocs.store(true, std::memory_order_release);
+    keisan::aligned_vector<double> av(16, 1.0);
+    volatile double av_sink = av[0];
+    (void)av_sink;
+    g_track_allocs.store(false, std::memory_order_release);
+    const std::size_t after_av = g_alloc_count.load(std::memory_order_acquire);
+    TEST_ASSERT(after_av > before_av);
+
+    // Krylov solvers must fail fast on NaN without spinning max_iters
+    {
+        keisan::CsrMatrix<double> A(2, 2, {0, 1, 2}, {0, 1}, {1.0, 1.0});
+        std::vector<double> b = {1.0, 1.0};
+        std::vector<double> x_cg = {std::numeric_limits<double>::quiet_NaN(), 0.0};
+        std::vector<double> x_gmres = x_cg;
+        std::vector<double> scratch(keisan::gmres_scratch_size(2, 4), 0.0);
+        auto res_cg = keisan::cg_solve(A, std::span<const double>(b), std::span<double>(x_cg), std::span<double>(scratch), 1e-8, 50);
+        TEST_ASSERT(!res_cg.converged && res_cg.iterations == 0);
+        auto res_gmres = keisan::gmres_solve(A, std::span<const double>(b), std::span<double>(x_gmres), std::span<double>(scratch), 4, 1e-8, 50);
+        TEST_ASSERT(!res_gmres.converged && res_gmres.iterations == 0);
+    }
+
+    // Regression tests from /diagnosing-bugs:
+    // 1) Subnormal norm_l2 & norm_l2_parallel (real & complex) must not overflow inv_scale
+    {
+        std::vector<double> sub_r = {1e-315, 1e-315};
+        TEST_ASSERT(approx_eq(keisan::norm_l2(sub_r), std::sqrt(2.0) * 1e-315, 1e-322));
+        std::vector<double> sub_par(131072, 0.0);
+        sub_par[0] = 1e-315;
+        sub_par[131071] = 1e-315;
+        TEST_ASSERT(approx_eq(keisan::norm_l2_parallel(sub_par), std::sqrt(2.0) * 1e-315, 1e-322));
+        std::vector<std::complex<double>> sub_c = {{1e-315, 0.0}, {0.0, 1e-315}};
+        TEST_ASSERT(approx_eq(keisan::norm_l2(sub_c), std::sqrt(2.0) * 1e-315, 1e-322));
+    }
+    // 2) scatter_add with aliased dst == src
+    {
+        std::vector<double> buf = {1.0, 2.0, 3.0, 4.0};
+        std::vector<std::size_t> idx = {3, 2, 1, 0};
+        keisan::scatter_add(buf.data(), buf.data(), idx.data(), 4);
+        TEST_ASSERT(approx_eq(buf[0], 5.0) && approx_eq(buf[1], 5.0) &&
+                    approx_eq(buf[2], 5.0) && approx_eq(buf[3], 5.0));
+    }
+    // 3) norm_inf and norm_l1 on signed integers with INT_MIN
+    {
+        const int32_t imin = std::numeric_limits<int32_t>::min();
+        std::vector<int32_t> vi = {1, -5, imin};
+        const double expected_inf = -static_cast<double>(imin);
+        TEST_ASSERT(approx_eq(keisan::norm_inf(vi), expected_inf, 1e-6));
+        TEST_ASSERT(approx_eq(keisan::norm_l1(vi), expected_inf + 6.0, 1e-6));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1366,7 +2228,7 @@ int main() {
     {
         using namespace keisan;
         std::vector<double> w_in(64, 1.0), w_out(64, 0.0);
-        assign_par(w_out, 2.0 * w_in);
+        assign_parallel(w_out, 2.0 * w_in);
     }
 #endif
     test_concepts_and_constexpr();
@@ -1385,6 +2247,16 @@ int main() {
     test_option_a_for_type<double>();
     test_option_a_for_type<float>();
     test_static_extent_preservation();
+    test_ast_lifetime_and_deleted_rvalues();
+    test_scratch_span_large_zero_malloc();
+    test_complex_extended_and_repro();
+    test_new_math_functions();
+    test_strided_span_operators_and_iterators();
+    test_ode_rk4_convergence_and_quadrature_exactness();
+    test_batched_solvers_large_n_and_try_api();
+    test_views_and_sparse_krylov();
+    test_openmp_large_parallel_and_repro();
+    test_zero_malloc_guard_catches_aligned_new();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
