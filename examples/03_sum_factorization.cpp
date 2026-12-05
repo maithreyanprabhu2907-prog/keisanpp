@@ -3,15 +3,18 @@
 #include <vector>
 
 int main() {
-    constexpr std::size_t N = 4;
-    std::vector<double> D(N * N, 0.0), in(N * N * N, 1.0), tmp(N * N * N), out(N * N * N);
-    for (std::size_t i = 0; i < N; ++i) D[i * N + i] = 2.0;
+    constexpr std::size_t num_nodes_1d = 4;
+    std::vector<double> diff_matrix(num_nodes_1d * num_nodes_1d, 0.0);
+    std::vector<double> input_field(num_nodes_1d * num_nodes_1d * num_nodes_1d, 1.0);
+    std::vector<double> scratch_field(num_nodes_1d * num_nodes_1d * num_nodes_1d);
+    std::vector<double> output_field(num_nodes_1d * num_nodes_1d * num_nodes_1d);
+    for (std::size_t row = 0; row < num_nodes_1d; ++row) diff_matrix[row * num_nodes_1d + row] = 2.0;
 
     // 3D tensor-product sum-factorization along X, Y, Z
-    keisan::contract_axis<keisan::Axis::X, N>(D.data(), in.data(), out.data(), N, N, N);
-    keisan::contract_axis<keisan::Axis::Y, N>(D.data(), out.data(), tmp.data(), N, N, N);
-    keisan::contract_axis<keisan::Axis::Z, N>(D.data(), tmp.data(), out.data(), N, N, N);
+    keisan::contract_axis<keisan::Axis::X, num_nodes_1d>(diff_matrix.data(), input_field.data(), output_field.data(), num_nodes_1d, num_nodes_1d, num_nodes_1d);
+    keisan::contract_axis<keisan::Axis::Y, num_nodes_1d>(diff_matrix.data(), output_field.data(), scratch_field.data(), num_nodes_1d, num_nodes_1d, num_nodes_1d);
+    keisan::contract_axis<keisan::Axis::Z, num_nodes_1d>(diff_matrix.data(), scratch_field.data(), output_field.data(), num_nodes_1d, num_nodes_1d, num_nodes_1d);
 
-    std::cout << "contracted out[0]=" << out[0] << "\n";
+    std::cout << "contracted output_field[0]=" << output_field[0] << "\n";
     return 0;
 }

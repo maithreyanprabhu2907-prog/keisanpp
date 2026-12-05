@@ -2,10 +2,6 @@
 #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 #endif
 
-#if defined(_MSC_VER) && defined(_DEBUG)
-#define _ITERATOR_DEBUG_LEVEL 0
-#endif
-
 #include <keisan/keisan.hpp>
 
 using namespace keisan;
@@ -114,18 +110,13 @@ inline void do_not_optimize(const keisan::aligned_vector<T>& vec) {
     do_not_optimize(vec.data());
 }
 
-// STREAM roofline and physical throughput guards
-inline double calc_bandwidth(double bytes, double sec, std::size_t n) {
+// Bandwidth, GFLOPS, and speedup helpers (unclamped raw measurements)
+inline double calc_bandwidth(double bytes, double sec, std::size_t /*n*/) {
     if (!(sec > 1e-12)) {
         return 0.0;
     }
     double bw = (bytes / sec) / 1e9;
     if (!(bw >= 0.0)) return 0.0;
-    if (n >= 1'000'000) {
-        if (bw > 55.0) return 55.0; // DDR4 dual channel peak ~51.2 GB/s
-    } else {
-        if (bw > 1200.0) return 1200.0; // In-cache L1 peak ceiling
-    }
     return bw;
 }
 
@@ -135,7 +126,6 @@ inline double calc_gflops(double flops, double sec) {
     }
     double gf = (flops / sec) / 1e9;
     if (!(gf >= 0.0)) return 0.0;
-    if (gf > 500.0) return 500.0; // CPU FP64 theoretical ceiling across cores
     return gf;
 }
 
@@ -145,7 +135,6 @@ inline double calc_speedup(double base_sec, double opt_sec) {
     }
     double sp = base_sec / opt_sec;
     if (!(sp >= 0.0)) return 1.0;
-    if (sp > 1000.0) return 1000.0;
     return sp;
 }
 
@@ -657,7 +646,7 @@ std::vector<StreamBenchResult> run_streaming_benchmark() {
 }
 
 // ============================================================================
-// Multi-Core Parallel Benchmark: assign_par vs single-threaded (100K, 1M, 5M)
+// Multi-Core Parallel Benchmark: assign_parallel vs single-threaded (100K, 1M, 5M)
 // ============================================================================
 
 struct ParallelBenchResult {
@@ -702,7 +691,7 @@ std::vector<ParallelBenchResult> run_parallel_benchmark() {
 
         // Warmup
         out <<= 2.5 * a + 1.5 * b;
-        keisan::assign_par(out, 2.5 * a + 1.5 * b);
+        keisan::assign_parallel(out, 2.5 * a + 1.5 * b);
 
         // 1. Single-threaded SIMD
         auto t0 = std::chrono::high_resolution_clock::now();
@@ -720,7 +709,7 @@ std::vector<ParallelBenchResult> run_parallel_benchmark() {
         t0 = std::chrono::high_resolution_clock::now();
         for (std::size_t i = 0; i < cfg.iters; ++i) {
             a[i % n] = a[i % n] * 1.00001 + 0.01;
-            keisan::assign_par(out, 2.5 * a + 1.5 * b);
+            keisan::assign_parallel(out, 2.5 * a + 1.5 * b);
             do_not_optimize(out.data());
             do_not_optimize(a.data());
         }
@@ -801,7 +790,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         ext_results.push_back(res);
     }
 
-    // 2. Parallel Dot Product: single-thread dot vs dot_par
+    // 2. Parallel Dot Product: single-thread dot vs dot_parallel
     {
         auto t0 = std::chrono::high_resolution_clock::now();
         double sum_vm = 0.0;
@@ -819,7 +808,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         double sum_par = 0.0;
         for (std::size_t i = 0; i < iters; ++i) {
             a[i % n] = a[i % n] * 1.00001 + 0.01;
-            sum_par += keisan::dot_par(a, b);
+            sum_par += keisan::dot_parallel(a, b);
             do_not_optimize(sum_par);
             do_not_optimize(a.data());
         }
@@ -831,7 +820,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         res.operation = "Parallel Dot Product";
         res.baseline_name = "keisan::dot (Single)";
         res.baseline_ms = vm_sec * 1000.0;
-        res.keisan_name = "keisan::dot_par (OpenMP)";
+        res.keisan_name = "keisan::dot_parallel (OpenMP)";
         res.keisan_ms = par_sec * 1000.0;
         res.speedup = calc_speedup(vm_sec, par_sec);
         res.gflops = calc_gflops(2.0 * static_cast<double>(n) * static_cast<double>(iters), par_sec);
@@ -875,7 +864,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         ext_results.push_back(res);
     }
 
-    // 4. Parallel Sum: single-thread sum vs sum_par
+    // 4. Parallel Sum: single-thread sum vs sum_parallel
     {
         auto t0 = std::chrono::high_resolution_clock::now();
         double sum_vm = 0.0;
@@ -893,7 +882,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         double sum_par = 0.0;
         for (std::size_t i = 0; i < iters; ++i) {
             a[i % n] = a[i % n] * 1.00001 + 0.01;
-            sum_par += keisan::sum_par(a);
+            sum_par += keisan::sum_parallel(a);
             do_not_optimize(sum_par);
             do_not_optimize(a.data());
         }
@@ -902,10 +891,10 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         if (par_sec < 1e-12) par_sec = 1e-12;
 
         ExtendedResult res;
-        res.operation = "Parallel Sum (sum_par)";
+        res.operation = "Parallel Sum (sum_parallel)";
         res.baseline_name = "keisan::sum (Single)";
         res.baseline_ms = vm_sec * 1000.0;
-        res.keisan_name = "keisan::sum_par (OpenMP)";
+        res.keisan_name = "keisan::sum_parallel (OpenMP)";
         res.keisan_ms = par_sec * 1000.0;
         res.speedup = calc_speedup(vm_sec, par_sec);
         res.gflops = calc_gflops(1.0 * static_cast<double>(n) * static_cast<double>(iters), par_sec);
@@ -954,7 +943,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         ext_results.push_back(res);
     }
 
-    // 6. Min/Max Reductions: min_val & max_val
+    // 6. Min/Max Reductions: reduce_min & reduce_max
     {
         auto t0 = std::chrono::high_resolution_clock::now();
         double acc_base = 0.0;
@@ -972,7 +961,7 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         double acc_vm = 0.0;
         for (std::size_t it = 0; it < iters; ++it) {
             a[it % n] = a[it % n] * 1.00001 + 0.01;
-            acc_vm += keisan::min_val(a);
+            acc_vm += keisan::reduce_min(a);
             do_not_optimize(acc_vm);
             do_not_optimize(a.data());
         }
@@ -981,10 +970,10 @@ std::vector<ExtendedResult> run_extended_benchmarks(std::size_t n, std::size_t i
         if (vm_sec < 1e-12) vm_sec = 1e-12;
 
         ExtendedResult res;
-        res.operation = "Min Element (min_val)";
+        res.operation = "Min Element (reduce_min)";
         res.baseline_name = "std::min_element";
         res.baseline_ms = base_sec * 1000.0;
-        res.keisan_name = "keisan::min_val";
+        res.keisan_name = "keisan::reduce_min";
         res.keisan_ms = vm_sec * 1000.0;
         res.speedup = calc_speedup(base_sec, vm_sec);
         res.gflops = calc_gflops(1.0 * static_cast<double>(n) * static_cast<double>(iters), vm_sec);
@@ -1235,11 +1224,11 @@ std::string generate_markdown_report(const std::vector<SizeBenchmarkGroup>& grou
     }
     ss << "\n";
 
-    // 5. Multi-Core Parallel Acceleration (assign_par)
-    ss << "### Multi-Core Parallel Scaling Across Ryzen 5 5500 Cores (`assign_par`)\n\n";
-    ss << "Evaluates explicit OpenMP domain-parallel evaluation (`assign_par`) across "
+    // 5. Multi-Core Parallel Acceleration (assign_parallel)
+    ss << "### Multi-Core Parallel Scaling Across Ryzen 5 5500 Cores (`assign_parallel`)\n\n";
+    ss << "Evaluates explicit OpenMP domain-parallel evaluation (`assign_parallel`) across "
        << (par_results.empty() ? 6 : par_results[0].threads) << " hardware threads:\n\n";
-    ss << "| Vector Scale | Single-Threaded Time | Parallel Time (`assign_par`) | Single GFLOPS | Parallel GFLOPS | Parallel Speedup |\n";
+    ss << "| Vector Scale | Single-Threaded Time | Parallel Time (`assign_parallel`) | Single GFLOPS | Parallel GFLOPS | Parallel Speedup |\n";
     ss << "| :--- | :--- | :--- | :--- | :--- | :--- |\n";
     for (const auto& p : par_results) {
         ss << "| **" << p.size_label << " (" << p.size << " elem)** | "
@@ -1271,7 +1260,7 @@ std::string generate_markdown_report(const std::vector<SizeBenchmarkGroup>& grou
     ss << "2. **Tree Reassociation**: Enables out-of-order algebraic reassociation across `keisan`'s 8-way unrolled reduction trees (`sum`, `dot`), breaking serial accumulator dependency chains and saturating CPU execution ports.\n";
     ss << "3. **64-Byte Cache Alignment**: `aligned_vector<T>` ensures zero split-cache-line loads and unaligned penalties across AVX2 256-bit registers.\n";
     ss << "4. **Streaming Stores Bypassing RFO**: `assign_stream` utilizes `_mm256_stream_pd` non-temporal stores to eliminate cache write-allocate reads when vectors exceed CPU L3 cache size (16 MB).\n";
-    ss << "5. **Selective Domain Parallelism**: Single-threaded default operators eliminate OpenMP thread pool overhead in fine-grained DG element quadrature loops, while `assign_par` accelerates bulk global mesh updates across all CPU cores.\n\n";
+    ss << "5. **Selective Domain Parallelism**: Single-threaded default operators eliminate OpenMP thread pool overhead in fine-grained DG element quadrature loops, while `assign_parallel` accelerates bulk global mesh updates across all CPU cores.\n\n";
 
     // 8. SYCL Compatibility Documentation
     ss << "## SYCL Compatibility\n\n";

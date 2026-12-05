@@ -1,4 +1,13 @@
 @PACKAGE_INIT@
 
+include(CMakeFindDependencyMacro)
+
+if("OpenMP" IN_LIST keisan_FIND_COMPONENTS)
+    find_dependency(OpenMP COMPONENTS CXX)
+    set(keisan_OpenMP_FOUND ${OpenMP_CXX_FOUND})
+elseif(NOT TARGET OpenMP::OpenMP_CXX)
+    find_package(OpenMP QUIET COMPONENTS CXX)
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/keisanTargets.cmake")
 check_required_components(keisan)

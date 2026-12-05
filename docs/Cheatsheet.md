@@ -1,0 +1,84 @@
+> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · **Cheatsheet** · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [Benchmarks](Benchmarks.md)
+
+# `keisan++` Cheatsheet
+
+> Every public function and type in one place. Click any name to see examples.
+
+---
+
+## 🟦 [`kcore`](kcore.md) — Vector Math & Assignment
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`assign`](kcore.md#assign) | `assign(dst, expr)` | Compute `expr` into `dst` in one loop (no allocation) |
+| [`assign_into`](kcore.md#assign_into) | `assign_into(ptr, n, expr)` | Compute `expr` into a raw pointer (`constexpr` & GPU safe) |
+| [`assign_stream`](kcore.md#assign_stream) | `assign_stream(dst, expr)` | Write huge arrays straight to RAM (skips CPU cache) |
+| [`assign_parallel`](kcore.md#assign_parallel) | `assign_parallel(dst, expr)` | Multi-threaded `assign` using OpenMP |
+| [`<<=`, `+=`, `-=`, `*=`, `/=`](kcore.md#compound-assignment) | `dst <<= expr`, `dst += expr` | Assign or update a vector, span, `StridedSpan`, or array in place |
+| [`+`, `-`, `*`, `/`](kcore.md#arithmetic-operators) | `a + b * c` | Combine vectors and numbers without creating temps |
+| [`fma`](kcore.md#fma) | `fma(a, b, c)` | Compute `a * b + c` in one step |
+| [`clamp`](kcore.md#clamp) | `clamp(v, lo, hi)` | Clamp every element between `lo` and `hi` |
+| [`abs`, `sqrt`, `sin`, `cos`, `tan`, `tanh`, `exp`, `expm1`, `log`, `log1p`, `pow`, `atan2`, `copysign`](kcore.md#elementwise-math) | `sqrt(v)`, `atan2(y, x)` | Elementwise math functions |
+
+---
+
+## 🟩 [`kmem`](kmem.md) — Memory & Views
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`aligned_allocator`](kmem.md#aligned_allocator--aligned_vector) | `aligned_allocator<T, 64>` | 64-byte aligned C++ allocator |
+| [`aligned_vector`](kmem.md#aligned_allocator--aligned_vector) | `aligned_vector<double>` | `std::vector` aligned to 64 bytes for fast SIMD |
+| [`StridedSpan`](kmem.md#stridedspan) | `StridedSpan(ptr, n, stride)` | View every `stride`-th element without copying (supports `<<=`, `+=`, `begin`/`end`, `subspan`) |
+| [`MatrixView`](kmem.md#matrixview--tensorview3d) | `MatrixView<double>(ptr, rows, cols)` | Non-owning row-major 2D view (`row`, `col`, `subview`, optional `std::mdspan`) |
+| [`TensorView3D`](kmem.md#matrixview--tensorview3d) | `TensorView3D<double>(ptr, nx, ny, nz)` | Non-owning 3D x-fastest/z-slowest tensor view |
+| [`WorkspaceArena`](kmem.md#workspacearena) | `WorkspaceArena(bytes)` | Fast scratchpad memory; `allocate<T>(n)` and `reset()` |
+
+---
+
+## 🟨 [`kreduce`](kreduce.md) — Sums, Dots & Norms
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`ReductionPolicy`](kreduce.md#reductionpolicy) | `FAST` / `REPRODUCIBLE` | Choose max speed or bit-identical floating-point order |
+| [`sum`](kreduce.md#sum) | `sum(expr, policy)` | Sum all elements (`sum_reproducible`, `sum_parallel`, `sum_deterministic`) |
+| [`dot` / `dot_conj`](kreduce.md#dot) | `dot(a, b, policy)` / `u \| v` | Dot product and conjugate dot product (`dot_reproducible`, `dot_parallel`, `dot_deterministic`) |
+| [`norm_l2` / `norm_l2_squared`](kreduce.md#norms) | `norm_l2(expr)` / `norm_l2_squared(expr)` | Euclidean length ($\|x\|_2$) and squared length (`norm` alias kept) |
+| [`norm_l1` / `norm_inf`](kreduce.md#norms) | `norm_l1(expr)` / `norm_inf(expr)` | Sum of `|x|` and max `|x|` (`NaN`-safe) |
+| [`reduce_min` / `reduce_max`](kreduce.md#reduce_min--reduce_max) | `reduce_min(expr)` / `reduce_max(expr)` | Smallest / largest element |
+
+---
+
+## 🟧 [`ktensor`](ktensor.md) — Matrices, Tensors & Batched Solvers
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`matvec` / `matvec_transposed`](ktensor.md#matvec--matvec_transposed) | `matvec(A, x, y, rows, cols)` | Multiply matrix `A` (or `A^T`) by vector `x` |
+| [`matvec_static` / `matvec_transposed_static`](ktensor.md#matvec_static--matvec_transposed_static) | `matvec_static<R, C>(A, x, y)` | Same, with size known at compile time for extra speed |
+| [`contract_axis`](ktensor.md#contract_axis) | `contract_axis<Axis, N>(D, in, out, nx, ny, nz)` | 3D grid contraction along X, Y, or Z |
+| [`contract_axis_rectangular`](ktensor.md#contract_axis_rectangular) | `contract_axis_rectangular<Axis, Out, In>(...)` | Rectangular 3D grid contraction (e.g. $4 \to 6$ points) |
+| [`contract_axis_batched`](ktensor.md#contract_axis_batched) | `contract_axis_batched<Axis, ...>(..., batch)` | Run 3D contraction across `batch` elements |
+| [`solve_batched_soa` / `try_solve_batched_soa`](ktensor.md#solve_batched_soa) | `solve_batched_soa<N>(A, b, x, count)` | Solve `count` small $N\times N$ linear systems at once (`1 <= N <= 32`, SIMD across batch) |
+| [`lu_factor_batched_soa` / `try_lu_factor_batched_soa`](ktensor.md#lu_factor_batched_soa--lu_solve_batched_soa) | `lu_factor_batched_soa<N>(A, lu, piv, count)` | Factor `count` $N\times N$ matrices once for reuse (`BatchSolveResult` on `try_*`) |
+| [`lu_solve_batched_soa`](ktensor.md#lu_factor_batched_soa--lu_solve_batched_soa) | `lu_solve_batched_soa<N>(lu, piv, b, x, count)` | Solve using pre-factored `lu` and `piv` |
+| [`CsrMatrix` / `CsrMatrixView` / `spmv`](ktensor.md#sparse-csr--krylov) | `spmv(A_csr, x, y)` | Zero-malloc CSR sparse matrix-vector multiply (OpenMP-enabled) |
+| [`JacobiPreconditioner`](ktensor.md#sparse-csr--krylov) | `JacobiPreconditioner(A_csr)` | Zero-malloc diagonal Jacobi preconditioner for `cg_solve` / `gmres_solve` |
+| [`cg_solve` / `gmres_solve`](ktensor.md#sparse-csr--krylov) | `cg_solve(A, b, x, ...)` | Zero-malloc Conjugate Gradient & restarted GMRES(m) (with `PrecondFn`) returning `KrylovResult` |
+| [`gather` / `scatter_add`](ktensor.md#gather--scatter_add) | `gather(dst, src, idx)` / `scatter_add(dst, src, idx)` | Copy from / add into indexed positions (`dst, src, indices, count`) |
+| [`broadcast_multiply`](ktensor.md#broadcast_multiply) | `broadcast_multiply(data, n, factor)` | Multiply every element in place by `factor` |
+| [`transpose_aos_to_soa` / `transpose_soa_to_aos`](ktensor.md#transpose_aos_to_soa--transpose_soa_to_aos) | `transpose_*(src, dst, elems, comps)` | Switch between interleaved (`[e][c]`) and grouped (`[c][e]`) data |
+
+---
+
+## 🟪 [`ksimd`](ksimd.md) — Concepts & Macros
+
+| Name | Kind | What it does |
+|---|---|---|
+| [`Scalar`](ksimd.md#concepts) | Concept | `float`, `double`, integers, or `std::complex` |
+| [`NumericVector`](ksimd.md#concepts) | Concept | `vector`, `aligned_vector`, `span`, `array`, or `StridedSpan` |
+| [`VectorExpression` / `VectorOperand`](ksimd.md#concepts) | Concepts | Math expressions and valid vector inputs |
+| [`SyclCompatible` / `is_sycl_compatible_v`](ksimd.md#SyclCompatible--real_of_t) | Concept / Trait | True if safe to pass into a SYCL GPU kernel |
+| [`real_of_t`](ksimd.md#SyclCompatible--real_of_t) | Type Trait | Gets `double` from `std::complex<double>` |
+| [`KEISAN_NO_INTRINSICS`](ksimd.md#compile-time-macros) | Macro | Turn off SIMD; use plain portable loops |
+| [`KEISAN_STRICT_ZERO_MALLOC`](ksimd.md#compile-time-macros) | Macro | Error instead of allocating if a buffer is too small |
+| [`KEISAN_NO_EXCEPTIONS`](ksimd.md#compile-time-macros) | Macro | Abort instead of throwing exceptions |
+| [`KEISAN_NO_CHECKS`](ksimd.md#compile-time-macros) | Macro | Skip size-mismatch checks in release builds |

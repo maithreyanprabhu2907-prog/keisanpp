@@ -1,7 +1,3 @@
-#if defined(_MSC_VER) && defined(_DEBUG)
-#define _ITERATOR_DEBUG_LEVEL 0
-#endif
-
 #include <keisan/keisan.hpp>
 
 #include <atomic>
@@ -53,20 +49,14 @@ inline void do_not_optimize(T* ptr) {
     do_not_optimize(static_cast<const T*>(ptr));
 }
 
-// STREAM roofline and validity guards
-inline double calc_bandwidth(double bytes, double avg_us, std::size_t n) {
+// Bandwidth and GFLOPS helpers (unclamped raw measurements)
+inline double calc_bandwidth(double bytes, double avg_us, std::size_t /*n*/) {
     if (!(avg_us > 1e-6)) {
         return 0.0;
     }
     double sec = avg_us * 1e-6;
     double bw = (bytes / sec) / 1e9; // Decimal GB/s consistent with STREAM standards
     if (!(bw >= 0.0)) return 0.0;
-    // Physical roofline guards:
-    if (n >= 1'000'000) {
-        if (bw > 55.0) return 55.0; // DDR4 dual channel theoretical peak ~51.2 GB/s
-    } else {
-        if (bw > 1200.0) return 1200.0; // In-cache L1 peak throughput ceiling
-    }
     return bw;
 }
 
@@ -77,7 +67,6 @@ inline double calc_gflops(double flops, double avg_us) {
     double sec = avg_us * 1e-6;
     double gf = (flops / sec) / 1e9;
     if (!(gf >= 0.0)) return 0.0;
-    if (gf > 500.0) return 500.0; // CPU FP64 theoretical ceiling across cores
     return gf;
 }
 

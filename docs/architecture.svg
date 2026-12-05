@@ -15,9 +15,9 @@
 
   <!-- Header -->
   <text x="40" y="56" font-size="26" font-weight="bold" letter-spacing="1" fill="#1c1b18">keisan++ ARCHITECTURE</text>
-  <text x="410" y="56" font-size="22" font-weight="bold" fill="#b83a2d">C++26</text>
+  <text x="410" y="56" font-size="22" font-weight="bold" fill="#b83a2d">C++20</text>
   <line x1="40" y1="68" x2="495" y2="68" stroke="#1c1b18" stroke-width="1.5"/>
-  <text x="40" y="88" font-size="12.5" fill="#4a463e">Zero-allocation, header-only C++26 vector, tensor &amp; batched linear-algebra blueprint</text>
+  <text x="40" y="88" font-size="12.5" fill="#4a463e">Zero-allocation, header-only C++20 vector, tensor, sparse &amp; batched linear-algebra blueprint</text>
 
   <!-- K++ Brand Stamp (matching keisan++ icon) -->
   <rect x="984" y="28" width="94" height="78" fill="#ffffff" stroke="#1c1b18" stroke-width="2.5" rx="14"/>
@@ -40,11 +40,11 @@
   <rect x="52" y="286" width="222" height="28" fill="#f9f6f0" stroke="#7a7367" stroke-width="1"/>
   <text x="163" y="304" text-anchor="middle" font-size="12.5" fill="#1c1b18">Unary / Bin / TernaryExpr</text>
   <rect x="52" y="320" width="222" height="28" fill="#f9f6f0" stroke="#7a7367" stroke-width="1"/>
-  <text x="163" y="338" text-anchor="middle" font-size="12.5" fill="#1c1b18">assign / eval_into (eval_simd)</text>
+  <text x="163" y="338" text-anchor="middle" font-size="12.5" fill="#1c1b18">assign / assign_into (eval_simd)</text>
   <rect x="52" y="354" width="222" height="28" fill="#f9f6f0" stroke="#7a7367" stroke-width="1"/>
   <text x="163" y="372" text-anchor="middle" font-size="12.5" fill="#1c1b18">assign_stream (NT)</text>
   <rect x="52" y="388" width="222" height="28" fill="#f9f6f0" stroke="#7a7367" stroke-width="1"/>
-  <text x="163" y="406" text-anchor="middle" font-size="12.5" fill="#1c1b18">assign_par (OpenMP)</text>
+  <text x="163" y="406" text-anchor="middle" font-size="12.5" fill="#1c1b18">assign_parallel (OpenMP)</text>
   <rect x="52" y="422" width="222" height="28" fill="#f9f6f0" stroke="#7a7367" stroke-width="1"/>
   <text x="163" y="440" text-anchor="middle" font-size="12.5" fill="#1c1b18">fma / clamp / math ops</text>
 
@@ -70,17 +70,17 @@
   <text x="691" y="217" text-anchor="middle" font-size="15" font-weight="bold" letter-spacing="1" fill="#f6f1e7">kreduce</text>
   <text x="691" y="242" text-anchor="middle" font-size="10.5" fill="#2b4c65">REDUCTIONS &amp; NORMS</text>
   <rect x="580" y="252" width="222" height="28" fill="#f9f6f0" stroke="#5b7a91" stroke-width="1"/>
-  <text x="691" y="270" text-anchor="middle" font-size="12.5" fill="#1c1b18">sum / sum_par</text>
+  <text x="691" y="270" text-anchor="middle" font-size="12.5" fill="#1c1b18">sum / sum_parallel</text>
   <rect x="580" y="286" width="222" height="28" fill="#f9f6f0" stroke="#5b7a91" stroke-width="1"/>
-  <text x="691" y="304" text-anchor="middle" font-size="12.5" fill="#1c1b18">dot / dot_par</text>
+  <text x="691" y="304" text-anchor="middle" font-size="12.5" fill="#1c1b18">dot / dot_conj / dot_parallel</text>
   <rect x="580" y="320" width="222" height="28" fill="#f9f6f0" stroke="#5b7a91" stroke-width="1"/>
-  <text x="691" y="338" text-anchor="middle" font-size="12.5" fill="#1c1b18">sum_repro / dot_repro</text>
+  <text x="691" y="338" text-anchor="middle" font-size="11.5" fill="#1c1b18">sum_reproducible / dot_reproducible</text>
   <rect x="580" y="354" width="222" height="28" fill="#f9f6f0" stroke="#5b7a91" stroke-width="1"/>
-  <text x="691" y="372" text-anchor="middle" font-size="12.5" fill="#1c1b18">norm / norm_sq / l1 / inf</text>
+  <text x="691" y="372" text-anchor="middle" font-size="12" fill="#1c1b18">norm_l2 / l2_sq / l1 / inf</text>
   <rect x="580" y="388" width="222" height="28" fill="#f9f6f0" stroke="#5b7a91" stroke-width="1"/>
-  <text x="691" y="406" text-anchor="middle" font-size="12.5" fill="#1c1b18">min_val / max_val</text>
+  <text x="691" y="406" text-anchor="middle" font-size="12.5" fill="#1c1b18">reduce_min / reduce_max</text>
   <rect x="580" y="422" width="222" height="28" fill="#f9f6f0" stroke="#5b7a91" stroke-width="1"/>
-  <text x="691" y="440" text-anchor="middle" font-size="12.5" fill="#1c1b18">ReductionPolicy::FAST|REPRO</text>
+  <text x="691" y="440" text-anchor="middle" font-size="11.5" fill="#1c1b18">ReductionPolicy::FAST|REPRODUCIBLE</text>
 
   <!-- 4. ktensor -->
   <rect x="832" y="198" width="248" height="264" fill="#f5ede2" stroke="#8c5a2b" stroke-width="2" rx="2"/>
@@ -88,13 +88,13 @@
   <text x="956" y="217" text-anchor="middle" font-size="15" font-weight="bold" letter-spacing="1" fill="#f6f1e7">ktensor</text>
   <text x="956" y="242" text-anchor="middle" font-size="10.5" fill="#8c5a2b">MATRICES, TENSORS &amp; SOLVES</text>
   <rect x="844" y="252" width="224" height="28" fill="#f9f6f0" stroke="#ad7c4d" stroke-width="1"/>
-  <text x="956" y="270" text-anchor="middle" font-size="12.5" fill="#1c1b18">matvec / matvec_fixed&lt;R,C&gt;</text>
+  <text x="956" y="270" text-anchor="middle" font-size="12.5" fill="#1c1b18">matvec / matvec_static&lt;R,C&gt;</text>
   <rect x="844" y="286" width="224" height="28" fill="#f9f6f0" stroke="#ad7c4d" stroke-width="1"/>
-  <text x="956" y="304" text-anchor="middle" font-size="12.5" fill="#1c1b18">matvec_transposed[_fixed]</text>
+  <text x="956" y="304" text-anchor="middle" font-size="12" fill="#1c1b18">matvec_transposed[_static]</text>
   <rect x="844" y="320" width="224" height="28" fill="#f9f6f0" stroke="#ad7c4d" stroke-width="1"/>
-  <text x="956" y="338" text-anchor="middle" font-size="12.5" fill="#1c1b18">contract_axis (X / Y / Z)</text>
+  <text x="956" y="338" text-anchor="middle" font-size="12.5" fill="#1c1b18">contract_axis / CsrMatrix / Krylov</text>
   <rect x="844" y="354" width="224" height="28" fill="#f9f6f0" stroke="#ad7c4d" stroke-width="1"/>
-  <text x="956" y="372" text-anchor="middle" font-size="12.5" fill="#1c1b18">solve_nxn_batched&lt;N&gt;</text>
+  <text x="956" y="372" text-anchor="middle" font-size="12.5" fill="#1c1b18">solve_batched_soa&lt;N&gt;</text>
   <rect x="844" y="388" width="224" height="28" fill="#f9f6f0" stroke="#ad7c4d" stroke-width="1"/>
   <text x="956" y="406" text-anchor="middle" font-size="12.5" fill="#1c1b18">gather / scatter_add</text>
   <rect x="844" y="422" width="224" height="28" fill="#f9f6f0" stroke="#ad7c4d" stroke-width="1"/>
@@ -104,11 +104,11 @@
   <rect x="40" y="478" width="1040" height="82" fill="#efeaf2" stroke="#5d4363" stroke-width="2" rx="2"/>
   <rect x="40" y="478" width="1040" height="26" fill="#5d4363"/>
   <text x="560" y="496" text-anchor="middle" font-size="14" font-weight="bold" letter-spacing="1" fill="#f6f1e7">ksimd  —  Unified Execution &amp; Portability Layer</text>
-  <text x="560" y="534" text-anchor="middle" font-size="13.5" fill="#2d1e30">C++26 &lt;simd&gt; (eval / reduce / solve)   |   if !consteval (constexpr)   |   OpenMP (_par)   |   SYCL</text>
+  <text x="560" y="534" text-anchor="middle" font-size="13" fill="#2d1e30">C++20 / C++26 &lt;simd&gt; (eval / reduce / solve)  |  constexpr  |  OpenMP (_parallel)  |  SYCL</text>
 
   <!-- Hardware / Backend Layer -->
   <rect x="40" y="576" width="1040" height="86" fill="#e6ecf0" stroke="#1c1b18" stroke-width="2" rx="2"/>
   <text x="560" y="608" text-anchor="middle" font-size="15" font-weight="bold" fill="#1c1b18">x86-64 (AVX2+FMA / AVX-512)   •   ARM (NEON / SVE)   •   Multi-Core CPU   •   SYCL Device   •   Scalar Fallback</text>
   <line x1="80" y1="622" x2="1040" y2="622" stroke="#b8afa0" stroke-width="1"/>
-  <text x="560" y="644" text-anchor="middle" font-size="12.5" fill="#4a463e">Verified with GCC 16 (-std=c++26 -Werror)  |  ASan + UBSan  |  KEISAN_NO_INTRINSICS  |  KEISAN_STRICT_ZERO_MALLOC</text>
+  <text x="560" y="644" text-anchor="middle" font-size="12.5" fill="#4a463e">Verified with GCC 16 (-std=c++20 / -std=c++26 -Werror)  |  KEISAN_NO_INTRINSICS  |  KEISAN_STRICT_ZERO_MALLOC</text>
 </svg>
