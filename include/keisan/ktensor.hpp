@@ -35,10 +35,12 @@ namespace keisan {
             const VecInT* KEISAN_RESTRICT x,
             VecOutT* KEISAN_RESTRICT y,
             [[maybe_unused]] std::size_t rows_arg,
-            [[maybe_unused]] std::size_t cols_arg
+            [[maybe_unused]] std::size_t cols_arg,
+            std::size_t row_stride_arg = 0
         ) {
             const std::size_t rows = (StaticRows > 0) ? StaticRows : rows_arg;
             const std::size_t cols = (StaticCols > 0) ? StaticCols : cols_arg;
+            const std::size_t row_stride = (row_stride_arg > 0) ? row_stride_arg : cols;
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
             #pragma omp parallel for schedule(static) if(rows >= 64 && rows * cols >= 4096)
             for (std::ptrdiff_t r_s = 0; r_s < static_cast<std::ptrdiff_t>(rows); ++r_s) {
@@ -46,7 +48,7 @@ namespace keisan {
 #else
             for (std::size_t r = 0; r < rows; ++r) {
 #endif
-                const MatT* KEISAN_RESTRICT row = A + r * cols;
+                const MatT* KEISAN_RESTRICT row = A + r * row_stride;
                 if constexpr (StaticCols > 0 && StaticCols <= 8) {
                     VecOutT sum{0};
                     [&]<std::size_t... C>(std::index_sequence<C...>) {
@@ -98,10 +100,12 @@ namespace keisan {
             const VecInT* KEISAN_RESTRICT x,
             VecOutT* KEISAN_RESTRICT y,
             [[maybe_unused]] std::size_t rows_arg,
-            [[maybe_unused]] std::size_t cols_arg
+            [[maybe_unused]] std::size_t cols_arg,
+            std::size_t row_stride_arg = 0
         ) {
             const std::size_t rows = (StaticRows > 0) ? StaticRows : rows_arg;
             const std::size_t cols = (StaticCols > 0) ? StaticCols : cols_arg;
+            const std::size_t row_stride = (row_stride_arg > 0) ? row_stride_arg : cols;
             for (std::size_t c = 0; c < cols; ++c) {
                 y[c] = VecOutT{0};
             }
@@ -117,28 +121,28 @@ namespace keisan {
                         const V x1(static_cast<VecOutT>(x[r + 1]));
                         const V x2(static_cast<VecOutT>(x[r + 2]));
                         const V x3(static_cast<VecOutT>(x[r + 3]));
-                        yv += V::loadu(A + (r + 0) * cols + c) * x0;
-                        yv += V::loadu(A + (r + 1) * cols + c) * x1;
-                        yv += V::loadu(A + (r + 2) * cols + c) * x2;
-                        yv += V::loadu(A + (r + 3) * cols + c) * x3;
+                        yv += V::loadu(A + (r + 0) * row_stride + c) * x0;
+                        yv += V::loadu(A + (r + 1) * row_stride + c) * x1;
+                        yv += V::loadu(A + (r + 2) * row_stride + c) * x2;
+                        yv += V::loadu(A + (r + 3) * row_stride + c) * x3;
                     }
                     for (; r < rows; ++r) {
                         const V xr(static_cast<VecOutT>(x[r]));
-                        yv += V::loadu(A + r * cols + c) * xr;
+                        yv += V::loadu(A + r * row_stride + c) * xr;
                     }
                     yv.storeu(y + c);
                 }
                 for (; c < cols; ++c) {
                     VecOutT sum{0};
                     for (std::size_t r = 0; r < rows; ++r) {
-                        sum += A[r * cols + c] * static_cast<VecOutT>(x[r]);
+                        sum += A[r * row_stride + c] * static_cast<VecOutT>(x[r]);
                     }
                     y[c] = sum;
                 }
                 return;
             }
             for (std::size_t r = 0; r < rows; ++r) {
-                const MatT* KEISAN_RESTRICT row = A + r * cols;
+                const MatT* KEISAN_RESTRICT row = A + r * row_stride;
                 const auto xr = static_cast<VecOutT>(x[r]);
                 KEISAN_PRAGMA_SIMD
                 for (std::size_t c = 0; c < cols; ++c) {
@@ -925,6 +929,7 @@ namespace keisan {
             }
             constexpr T rel_eps = std::is_same_v<T, float> ? T{1e-6} : T{1e-14};
             bool elem_singular = false;
+            PivotIndexT piv_stage[N > 1 ? N - 1 : 1]{};
 
             for (std::size_t i = 0; i < N; ++i) {
                 std::size_t pivot_row = i;
@@ -939,7 +944,7 @@ namespace keisan {
                     }
                 }
                 if (i + 1 < N) {
-                    pivot_indices_soa_ptrs[i][e] = static_cast<PivotIndexT>(pivot_row);
+                    piv_stage[i] = static_cast<PivotIndexT>(pivot_row);
                 }
                 if (pivot_row != i) {
                     for (std::size_t c = 0; c < N; ++c) {
@@ -978,6 +983,11 @@ namespace keisan {
             for (std::size_t r = 0; r < N; ++r) {
                 for (std::size_t c = 0; c < N; ++c) {
                     lu_factors_soa_ptrs[r * N + c][e] = a[r][c];
+                }
+            }
+            if constexpr (N > 1) {
+                for (std::size_t i = 0; i + 1 < N; ++i) {
+                    pivot_indices_soa_ptrs[i][e] = piv_stage[i];
                 }
             }
             return BatchSolveResult{true, 0};
@@ -1259,6 +1269,7 @@ namespace keisan {
                     }
 
                     M chunk_singular = nonfinite_mat;
+                    PivotIndexT piv_stage[N > 1 ? N - 1 : 1][W]{};
                     for (std::size_t i = 0; i < N; ++i) {
                         V abs_i = simd::abs(a[i][i]);
                         V piv_v(static_cast<T>(i));
@@ -1284,11 +1295,13 @@ namespace keisan {
                             row_scale[k] = simd::select(do_swap, si, sk);
                         }
 
-                        if (i + 1 < N) {
-                            T piv_tmp[W];
-                            piv_v.storeu(piv_tmp);
-                            for (std::size_t lane = 0; lane < W; ++lane) {
-                                pivot_indices_soa_ptrs[i][e + lane] = static_cast<PivotIndexT>(piv_tmp[lane]);
+                        if constexpr (N > 1) {
+                            if (i + 1 < N) {
+                                T piv_tmp[W];
+                                piv_v.storeu(piv_tmp);
+                                for (std::size_t lane = 0; lane < W; ++lane) {
+                                    piv_stage[i][lane] = static_cast<PivotIndexT>(piv_tmp[lane]);
+                                }
                             }
                         }
 
@@ -1315,6 +1328,13 @@ namespace keisan {
                                 a[r][c].storeu(lu_factors_soa_ptrs[r * N + c] + e);
                             }
                         }
+                        if constexpr (N > 1) {
+                            for (std::size_t i = 0; i + 1 < N; ++i) {
+                                for (std::size_t lane = 0; lane < W; ++lane) {
+                                    pivot_indices_soa_ptrs[i][e + lane] = piv_stage[i][lane];
+                                }
+                            }
+                        }
                         return BatchSolveResult{true, 0};
                     }
                     const std::size_t first_lane = simd::first_true_lane(chunk_singular);
@@ -1325,6 +1345,15 @@ namespace keisan {
                             for (std::size_t lane = 0; lane < W; ++lane) {
                                 if (!chunk_singular[lane]) {
                                     lu_factors_soa_ptrs[r * N + c][e + lane] = tmp[lane];
+                                }
+                            }
+                        }
+                    }
+                    if constexpr (N > 1) {
+                        for (std::size_t i = 0; i + 1 < N; ++i) {
+                            for (std::size_t lane = 0; lane < W; ++lane) {
+                                if (!chunk_singular[lane]) {
+                                    pivot_indices_soa_ptrs[i][e + lane] = piv_stage[i][lane];
                                 }
                             }
                         }
@@ -1955,15 +1984,13 @@ namespace keisan {
         const std::size_t out_ny = (axis_idx == 1) ? out_axis_dim : dim_y;
         const std::size_t out_nz = (axis_idx == 2) ? out_axis_dim : dim_z;
 
-        if (dim_x > std::numeric_limits<std::size_t>::max() / dim_y ||
-            (dim_x * dim_y) > std::numeric_limits<std::size_t>::max() / dim_z ||
-            out_nx > std::numeric_limits<std::size_t>::max() / out_ny ||
-            (out_nx * out_ny) > std::numeric_limits<std::size_t>::max() / out_nz) [[unlikely]] {
+        std::size_t in_total = 0;
+        std::size_t out_total = 0;
+        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, in_total) ||
+            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_total)) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_rectangular dimensions overflow");
             return;
         }
-        const std::size_t in_total = dim_x * dim_y * dim_z;
-        const std::size_t out_total = out_nx * out_ny * out_nz;
         if (in_total > std::numeric_limits<std::size_t>::max() / sizeof(InT) ||
             out_total > std::numeric_limits<std::size_t>::max() / sizeof(OutT)) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_rectangular byte size overflow");
@@ -2024,16 +2051,14 @@ namespace keisan {
         const std::size_t out_ny = (axis_idx == 1) ? od : dim_y;
         const std::size_t out_nz = (axis_idx == 2) ? od : dim_z;
 
-        if (dim_x > std::numeric_limits<std::size_t>::max() / dim_y ||
-            (dim_x * dim_y) > std::numeric_limits<std::size_t>::max() / dim_z ||
-            out_nx > std::numeric_limits<std::size_t>::max() / out_ny ||
-            (out_nx * out_ny) > std::numeric_limits<std::size_t>::max() / out_nz ||
+        std::size_t in_total = 0;
+        std::size_t out_total = 0;
+        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, in_total) ||
+            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_total) ||
             od > std::numeric_limits<std::size_t>::max() / in_dim) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_rectangular span dimensions overflow");
             return;
         }
-        const std::size_t in_total = dim_x * dim_y * dim_z;
-        const std::size_t out_total = out_nx * out_ny * out_nz;
         if (op_matrix.size() < od * in_dim || in_tensor.size() < in_total || out_tensor.size() < out_total) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_axis_rectangular span size too small");
             return;
@@ -2124,15 +2149,13 @@ namespace keisan {
         const std::size_t out_ny = (axis_idx == 1) ? od : dim_y;
         const std::size_t out_nz = (axis_idx == 2) ? od : dim_z;
 
-        if (dim_x > std::numeric_limits<std::size_t>::max() / dim_y ||
-            (dim_x * dim_y) > std::numeric_limits<std::size_t>::max() / dim_z ||
-            out_nx > std::numeric_limits<std::size_t>::max() / out_ny ||
-            (out_nx * out_ny) > std::numeric_limits<std::size_t>::max() / out_nz) [[unlikely]] {
+        std::size_t in_elem = 0;
+        std::size_t out_elem = 0;
+        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, in_elem) ||
+            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_elem)) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched dimensions overflow");
             return;
         }
-        const std::size_t in_elem = dim_x * dim_y * dim_z;
-        const std::size_t out_elem = out_nx * out_ny * out_nz;
         if (batch_size > std::numeric_limits<std::size_t>::max() / in_elem ||
             batch_size > std::numeric_limits<std::size_t>::max() / out_elem) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched batch size overflow");
@@ -2229,16 +2252,14 @@ namespace keisan {
         const std::size_t out_ny = (axis_idx == 1) ? od : dim_y;
         const std::size_t out_nz = (axis_idx == 2) ? od : dim_z;
 
-        if (dim_x > std::numeric_limits<std::size_t>::max() / dim_y ||
-            (dim_x * dim_y) > std::numeric_limits<std::size_t>::max() / dim_z ||
-            out_nx > std::numeric_limits<std::size_t>::max() / out_ny ||
-            (out_nx * out_ny) > std::numeric_limits<std::size_t>::max() / out_nz ||
+        std::size_t in_elem = 0;
+        std::size_t out_elem = 0;
+        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, in_elem) ||
+            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_elem) ||
             od > std::numeric_limits<std::size_t>::max() / in_dim) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched span dimensions overflow");
             return;
         }
-        const std::size_t in_elem = dim_x * dim_y * dim_z;
-        const std::size_t out_elem = out_nx * out_ny * out_nz;
         if (batch_size > std::numeric_limits<std::size_t>::max() / in_elem ||
             batch_size > std::numeric_limits<std::size_t>::max() / out_elem) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched span batch overflow");

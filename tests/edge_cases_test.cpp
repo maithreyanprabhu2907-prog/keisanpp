@@ -1716,15 +1716,18 @@ void test_batched_solvers_large_n_and_try_api() {
         TEST_ASSERT(threw_with_idx);
 #endif
 
-        // Also check try_lu_factor_batched_soa
+        // Also check try_lu_factor_batched_soa (and verify singular lane does not partially mutate pivot_indices)
         std::vector<double> lu(N * N * E, 0.0);
-        std::vector<std::size_t> piv(N * E, 0);
+        std::vector<std::size_t> piv(N * E, 99);
         std::array<double*, N * N> lup{};
         std::array<std::size_t*, N> pivp{};
         for (std::size_t i = 0; i < N * N; ++i) lup[i] = lu.data() + i * E;
         for (std::size_t i = 0; i < N; ++i) pivp[i] = piv.data() + i * E;
         const BatchSolveResult lu_res = try_lu_factor_batched_soa<N>(Ap.data(), lup.data(), pivp.data(), E);
         TEST_ASSERT(!lu_res && lu_res.failed_batch_index == 5);
+        for (std::size_t i = 0; i + 1 < N; ++i) {
+            TEST_ASSERT(piv[i * E + 5] == 99);
+        }
     }
 }
 
@@ -1754,6 +1757,57 @@ void test_views_and_sparse_krylov() {
         }
         TEST_ASSERT(approx_eq(y[0], 14.0) && approx_eq(y[1], 32.0));
         TEST_ASSERT(approx_eq(yt[0], 14.0 + 128.0) && approx_eq(yt[1], 28.0 + 160.0));
+
+        // Strided aliased matvec / matvec_transposed with scratch and WorkspaceArena
+        std::vector<double> v_alias = {1.0, 2.0};
+        std::vector<double> mat_scratch(4, 0.0);
+        WorkspaceArena arena(1024);
+        {
+            ZeroMallocGuard guard("matrix_view_matvec_scratch_arena");
+            matvec(sub, std::span<const double>(v_alias), std::span<double>(v_alias), std::span<double>(mat_scratch));
+            TEST_ASSERT(approx_eq(v_alias[0], 8.0) && approx_eq(v_alias[1], 17.0));
+            matvec_transposed(sub, std::span<const double>(v_alias), std::span<double>(v_alias), arena);
+            TEST_ASSERT(approx_eq(v_alias[0], 2.0 * 8.0 + 5.0 * 17.0) &&
+                        approx_eq(v_alias[1], 3.0 * 8.0 + 6.0 * 17.0));
+        }
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+        {
+            bool csr_threw = false;
+            try {
+                std::array<int, 2> short_rp{0, 1};
+                std::array<int, 1> ci{0};
+                std::array<double, 1> vals{1.0};
+                CsrMatrixView<const double, int> bad_csr(
+                    3, 3,
+                    std::span<const int>(short_rp),
+                    std::span<const int>(ci),
+                    std::span<const double>(vals)
+                );
+                (void)bad_csr;
+            } catch (const std::invalid_argument&) {
+                csr_threw = true;
+            }
+            TEST_ASSERT(csr_threw);
+
+            bool flat_threw = false;
+            try {
+                std::vector<double> op_d(4, 1.0);
+                std::vector<double> in_b(16, 1.0);
+                std::vector<double> out_b(4, 0.0);
+                MatrixView<const double> op_mv(op_d.data(), 2, 2);
+                contract_axis_batched<Axis::X>(
+                    op_mv,
+                    std::span<const double>(in_b),
+                    std::span<double>(out_b),
+                    2, 2, 2, 2
+                );
+            } catch (const std::invalid_argument&) {
+                flat_threw = true;
+            }
+            TEST_ASSERT(flat_threw);
+        }
+#endif
     }
 
     // 2) TensorView3D<double> + contract_axis

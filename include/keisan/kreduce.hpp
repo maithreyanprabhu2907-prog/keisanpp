@@ -103,9 +103,21 @@ namespace keisan {
             constexpr KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 return static_cast<ResType>(op[i]);
             }
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE bool is_aligned() const noexcept {
+                if constexpr (has_simd) {
+                    return op.template is_aligned<Align>();
+                } else {
+                    return false;
+                }
+            }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 return op.template eval_simd<V>(i);
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
+                return op.template eval_simd_aligned<V>(i);
             }
         };
 
@@ -122,6 +134,14 @@ namespace keisan {
                     return static_cast<ResType>(lhs[i]) * static_cast<ResType>(rhs[i]);
                 }
             }
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE bool is_aligned() const noexcept {
+                if constexpr (has_simd) {
+                    return lhs.template is_aligned<Align>() && rhs.template is_aligned<Align>();
+                } else {
+                    return false;
+                }
+            }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 if constexpr (ConjLhs) {
@@ -132,6 +152,18 @@ namespace keisan {
                     }
                 } else {
                     return lhs.template eval_simd<V>(i) * rhs.template eval_simd<V>(i);
+                }
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
+                if constexpr (ConjLhs) {
+                    if constexpr (is_complex_v<ResType>) {
+                        return simd::conj_mul(lhs.template eval_simd_aligned<V>(i), rhs.template eval_simd_aligned<V>(i));
+                    } else {
+                        return lhs.template eval_simd_aligned<V>(i) * rhs.template eval_simd_aligned<V>(i);
+                    }
+                } else {
+                    return lhs.template eval_simd_aligned<V>(i) * rhs.template eval_simd_aligned<V>(i);
                 }
             }
         };
@@ -148,9 +180,21 @@ namespace keisan {
             KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 return abs_as_res<ResType, Val>(op[i]);
             }
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE bool is_aligned() const noexcept {
+                if constexpr (has_simd) {
+                    return op.template is_aligned<Align>();
+                } else {
+                    return false;
+                }
+            }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 return simd::abs(op.template eval_simd<V>(i));
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
+                return simd::abs(op.template eval_simd_aligned<V>(i));
             }
         };
 
@@ -172,6 +216,14 @@ namespace keisan {
                     return v * v;
                 }
             }
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE bool is_aligned() const noexcept {
+                if constexpr (has_simd) {
+                    return op.template is_aligned<Align>();
+                } else {
+                    return false;
+                }
+            }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
@@ -179,6 +231,16 @@ namespace keisan {
                     return simd::mag2(op.template eval_simd<CV>(i));
                 } else {
                     const V v = op.template eval_simd<V>(i);
+                    return v * v;
+                }
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
+                if constexpr (is_complex_v<Val>) {
+                    using CV = simd::SimdVec<Val>;
+                    return simd::mag2(op.template eval_simd_aligned<CV>(i));
+                } else {
+                    const V v = op.template eval_simd_aligned<V>(i);
                     return v * v;
                 }
             }
@@ -208,6 +270,14 @@ namespace keisan {
                     return v * v;
                 }
             }
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE bool is_aligned() const noexcept {
+                if constexpr (has_simd) {
+                    return op.template is_aligned<Align>();
+                } else {
+                    return false;
+                }
+            }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
@@ -218,6 +288,20 @@ namespace keisan {
                     return sr * sr + si * si;
                 } else {
                     const V v = op.template eval_simd<V>(i);
+                    const V sv = use_div ? (v / V(scale)) : (v * V(inv_scale));
+                    return sv * sv;
+                }
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
+                if constexpr (is_complex_v<Val>) {
+                    using CV = simd::SimdVec<Val>;
+                    const CV cv = op.template eval_simd_aligned<CV>(i);
+                    const V sr = use_div ? (cv.re_ / V(scale)) : (cv.re_ * V(inv_scale));
+                    const V si = use_div ? (cv.im_ / V(scale)) : (cv.im_ * V(inv_scale));
+                    return sr * sr + si * si;
+                } else {
+                    const V v = op.template eval_simd_aligned<V>(i);
                     const V sv = use_div ? (v / V(scale)) : (v * V(inv_scale));
                     return sv * sv;
                 }
@@ -394,21 +478,38 @@ namespace keisan {
                 if (!std::is_constant_evaluated()) {
                     using V = typename Transform::simd_vec;
                     constexpr std::size_t W = V::width;
-                    V acc0(CombineOp::identity());
-                    V acc1(CombineOp::identity());
-                    std::size_t i = start;
-                    for (; i + 2 * W <= end; i += 2 * W) {
-                        acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd<V>(i));
-                        acc1 = CombineOp::combine_simd(acc1, fn.template eval_simd<V>(i + W));
+                    auto run_simd = [&](auto aligned_tag) {
+                        constexpr bool Aligned = decltype(aligned_tag)::value;
+                        V acc0(CombineOp::identity());
+                        V acc1(CombineOp::identity());
+                        std::size_t i = start;
+                        for (; i + 2 * W <= end; i += 2 * W) {
+                            if constexpr (Aligned) {
+                                acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd_aligned<V>(i));
+                                acc1 = CombineOp::combine_simd(acc1, fn.template eval_simd_aligned<V>(i + W));
+                            } else {
+                                acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd<V>(i));
+                                acc1 = CombineOp::combine_simd(acc1, fn.template eval_simd<V>(i + W));
+                            }
+                        }
+                        for (; i + W <= end; i += W) {
+                            if constexpr (Aligned) {
+                                acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd_aligned<V>(i));
+                            } else {
+                                acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd<V>(i));
+                            }
+                        }
+                        ResType total = CombineOp::finish_simd(acc0, acc1);
+                        for (; i < end; ++i) {
+                            total = CombineOp::combine(total, fn.eval(i));
+                        }
+                        return total;
+                    };
+                    const bool aligned = (start % W == 0) && fn.template is_aligned<alignof(V)>();
+                    if (aligned) {
+                        return run_simd(std::true_type{});
                     }
-                    for (; i + W <= end; i += W) {
-                        acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd<V>(i));
-                    }
-                    ResType total = CombineOp::finish_simd(acc0, acc1);
-                    for (; i < end; ++i) {
-                        total = CombineOp::combine(total, fn.eval(i));
-                    }
-                    return total;
+                    return run_simd(std::false_type{});
                 }
             }
 
@@ -796,30 +897,46 @@ namespace keisan {
                 if (!std::is_constant_evaluated()) {
                     constexpr std::size_t W = V::width;
                     const value_type first = static_cast<value_type>(op[0]);
-                    V vmin0(first);
-                    V vmin1(first);
-                    std::size_t i = 0;
-                    for (; i + 2 * W <= n; i += 2 * W) {
-                        const V v0 = op.template eval_simd<V>(i);
-                        vmin0 = simd::select((v0 < vmin0) || (v0 != v0), v0, vmin0);
-                        const V v1 = op.template eval_simd<V>(i + W);
-                        vmin1 = simd::select((v1 < vmin1) || (v1 != v1), v1, vmin1);
+                    auto run_simd = [&](auto aligned_tag) {
+                        constexpr bool Aligned = decltype(aligned_tag)::value;
+                        V vmin0(first);
+                        V vmin1(first);
+                        std::size_t i = 0;
+                        for (; i + 2 * W <= n; i += 2 * W) {
+                            const V v0 = [&]() {
+                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
+                                else { return op.template eval_simd<V>(i); }
+                            }();
+                            vmin0 = simd::select((v0 < vmin0) || (v0 != v0), v0, vmin0);
+                            const V v1 = [&]() {
+                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i + W); }
+                                else { return op.template eval_simd<V>(i + W); }
+                            }();
+                            vmin1 = simd::select((v1 < vmin1) || (v1 != v1), v1, vmin1);
+                        }
+                        for (; i + W <= n; i += W) {
+                            const V v0 = [&]() {
+                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
+                                else { return op.template eval_simd<V>(i); }
+                            }();
+                            vmin0 = simd::select((v0 < vmin0) || (v0 != v0), v0, vmin0);
+                        }
+                        vmin0 = simd::select((vmin1 < vmin0) || (vmin1 != vmin1), vmin1, vmin0);
+                        value_type res = first;
+                        for (std::size_t k = 0; k < W; ++k) {
+                            const value_type v = vmin0[k];
+                            if (std::isnan(v) || v < res) { res = v; }
+                        }
+                        for (; i < n; ++i) {
+                            const value_type v = static_cast<value_type>(op[i]);
+                            if (std::isnan(v) || v < res) { res = v; }
+                        }
+                        return res;
+                    };
+                    if (op.template is_aligned<alignof(V)>()) {
+                        return run_simd(std::true_type{});
                     }
-                    for (; i + W <= n; i += W) {
-                        const V v0 = op.template eval_simd<V>(i);
-                        vmin0 = simd::select((v0 < vmin0) || (v0 != v0), v0, vmin0);
-                    }
-                    vmin0 = simd::select((vmin1 < vmin0) || (vmin1 != vmin1), vmin1, vmin0);
-                    value_type res = first;
-                    for (std::size_t k = 0; k < W; ++k) {
-                        const value_type v = vmin0[k];
-                        if (std::isnan(v) || v < res) { res = v; }
-                    }
-                    for (; i < n; ++i) {
-                        const value_type v = static_cast<value_type>(op[i]);
-                        if (std::isnan(v) || v < res) { res = v; }
-                    }
-                    return res;
+                    return run_simd(std::false_type{});
                 }
             }
         }
@@ -850,30 +967,46 @@ namespace keisan {
                 if (!std::is_constant_evaluated()) {
                     constexpr std::size_t W = V::width;
                     const value_type first = static_cast<value_type>(op[0]);
-                    V vmax0(first);
-                    V vmax1(first);
-                    std::size_t i = 0;
-                    for (; i + 2 * W <= n; i += 2 * W) {
-                        const V v0 = op.template eval_simd<V>(i);
-                        vmax0 = simd::select((v0 > vmax0) || (v0 != v0), v0, vmax0);
-                        const V v1 = op.template eval_simd<V>(i + W);
-                        vmax1 = simd::select((v1 > vmax1) || (v1 != v1), v1, vmax1);
+                    auto run_simd = [&](auto aligned_tag) {
+                        constexpr bool Aligned = decltype(aligned_tag)::value;
+                        V vmax0(first);
+                        V vmax1(first);
+                        std::size_t i = 0;
+                        for (; i + 2 * W <= n; i += 2 * W) {
+                            const V v0 = [&]() {
+                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
+                                else { return op.template eval_simd<V>(i); }
+                            }();
+                            vmax0 = simd::select((v0 > vmax0) || (v0 != v0), v0, vmax0);
+                            const V v1 = [&]() {
+                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i + W); }
+                                else { return op.template eval_simd<V>(i + W); }
+                            }();
+                            vmax1 = simd::select((v1 > vmax1) || (v1 != v1), v1, vmax1);
+                        }
+                        for (; i + W <= n; i += W) {
+                            const V v0 = [&]() {
+                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
+                                else { return op.template eval_simd<V>(i); }
+                            }();
+                            vmax0 = simd::select((v0 > vmax0) || (v0 != v0), v0, vmax0);
+                        }
+                        vmax0 = simd::select((vmax1 > vmax0) || (vmax1 != vmax1), vmax1, vmax0);
+                        value_type res = first;
+                        for (std::size_t k = 0; k < W; ++k) {
+                            const value_type v = vmax0[k];
+                            if (std::isnan(v) || v > res) { res = v; }
+                        }
+                        for (; i < n; ++i) {
+                            const value_type v = static_cast<value_type>(op[i]);
+                            if (std::isnan(v) || v > res) { res = v; }
+                        }
+                        return res;
+                    };
+                    if (op.template is_aligned<alignof(V)>()) {
+                        return run_simd(std::true_type{});
                     }
-                    for (; i + W <= n; i += W) {
-                        const V v0 = op.template eval_simd<V>(i);
-                        vmax0 = simd::select((v0 > vmax0) || (v0 != v0), v0, vmax0);
-                    }
-                    vmax0 = simd::select((vmax1 > vmax0) || (vmax1 != vmax1), vmax1, vmax0);
-                    value_type res = first;
-                    for (std::size_t k = 0; k < W; ++k) {
-                        const value_type v = vmax0[k];
-                        if (std::isnan(v) || v > res) { res = v; }
-                    }
-                    for (; i < n; ++i) {
-                        const value_type v = static_cast<value_type>(op[i]);
-                        if (std::isnan(v) || v > res) { res = v; }
-                    }
-                    return res;
+                    return run_simd(std::false_type{});
                 }
             }
         }
@@ -937,9 +1070,28 @@ namespace keisan {
                         using V = simd::SimdVec<T>;
                         if constexpr (detail::can_eval_simd_v<Storage, V>) {
                             constexpr std::size_t W = V::width;
-                            for (; i + W <= end; i += W) {
-                                const V v = storage.template eval_simd<V>(i);
-                                v.storeu(p + i);
+                            const bool dst_aligned = simd::is_aligned<alignof(V)>(p + start);
+                            const bool src_aligned = (start % W == 0) && storage.template is_aligned<alignof(V)>();
+                            auto run_assign = [&](auto dst_tag, auto src_tag) {
+                                constexpr bool DstAligned = decltype(dst_tag)::value;
+                                constexpr bool SrcAligned = decltype(src_tag)::value;
+                                for (; i + W <= end; i += W) {
+                                    const V v = [&]() {
+                                        if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
+                                        else { return storage.template eval_simd<V>(i); }
+                                    }();
+                                    if constexpr (DstAligned) { v.storea(p + i); }
+                                    else { v.storeu(p + i); }
+                                }
+                            };
+                            if (dst_aligned && src_aligned) {
+                                run_assign(std::true_type{}, std::true_type{});
+                            } else if (dst_aligned) {
+                                run_assign(std::true_type{}, std::false_type{});
+                            } else if (src_aligned) {
+                                run_assign(std::false_type{}, std::true_type{});
+                            } else {
+                                run_assign(std::false_type{}, std::false_type{});
                             }
                         }
                     }

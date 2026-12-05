@@ -520,138 +520,6 @@ namespace keisan {
     // MatrixView overloads for matvec / matvec_transposed
     // ============================================================================
 
-    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
-             typename VecInT, std::size_t InExt,
-             typename VecOutT, std::size_t OutExt>
-        requires (!std::is_const_v<VecOutT>)
-    KEISAN_HOST_DEVICE inline void matvec(
-        MatrixView<MatT, MatRows, MatCols> matrix,
-        std::span<VecInT, InExt> input_vec,
-        std::span<VecOutT, OutExt> output_vec
-    ) {
-        static_assert(MatRows == std::dynamic_extent || OutExt == std::dynamic_extent || MatRows == OutExt,
-                      "keisan: matvec static output_vec extent mismatch with MatrixView rows");
-        static_assert(MatCols == std::dynamic_extent || InExt == std::dynamic_extent || MatCols == InExt,
-                      "keisan: matvec static input_vec extent mismatch with MatrixView cols");
-        KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.cols(), "keisan: matvec input_vec size mismatch with matrix.cols()");
-        KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.rows(), "keisan: matvec output_vec size mismatch with matrix.rows()");
-        if (matrix.empty()) return;
-
-        constexpr std::size_t eff_rows = (MatRows != std::dynamic_extent) ? MatRows : OutExt;
-        constexpr std::size_t eff_cols = (MatCols != std::dynamic_extent) ? MatCols : InExt;
-
-        if (matrix.is_contiguous()) {
-            if constexpr (eff_rows != std::dynamic_extent && eff_cols != std::dynamic_extent) {
-                matvec_static<eff_rows, eff_cols>(matrix.data(), input_vec.data(), output_vec.data());
-            } else {
-                matvec(matrix.data(), input_vec.data(), output_vec.data(), matrix.rows(), matrix.cols());
-            }
-            return;
-        }
-
-        const std::size_t rows = (eff_rows != std::dynamic_extent) ? eff_rows : matrix.rows();
-        const std::size_t cols = (eff_cols != std::dynamic_extent) ? eff_cols : matrix.cols();
-        const VecInT* x = input_vec.data();
-        VecOutT* y = output_vec.data();
-
-        auto run_strided = [&](VecOutT* dst) {
-            for (std::size_t r = 0; r < rows; ++r) {
-                const auto row_span = matrix.row(r);
-                if constexpr (eff_cols != std::dynamic_extent && eff_cols <= 8) {
-                    VecOutT acc{0};
-                    [&]<std::size_t... C>(std::index_sequence<C...>) {
-                        ((acc += static_cast<VecOutT>(row_span[C]) * static_cast<VecOutT>(x[C])), ...);
-                    }(std::make_index_sequence<eff_cols>{});
-                    dst[r] = acc;
-                } else {
-                    VecOutT acc{0};
-                    KEISAN_PRAGMA_SIMD
-                    for (std::size_t c = 0; c < cols; ++c) {
-                        acc += static_cast<VecOutT>(row_span[c]) * static_cast<VecOutT>(x[c]);
-                    }
-                    dst[r] = acc;
-                }
-            }
-        };
-
-        const bool alias = detail::memory_ranges_overlap(x, cols * sizeof(VecInT), y, rows * sizeof(VecOutT)) ||
-                           detail::memory_ranges_overlap(matrix.data(), rows * matrix.row_stride() * sizeof(MatT), y, rows * sizeof(VecOutT));
-        if (alias) {
-            detail::with_overlap_scratch<VecOutT, 128>(
-                rows, std::span<VecOutT>{}, "MatrixView::matvec",
-                [&](VecOutT* tmp) { run_strided(tmp); },
-                [&](const VecOutT* tmp) { for (std::size_t r = 0; r < rows; ++r) y[r] = tmp[r]; }
-            );
-            return;
-        }
-        run_strided(y);
-    }
-
-    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
-             typename VecInT, std::size_t InExt,
-             typename VecOutT, std::size_t OutExt>
-        requires (!std::is_const_v<VecOutT>)
-    KEISAN_HOST_DEVICE inline void matvec_transposed(
-        MatrixView<MatT, MatRows, MatCols> matrix,
-        std::span<VecInT, InExt> input_vec,
-        std::span<VecOutT, OutExt> output_vec
-    ) {
-        static_assert(MatRows == std::dynamic_extent || InExt == std::dynamic_extent || MatRows == InExt,
-                      "keisan: matvec_transposed static input_vec extent mismatch with MatrixView rows");
-        static_assert(MatCols == std::dynamic_extent || OutExt == std::dynamic_extent || MatCols == OutExt,
-                      "keisan: matvec_transposed static output_vec extent mismatch with MatrixView cols");
-        KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.rows(), "keisan: matvec_transposed input_vec size mismatch with matrix.rows()");
-        KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.cols(), "keisan: matvec_transposed output_vec size mismatch with matrix.cols()");
-        if (matrix.empty()) return;
-
-        constexpr std::size_t eff_rows = (MatRows != std::dynamic_extent) ? MatRows : InExt;
-        constexpr std::size_t eff_cols = (MatCols != std::dynamic_extent) ? MatCols : OutExt;
-
-        if (matrix.is_contiguous()) {
-            if constexpr (eff_rows != std::dynamic_extent && eff_cols != std::dynamic_extent) {
-                matvec_transposed_static<eff_rows, eff_cols>(matrix.data(), input_vec.data(), output_vec.data());
-            } else {
-                matvec_transposed(matrix.data(), input_vec.data(), output_vec.data(), matrix.rows(), matrix.cols());
-            }
-            return;
-        }
-
-        const std::size_t rows = (eff_rows != std::dynamic_extent) ? eff_rows : matrix.rows();
-        const std::size_t cols = (eff_cols != std::dynamic_extent) ? eff_cols : matrix.cols();
-        const VecInT* x = input_vec.data();
-        VecOutT* y = output_vec.data();
-
-        auto run_strided = [&](VecOutT* dst) {
-            for (std::size_t c = 0; c < cols; ++c) {
-                dst[c] = VecOutT{0};
-            }
-            for (std::size_t r = 0; r < rows; ++r) {
-                const auto row_span = matrix.row(r);
-                const auto xr = static_cast<VecOutT>(x[r]);
-                KEISAN_PRAGMA_SIMD
-                for (std::size_t c = 0; c < cols; ++c) {
-                    dst[c] += static_cast<VecOutT>(row_span[c]) * xr;
-                }
-            }
-        };
-
-        const bool alias = detail::memory_ranges_overlap(x, rows * sizeof(VecInT), y, cols * sizeof(VecOutT)) ||
-                           detail::memory_ranges_overlap(matrix.data(), rows * matrix.row_stride() * sizeof(MatT), y, cols * sizeof(VecOutT));
-        if (alias) {
-            detail::with_overlap_scratch<VecOutT, 128>(
-                cols, std::span<VecOutT>{}, "MatrixView::matvec_transposed",
-                [&](VecOutT* tmp) { run_strided(tmp); },
-                [&](const VecOutT* tmp) { for (std::size_t c = 0; c < cols; ++c) y[c] = tmp[c]; }
-            );
-            return;
-        }
-        run_strided(y);
-    }
-
-    // ============================================================================
-    // TensorView3D overloads for contract_axis / contract_axis_batched
-    // ============================================================================
-
     namespace detail {
         template<typename T, std::size_t Rows, std::size_t Cols>
         KEISAN_HOST_DEVICE inline bool matrix_view_byte_span(
@@ -673,6 +541,175 @@ namespace keisan {
             out_bytes = span_elems * sizeof(T);
             return true;
         }
+
+        template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename VecInT, std::size_t InExt,
+                 typename VecOutT, std::size_t OutExt,
+                 typename ScratchOrArena>
+        KEISAN_HOST_DEVICE inline void matvec_view_impl(
+            MatrixView<MatT, MatRows, MatCols> matrix,
+            std::span<VecInT, InExt> input_vec,
+            std::span<VecOutT, OutExt> output_vec,
+            ScratchOrArena&& scratch_or_arena
+        ) {
+            static_assert(MatRows == std::dynamic_extent || OutExt == std::dynamic_extent || MatRows == OutExt,
+                          "keisan: matvec static output_vec extent mismatch with MatrixView rows");
+            static_assert(MatCols == std::dynamic_extent || InExt == std::dynamic_extent || MatCols == InExt,
+                          "keisan: matvec static input_vec extent mismatch with MatrixView cols");
+            KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.cols(), "keisan: matvec input_vec size mismatch with matrix.cols()");
+            KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.rows(), "keisan: matvec output_vec size mismatch with matrix.rows()");
+            if (matrix.empty()) return;
+
+            constexpr std::size_t eff_rows = (MatRows != std::dynamic_extent) ? MatRows : OutExt;
+            constexpr std::size_t eff_cols = (MatCols != std::dynamic_extent) ? MatCols : InExt;
+            constexpr std::size_t static_rows = (eff_rows != std::dynamic_extent) ? eff_rows : 0;
+            constexpr std::size_t static_cols = (eff_cols != std::dynamic_extent) ? eff_cols : 0;
+
+            const std::size_t rows = (eff_rows != std::dynamic_extent) ? eff_rows : matrix.rows();
+            const std::size_t cols = (eff_cols != std::dynamic_extent) ? eff_cols : matrix.cols();
+            const MatT* A = matrix.data();
+            const VecInT* x = input_vec.data();
+            VecOutT* y = output_vec.data();
+
+            std::size_t mat_bytes = 0;
+            if (!matrix_view_byte_span(matrix, mat_bytes)) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView::matvec byte span overflow");
+                return;
+            }
+            const bool alias = memory_ranges_overlap(x, cols * sizeof(VecInT), y, rows * sizeof(VecOutT)) ||
+                               memory_ranges_overlap(A, mat_bytes, y, rows * sizeof(VecOutT));
+            if (alias) {
+                with_overlap_scratch<VecOutT, 128>(
+                    rows,
+                    std::forward<ScratchOrArena>(scratch_or_arena),
+                    "keisan: MatrixView::matvec aliasing scratch/buffer error",
+                    [&](VecOutT* tmp) {
+                        matvec_noalias<static_rows, static_cols>(A, x, tmp, rows, cols, matrix.row_stride());
+                    },
+                    [&](const VecOutT* tmp) {
+                        for (std::size_t r = 0; r < rows; ++r) {
+                            y[r] = tmp[r];
+                        }
+                    }
+                );
+                return;
+            }
+            matvec_noalias<static_rows, static_cols>(A, x, y, rows, cols, matrix.row_stride());
+        }
+
+        template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename VecInT, std::size_t InExt,
+                 typename VecOutT, std::size_t OutExt,
+                 typename ScratchOrArena>
+        KEISAN_HOST_DEVICE inline void matvec_transposed_view_impl(
+            MatrixView<MatT, MatRows, MatCols> matrix,
+            std::span<VecInT, InExt> input_vec,
+            std::span<VecOutT, OutExt> output_vec,
+            ScratchOrArena&& scratch_or_arena
+        ) {
+            static_assert(MatRows == std::dynamic_extent || InExt == std::dynamic_extent || MatRows == InExt,
+                          "keisan: matvec_transposed static input_vec extent mismatch with MatrixView rows");
+            static_assert(MatCols == std::dynamic_extent || OutExt == std::dynamic_extent || MatCols == OutExt,
+                          "keisan: matvec_transposed static output_vec extent mismatch with MatrixView cols");
+            KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.rows(), "keisan: matvec_transposed input_vec size mismatch with matrix.rows()");
+            KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.cols(), "keisan: matvec_transposed output_vec size mismatch with matrix.cols()");
+            if (matrix.empty()) return;
+
+            constexpr std::size_t eff_rows = (MatRows != std::dynamic_extent) ? MatRows : InExt;
+            constexpr std::size_t eff_cols = (MatCols != std::dynamic_extent) ? MatCols : OutExt;
+            constexpr std::size_t static_rows = (eff_rows != std::dynamic_extent) ? eff_rows : 0;
+            constexpr std::size_t static_cols = (eff_cols != std::dynamic_extent) ? eff_cols : 0;
+
+            const std::size_t rows = (eff_rows != std::dynamic_extent) ? eff_rows : matrix.rows();
+            const std::size_t cols = (eff_cols != std::dynamic_extent) ? eff_cols : matrix.cols();
+            const MatT* A = matrix.data();
+            const VecInT* x = input_vec.data();
+            VecOutT* y = output_vec.data();
+
+            std::size_t mat_bytes = 0;
+            if (!matrix_view_byte_span(matrix, mat_bytes)) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView::matvec_transposed byte span overflow");
+                return;
+            }
+            const bool alias = memory_ranges_overlap(x, rows * sizeof(VecInT), y, cols * sizeof(VecOutT)) ||
+                               memory_ranges_overlap(A, mat_bytes, y, cols * sizeof(VecOutT));
+            if (alias) {
+                with_overlap_scratch<VecOutT, 128>(
+                    cols,
+                    std::forward<ScratchOrArena>(scratch_or_arena),
+                    "keisan: MatrixView::matvec_transposed aliasing scratch/buffer error",
+                    [&](VecOutT* tmp) {
+                        matvec_transposed_noalias<static_rows, static_cols>(A, x, tmp, rows, cols, matrix.row_stride());
+                    },
+                    [&](const VecOutT* tmp) {
+                        for (std::size_t c = 0; c < cols; ++c) {
+                            y[c] = tmp[c];
+                        }
+                    }
+                );
+                return;
+            }
+            matvec_transposed_noalias<static_rows, static_cols>(A, x, y, rows, cols, matrix.row_stride());
+        }
+    } // namespace detail
+
+    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename VecInT, std::size_t InExt,
+             typename VecOutT, std::size_t OutExt>
+        requires (!std::is_const_v<VecOutT>)
+    KEISAN_HOST_DEVICE inline void matvec(
+        MatrixView<MatT, MatRows, MatCols> matrix,
+        std::span<VecInT, InExt> input_vec,
+        std::span<VecOutT, OutExt> output_vec,
+        std::span<VecOutT> scratch = {}
+    ) {
+        detail::matvec_view_impl(matrix, input_vec, output_vec, scratch);
+    }
+
+    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename VecInT, std::size_t InExt,
+             typename VecOutT, std::size_t OutExt>
+        requires (!std::is_const_v<VecOutT>)
+    inline void matvec(
+        MatrixView<MatT, MatRows, MatCols> matrix,
+        std::span<VecInT, InExt> input_vec,
+        std::span<VecOutT, OutExt> output_vec,
+        WorkspaceArena& arena
+    ) {
+        detail::matvec_view_impl(matrix, input_vec, output_vec, arena);
+    }
+
+    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename VecInT, std::size_t InExt,
+             typename VecOutT, std::size_t OutExt>
+        requires (!std::is_const_v<VecOutT>)
+    KEISAN_HOST_DEVICE inline void matvec_transposed(
+        MatrixView<MatT, MatRows, MatCols> matrix,
+        std::span<VecInT, InExt> input_vec,
+        std::span<VecOutT, OutExt> output_vec,
+        std::span<VecOutT> scratch = {}
+    ) {
+        detail::matvec_transposed_view_impl(matrix, input_vec, output_vec, scratch);
+    }
+
+    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename VecInT, std::size_t InExt,
+             typename VecOutT, std::size_t OutExt>
+        requires (!std::is_const_v<VecOutT>)
+    inline void matvec_transposed(
+        MatrixView<MatT, MatRows, MatCols> matrix,
+        std::span<VecInT, InExt> input_vec,
+        std::span<VecOutT, OutExt> output_vec,
+        WorkspaceArena& arena
+    ) {
+        detail::matvec_transposed_view_impl(matrix, input_vec, output_vec, arena);
+    }
+
+    // ============================================================================
+    // TensorView3D overloads for contract_axis / contract_axis_batched
+    // ============================================================================
+
+    namespace detail {
 
         template<typename T, std::size_t Nx, std::size_t Ny, std::size_t Nz>
         KEISAN_HOST_DEVICE inline bool tensor_view_3d_byte_span(
@@ -889,12 +926,11 @@ namespace keisan {
             const std::size_t out_nx = out_tensor.nx();
             const std::size_t out_ny = out_tensor.ny();
             const std::size_t out_nz = out_tensor.nz();
-            if (out_nx > std::numeric_limits<std::size_t>::max() / out_ny ||
-                (out_nx * out_ny) > std::numeric_limits<std::size_t>::max() / out_nz) [[unlikely]] {
+            std::size_t out_total = 0;
+            if (!checked_tensor_elements(out_nx, out_ny, out_nz, out_total)) [[unlikely]] {
                 KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorView3D::contract_axis output dimensions overflow");
                 return;
             }
-            const std::size_t out_total = out_nx * out_ny * out_nz;
 
             std::size_t op_bytes = 0, in_bytes = 0, out_bytes = 0;
             if (!matrix_view_byte_span(op_matrix, op_bytes) ||
@@ -960,15 +996,11 @@ namespace keisan {
                 if (memory_ranges_overlap(op_matrix.data(), op_bytes, out_v.data(), out_bytes)) {
                     cross_aliased = true;
                 }
-                const std::size_t nx = out_v.nx();
-                const std::size_t ny = out_v.ny();
-                const std::size_t nz = out_v.nz();
-                if (nx > std::numeric_limits<std::size_t>::max() / ny ||
-                    (nx * ny) > std::numeric_limits<std::size_t>::max() / nz) [[unlikely]] {
+                std::size_t elem = 0;
+                if (!checked_tensor_elements(out_v.nx(), out_v.ny(), out_v.nz(), elem)) [[unlikely]] {
                     KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched output dimensions overflow");
                     return;
                 }
-                const std::size_t elem = nx * ny * nz;
                 if (total_out > std::numeric_limits<std::size_t>::max() - elem) [[unlikely]] {
                     KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched total_out overflow");
                     return;
@@ -978,6 +1010,7 @@ namespace keisan {
 
             if (!cross_aliased) {
                 // O(batch_size) bounding check before any O(batch_size^2) cross-batch check
+                const std::less<const char*> lt{};
                 const char* min_in = nullptr;
                 const char* max_in = nullptr;
                 const char* min_out = nullptr;
@@ -991,19 +1024,19 @@ namespace keisan {
                         }
                         const char* p0 = reinterpret_cast<const char*>(in_tensors[b].data());
                         const char* p1 = p0 + in_bytes;
-                        if (!min_in || p0 < min_in) min_in = p0;
-                        if (!max_in || p1 > max_in) max_in = p1;
+                        if (!min_in || lt(p0, min_in)) min_in = p0;
+                        if (!max_in || lt(max_in, p1)) max_in = p1;
                     }
                     if (!out_tensors[b].empty()) {
                         std::size_t out_bytes = 0;
                         (void)tensor_view_3d_byte_span(out_tensors[b], out_bytes);
                         const char* p0 = reinterpret_cast<const char*>(out_tensors[b].data());
                         const char* p1 = p0 + out_bytes;
-                        if (!min_out || p0 < min_out) min_out = p0;
-                        if (!max_out || p1 > max_out) max_out = p1;
+                        if (!min_out || lt(p0, min_out)) min_out = p0;
+                        if (!max_out || lt(max_out, p1)) max_out = p1;
                     }
                 }
-                if (min_in && min_out && (min_in < max_out && min_out < max_in)) {
+                if (min_in && min_out && lt(min_in, max_out) && lt(min_out, max_in)) {
                     for (std::size_t b = 0; b < batch_size && !cross_aliased; ++b) {
                         if (out_tensors[b].empty()) continue;
                         std::size_t out_bytes = 0;
@@ -1127,7 +1160,7 @@ namespace keisan {
         std::size_t nz,
         std::size_t batch_size
     ) {
-        if (batch_size == 0 || op_matrix.empty()) return;
+        if (batch_size == 0 || op_matrix.empty() || nx == 0 || ny == 0 || nz == 0) return;
 #if !defined(KEISAN_NO_CHECKS)
         if (!op_matrix.is_contiguous()) {
             KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: contract_axis_batched flat-buffer overload requires contiguous op_matrix");
@@ -1136,12 +1169,35 @@ namespace keisan {
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         constexpr std::size_t eff_out_dim = (OutDim > 0) ? OutDim : ((MatRows != std::dynamic_extent) ? MatRows : 0);
         constexpr std::size_t eff_in_dim = (InDim > 0) ? InDim : ((MatCols != std::dynamic_extent) ? MatCols : 0);
-        (void)axis_idx;
+        const std::size_t in_axis_dim = (axis_idx == 0) ? nx : (axis_idx == 1 ? ny : nz);
+        KEISAN_CHECK_SIZE_EQ(in_axis_dim, op_matrix.cols(), "keisan: contract_axis_batched flat-buffer input axis mismatch with op_matrix.cols()");
+        const std::size_t out_dim = op_matrix.rows();
+        const std::size_t out_nx = (axis_idx == 0) ? out_dim : nx;
+        const std::size_t out_ny = (axis_idx == 1) ? out_dim : ny;
+        const std::size_t out_nz = (axis_idx == 2) ? out_dim : nz;
+        std::size_t in_elem = 0;
+        std::size_t out_elem = 0;
+        if (!detail::checked_tensor_elements(nx, ny, nz, in_elem) ||
+            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_elem)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched flat-buffer dimensions overflow");
+            return;
+        }
+        if (batch_size > std::numeric_limits<std::size_t>::max() / in_elem ||
+            batch_size > std::numeric_limits<std::size_t>::max() / out_elem) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched flat-buffer batch size overflow");
+            return;
+        }
+        const std::size_t total_in = batch_size * in_elem;
+        const std::size_t total_out = batch_size * out_elem;
+        if (in_buffer.size() < total_in || out_buffer.size() < total_out) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_axis_batched flat-buffer span size too small");
+            return;
+        }
         contract_axis_batched<AxisDir, eff_out_dim, eff_in_dim>(
             op_matrix.data(),
             in_buffer.data(),
             out_buffer.data(),
-            op_matrix.rows(),
+            out_dim,
             nx,
             ny,
             nz,

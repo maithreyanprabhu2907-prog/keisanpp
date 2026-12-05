@@ -78,14 +78,23 @@ namespace keisan {
             std::span<const IndexT> col_idx,
             std::span<T> values
         )
-            : CsrMatrixView(rows, cols, row_ptr.data(), col_idx.data(), values.data()) {
+            : rows_(rows),
+              cols_(cols),
+              row_ptr_(row_ptr.data()),
+              col_idx_(col_idx.data()),
+              values_(values.data()) {
 #if !defined(KEISAN_NO_CHECKS)
-            if (rows_ > 0 && row_ptr.size() < rows_ + 1) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView row_ptr span smaller than rows + 1");
-            }
-            const std::size_t num_nz = nnz();
-            if (col_idx.size() < num_nz || values.size() < num_nz) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView col_idx or values span smaller than nnz");
+            if (rows_ > 0) {
+                if (row_ptr.size() <= rows_) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView row_ptr span smaller than rows + 1");
+                }
+                if (row_ptr_[0] != IndexT{0}) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView row_ptr[0] must be 0");
+                }
+                const std::size_t num_nz = nnz();
+                if (col_idx.size() < num_nz || values.size() < num_nz) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView col_idx or values span smaller than nnz");
+                }
             }
 #endif
         }
@@ -925,6 +934,49 @@ namespace keisan {
         template<typename Fn, typename RealT>
         concept KrylovObserver = std::invocable<Fn&, std::size_t, RealT>;
 
+        template<typename RealT>
+        struct StagnationTracker {
+            RealT flat_tol;
+            std::size_t window;
+            RealT best_r_norm;
+            RealT prev_r_norm;
+            std::size_t flat_iters = 0;
+            bool track_best = true;
+
+            explicit StagnationTracker(RealT initial_r_norm, std::size_t stagnation_window = 16, bool use_best = true) noexcept
+                : flat_tol(RealT{64} * std::numeric_limits<RealT>::epsilon()),
+                  window(stagnation_window),
+                  best_r_norm(initial_r_norm),
+                  prev_r_norm(initial_r_norm),
+                  track_best(use_best) {}
+
+            void reset(RealT r_norm) noexcept {
+                best_r_norm = r_norm;
+                prev_r_norm = r_norm;
+                flat_iters = 0;
+            }
+
+            [[nodiscard]] bool update(RealT r_norm) noexcept {
+                if (track_best && r_norm < best_r_norm * (RealT{1} - flat_tol)) {
+                    best_r_norm = r_norm;
+                    flat_iters = 0;
+                } else {
+                    const RealT ref = track_best ? best_r_norm : prev_r_norm;
+                    if (std::abs(r_norm - prev_r_norm) <= flat_tol * (ref > RealT{0} ? ref : RealT{1})) {
+                        ++flat_iters;
+                        if (flat_iters >= window) {
+                            prev_r_norm = r_norm;
+                            return true;
+                        }
+                    } else {
+                        flat_iters = 0;
+                    }
+                }
+                prev_r_norm = r_norm;
+                return false;
+            }
+        };
+
         template<typename T>
         inline void apply_givens_rotation(T h0, T h1, real_of_t<T>& cs, T& sn, T& r_out) noexcept {
             using RealT = real_of_t<T>;
@@ -1041,12 +1093,7 @@ namespace keisan {
                     std::isfinite(rz_old) ? KrylovStatus::breakdown : KrylovStatus::non_finite};
             }
 
-            const RealT eps = std::numeric_limits<RealT>::epsilon();
-            const RealT flat_tol = RealT{64} * eps;
-            constexpr std::size_t kStagnationWindow = 16;
-            RealT best_r_norm = r_norm;
-            RealT prev_r_norm = r_norm;
-            std::size_t flat_iters = 0;
+            detail::StagnationTracker<RealT> stagnation(r_norm, 16);
 
             for (std::size_t iter = 1; iter <= max_iters; ++iter) {
                 spmv(A, p, Ap);
@@ -1079,18 +1126,9 @@ namespace keisan {
                     return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
                 }
 
-                if (r_norm < best_r_norm * (RealT{1} - flat_tol)) {
-                    best_r_norm = r_norm;
-                    flat_iters = 0;
-                } else if (std::abs(r_norm - prev_r_norm) <= flat_tol * (best_r_norm > RealT{0} ? best_r_norm : RealT{1})) {
-                    ++flat_iters;
-                    if (flat_iters >= kStagnationWindow) {
-                        return KrylovResult<RealT>{false, iter, r_norm, true, KrylovStatus::stagnated};
-                    }
-                } else {
-                    flat_iters = 0;
+                if (stagnation.update(r_norm)) {
+                    return KrylovResult<RealT>{false, iter, r_norm, true, KrylovStatus::stagnated};
                 }
-                prev_r_norm = r_norm;
 
                 if constexpr (HasPrecond) {
                     apply_precond(std::span<const VecT>(r.data(), n), z);
@@ -1462,11 +1500,7 @@ namespace keisan {
 
             std::size_t total_iters = 0;
             RealT res_norm = RealT{0};
-            const RealT eps = std::numeric_limits<RealT>::epsilon();
-            const RealT flat_tol = RealT{64} * eps;
-            constexpr std::size_t kStagnationWindow = 10;
-            RealT prev_res_norm = RealT{0};
-            std::size_t flat_iters = 0;
+            detail::StagnationTracker<RealT> stagnation(RealT{0}, 10, false);
 
             while (total_iters < max_iters) {
                 // Compute initial residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
@@ -1481,7 +1515,7 @@ namespace keisan {
                     return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
                 }
                 if (total_iters == 0) {
-                    prev_res_norm = res_norm;
+                    stagnation.reset(res_norm);
                     if constexpr (HasObserver) {
                         observer(std::size_t{0}, res_norm);
                     }
@@ -1574,16 +1608,10 @@ namespace keisan {
                         cycle_breakdown = true;
                         break;
                     }
-                    if (std::abs(prev_res_norm - res_norm) <= flat_tol * (prev_res_norm > RealT{0} ? prev_res_norm : RealT{1})) {
-                        ++flat_iters;
-                        if (flat_iters >= kStagnationWindow) {
-                            cycle_stagnated = true;
-                            break;
-                        }
-                    } else {
-                        flat_iters = 0;
+                    if (stagnation.update(res_norm)) {
+                        cycle_stagnated = true;
+                        break;
                     }
-                    prev_res_norm = res_norm;
                 }
 
                 // Back-substitution for upper triangular H(0:inner_dim, 0:inner_dim) * y = g(0:inner_dim)
@@ -2002,12 +2030,7 @@ namespace keisan {
             VecT alpha{1};
             VecT omega{1};
 
-            const RealT eps = std::numeric_limits<RealT>::epsilon();
-            const RealT flat_tol = RealT{64} * eps;
-            constexpr std::size_t kStagnationWindow = 16;
-            RealT best_r_norm = r_norm;
-            RealT prev_r_norm = r_norm;
-            std::size_t flat_iters = 0;
+            detail::StagnationTracker<RealT> stagnation(r_norm, 16);
 
             auto is_finite_scalar = [](VecT val) noexcept -> bool {
                 if constexpr (detail::is_complex_v<VecT>) {
@@ -2126,18 +2149,9 @@ namespace keisan {
                     return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
                 }
 
-                if (r_norm < best_r_norm * (RealT{1} - flat_tol)) {
-                    best_r_norm = r_norm;
-                    flat_iters = 0;
-                } else if (std::abs(r_norm - prev_r_norm) <= flat_tol * (best_r_norm > RealT{0} ? best_r_norm : RealT{1})) {
-                    ++flat_iters;
-                    if (flat_iters >= kStagnationWindow) {
-                        return KrylovResult<RealT>{false, iter, r_norm, true, KrylovStatus::stagnated};
-                    }
-                } else {
-                    flat_iters = 0;
+                if (stagnation.update(r_norm)) {
+                    return KrylovResult<RealT>{false, iter, r_norm, true, KrylovStatus::stagnated};
                 }
-                prev_r_norm = r_norm;
                 rho_old = rho;
             }
 

@@ -1002,6 +1002,24 @@ namespace keisan {
             return lt(a_beg, b_end) && lt(b_beg, a_end);
         }
 
+        KEISAN_HOST_DEVICE_INLINE bool checked_tensor_elements(
+            std::size_t nx,
+            std::size_t ny,
+            std::size_t nz,
+            std::size_t& out_total
+        ) noexcept {
+            if (nx == 0 || ny == 0 || nz == 0) {
+                out_total = 0;
+                return true;
+            }
+            if (nx > std::numeric_limits<std::size_t>::max() / ny ||
+                (nx * ny) > std::numeric_limits<std::size_t>::max() / nz) [[unlikely]] {
+                return false;
+            }
+            out_total = nx * ny * nz;
+            return true;
+        }
+
         template<typename S>
         KEISAN_HOST_DEVICE_INLINE constexpr bool has_partial_overlap(const ScalarVal<S>&, const char*, const char*, std::size_t) noexcept {
             return false;
@@ -1228,10 +1246,7 @@ namespace keisan {
 
         template<std::size_t StaticExtent = std::dynamic_extent, typename T, VectorOperand Src, typename Scratch>
         KEISAN_HOST_DEVICE_INLINE void assign_fixed_extent_impl(T* dst, std::size_t count, const Src& src, Scratch&& scratch) {
-            if (count != src.size()) [[unlikely]] {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: destination size mismatch in assign_into");
-                return;
-            }
+            KEISAN_CHECK_SIZE_EQ(count, src.size(), "keisan: destination size mismatch in assign_into");
             if (count == 0) return;
             decltype(auto) storage = detail::as_operand_ref(src);
             using StorageT = std::remove_cvref_t<decltype(storage)>;
