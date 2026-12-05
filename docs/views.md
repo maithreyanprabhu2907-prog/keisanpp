@@ -1,0 +1,38 @@
+> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · **👁️ views** · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md)
+
+# `views.hpp` — Non-Owning 2D/3D Views & `std::mdspan`
+
+[`include/keisan/views.hpp`](../include/keisan/views.hpp) provides zero-allocation, non-owning 2D and 3D views with compile-time static-extent propagation and optional C++23 `std::mdspan` interoperability.
+
+---
+
+## Types
+
+| Type | Layout & Purpose |
+|---|---|
+| `MatrixView<T, Rows = std::dynamic_extent, Cols = std::dynamic_extent>` | Row-major 2D view (`row_stride >= cols`, unit column stride). Element `(r, c)` is at `data[r * row_stride + c]`. |
+| `TensorView3D<T, Nx = std::dynamic_extent, Ny = std::dynamic_extent, Nz = std::dynamic_extent>` | 3D view in **X-fastest, Z-slowest** order (`x + y * stride_y + z * stride_z`). |
+
+Both views implicitly convert from mutable `T` to `const T` and from static extents to `std::dynamic_extent`. When `KEISAN_HAS_STD_MDSPAN` is defined (`<mdspan>`), both support construction from `std::mdspan` and `.to_mdspan()`.
+
+---
+
+## Operations
+
+- **`matvec(matrix, input_vec, output_vec [, scratch | arena])`**
+- **`matvec_transposed(matrix, input_vec, output_vec [, scratch | arena])`**
+  - Contiguous and strided `MatrixView` inputs share one kernel path and handle aliased `input_vec` / `output_vec` safely via `with_overlap_scratch` (stack fast path up to 128 elements, or caller-provided `scratch` / `WorkspaceArena`).
+  - Static-extent `MatrixView` dispatches to tail-free unrolled kernels.
+- **`contract_axis<AxisDir, OutDim, InDim>(op_matrix, in_tensor, out_tensor [, scratch | arena])`**
+- **`contract_axis_batched<AxisDir, OutDim, InDim>(op_matrix, in_tensors, out_tensors [, scratch | arena])`**
+  - Uniformly handles contiguous and strided `TensorView3D` aliasing across X, Y, and Z axes.
+
+```cpp
+#include <keisan/keisan.hpp>
+#include <array>
+
+std::array<double, 4> mat_buf = {2.0, 1.0, 0.0, 3.0};
+std::array<double, 2> xy = {3.0, 4.0};
+keisan::MatrixView<const double, 2, 2> M(std::span<const double, 4>(mat_buf), 2, 2);
+keisan::matvec(M, std::span<const double, 2>(xy), std::span<double, 2>(xy)); // aliasing-safe: xy = {10, 12}
+```
