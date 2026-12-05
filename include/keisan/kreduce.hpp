@@ -100,11 +100,11 @@ namespace keisan {
             const OpT& op;
             static constexpr bool has_simd = can_all_eval_simd<ResType, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
-            constexpr ResType eval(std::size_t i) const {
+            constexpr KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 return static_cast<ResType>(op[i]);
             }
             template<typename V>
-            V eval_simd(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 return op.template eval_simd<V>(i);
             }
         };
@@ -115,7 +115,7 @@ namespace keisan {
             const RhsOpT& rhs;
             static constexpr bool has_simd = can_all_eval_simd<ResType, LhsOpT, RhsOpT>();
             using simd_vec = simd::SimdVec<ResType>;
-            constexpr ResType eval(std::size_t i) const {
+            constexpr KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 if constexpr (ConjLhs) {
                     return static_cast<ResType>(conj_helper(lhs[i])) * static_cast<ResType>(rhs[i]);
                 } else {
@@ -123,7 +123,7 @@ namespace keisan {
                 }
             }
             template<typename V>
-            V eval_simd(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 if constexpr (ConjLhs) {
                     if constexpr (is_complex_v<ResType>) {
                         return simd::conj_mul(lhs.template eval_simd<V>(i), rhs.template eval_simd<V>(i));
@@ -145,11 +145,11 @@ namespace keisan {
                 std::is_floating_point_v<Val> &&
                 can_all_eval_simd<ResType, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
-            ResType eval(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 return abs_as_res<ResType, Val>(op[i]);
             }
             template<typename V>
-            V eval_simd(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 return simd::abs(op.template eval_simd<V>(i));
             }
         };
@@ -161,7 +161,7 @@ namespace keisan {
                 std::is_same_v<typename real_of<Val>::type, ResType> &&
                 can_all_eval_simd<Val, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
-            constexpr ResType eval(std::size_t i) const {
+            constexpr KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
                     const auto v = op[i];
                     const ResType re = static_cast<ResType>(v.real());
@@ -173,7 +173,7 @@ namespace keisan {
                 }
             }
             template<typename V>
-            V eval_simd(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
                     using CV = simd::SimdVec<Val>;
                     return simd::mag2(op.template eval_simd<CV>(i));
@@ -194,7 +194,7 @@ namespace keisan {
                 std::is_same_v<typename real_of<Val>::type, ResType> &&
                 can_all_eval_simd<Val, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
-            ResType eval(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
                     const auto v = op[i];
                     const ResType sr = use_div ? (static_cast<ResType>(v.real()) / scale)
@@ -209,7 +209,7 @@ namespace keisan {
                 }
             }
             template<typename V>
-            V eval_simd(std::size_t i) const {
+            KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
                     using CV = simd::SimdVec<Val>;
                     const CV cv = op.template eval_simd<CV>(i);
