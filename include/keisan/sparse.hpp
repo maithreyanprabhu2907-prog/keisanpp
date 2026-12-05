@@ -910,6 +910,14 @@ namespace keisan {
         return gmres_scratch_size(n, restart) + n;
     }
 
+    [[nodiscard]] constexpr std::size_t bicgstab_scratch_size(std::size_t n) noexcept {
+        return 6 * n;
+    }
+
+    [[nodiscard]] constexpr std::size_t bicgstab_preconditioned_scratch_size(std::size_t n) noexcept {
+        return bicgstab_scratch_size(n) + n;
+    }
+
     namespace detail {
         struct IdentityPrecondTag {};
         struct NoopObserverTag {};
@@ -1906,6 +1914,503 @@ namespace keisan {
         real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
     ) {
         return gmres_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), restart, rtol, max_iters, atol);
+    }
+
+    // ============================================================================
+    // Zero-Malloc BiCGSTAB Solver (Unpreconditioned & Right-Preconditioned)
+    // ============================================================================
+
+    namespace detail {
+        template<bool HasPrecond, bool HasObserver = false, typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn = NoopObserverTag>
+        inline KrylovResult<real_of_t<VecT>> bicgstab_solve_impl(
+            CsrMatrixView<MatT, IndexT> A,
+            std::span<B_T> b,
+            std::span<VecT> x,
+            std::span<VecT> scratch,
+            PrecondFn&& apply_precond,
+            ObserverFn&& observer,
+            real_of_t<VecT> rtol,
+            std::size_t max_iters,
+            real_of_t<VecT> atol
+        ) {
+            using namespace keisan::ops;
+            using RealT = real_of_t<VecT>;
+            const std::size_t n = A.rows();
+            KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: bicgstab_solve requires a square matrix");
+            KEISAN_CHECK_SIZE_EQ(b.size(), n, "keisan: bicgstab_solve b size mismatch");
+            KEISAN_CHECK_SIZE_EQ(x.size(), n, "keisan: bicgstab_solve x size mismatch");
+            const std::size_t req = HasPrecond
+                ? bicgstab_preconditioned_scratch_size(n)
+                : bicgstab_scratch_size(n);
+            if (scratch.size() < req) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: bicgstab_solve scratch span too small");
+            }
+            if (n == 0) {
+                return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
+            }
+
+            std::span<VecT> r = scratch.subspan(0, n);
+            std::span<VecT> r_hat = scratch.subspan(n, n);
+            std::span<VecT> p = scratch.subspan(2 * n, n);
+            std::span<VecT> v = scratch.subspan(3 * n, n);
+            std::span<VecT> s = scratch.subspan(4 * n, n);
+            std::span<VecT> t = scratch.subspan(5 * n, n);
+            std::span<VecT> z_pre{};
+            if constexpr (HasPrecond) {
+                z_pre = scratch.subspan(6 * n, n);
+            } else {
+                (void)apply_precond;
+            }
+
+            if constexpr (!HasObserver) {
+                (void)observer;
+            }
+
+            const RealT b_norm = norm_l2(b);
+            if (!std::isfinite(b_norm)) {
+                return KrylovResult<RealT>{false, 0, b_norm, false, KrylovStatus::non_finite};
+            }
+            if (b_norm == RealT{0}) {
+                std::fill_n(x.data(), n, VecT{0});
+                if constexpr (HasObserver) {
+                    observer(std::size_t{0}, RealT{0});
+                }
+                return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
+            }
+            const RealT tol_abs = (atol > RealT{0} ? atol : RealT{0}) + (rtol > RealT{0} ? rtol : RealT{0}) * b_norm;
+
+            // r = b - A * x
+            spmv(A, x, v);
+            assign_into(r.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(v.data(), n));
+
+            RealT r_norm = norm_l2(r);
+            if (!std::isfinite(r_norm)) {
+                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::non_finite};
+            }
+            if constexpr (HasObserver) {
+                observer(std::size_t{0}, r_norm);
+            }
+            if (r_norm <= tol_abs) {
+                return KrylovResult<RealT>{true, 0, r_norm, false, KrylovStatus::converged};
+            }
+
+            assign_into(r_hat.data(), n, std::span<const VecT>(r.data(), n));
+            std::fill_n(p.data(), n, VecT{0});
+            std::fill_n(v.data(), n, VecT{0});
+
+            VecT rho_old{1};
+            VecT alpha{1};
+            VecT omega{1};
+
+            const RealT eps = std::numeric_limits<RealT>::epsilon();
+            const RealT flat_tol = RealT{64} * eps;
+            constexpr std::size_t kStagnationWindow = 16;
+            RealT best_r_norm = r_norm;
+            RealT prev_r_norm = r_norm;
+            std::size_t flat_iters = 0;
+
+            auto is_finite_scalar = [](VecT val) noexcept -> bool {
+                if constexpr (detail::is_complex_v<VecT>) {
+                    return std::isfinite(std::real(val)) && std::isfinite(std::imag(val));
+                } else {
+                    return std::isfinite(val);
+                }
+            };
+
+            for (std::size_t iter = 1; iter <= max_iters; ++iter) {
+                const VecT rho = static_cast<VecT>(dot_conj(r_hat, r));
+                if (!is_finite_scalar(rho)) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (rho == VecT{0}) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::breakdown};
+                }
+
+                const VecT beta = (rho / rho_old) * (alpha / omega);
+                if (!is_finite_scalar(beta)) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
+
+                assign_into(
+                    p.data(),
+                    n,
+                    std::span<const VecT>(r.data(), n) + beta * (std::span<const VecT>(p.data(), n) - omega * std::span<const VecT>(v.data(), n))
+                );
+
+                if constexpr (HasPrecond) {
+                    apply_precond(std::span<const VecT>(p.data(), n), z_pre);
+                    spmv(A, z_pre, v);
+                } else {
+                    spmv(A, p, v);
+                }
+
+                const VecT rhat_v = static_cast<VecT>(dot_conj(r_hat, v));
+                if (!is_finite_scalar(rhat_v)) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (rhat_v == VecT{0}) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::breakdown};
+                }
+
+                alpha = rho / rhat_v;
+                if (!is_finite_scalar(alpha)) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
+
+                assign_into(s.data(), n, std::span<const VecT>(r.data(), n) - alpha * std::span<const VecT>(v.data(), n));
+                const RealT s_norm = norm_l2(s);
+                if (!std::isfinite(s_norm)) {
+                    return KrylovResult<RealT>{false, iter, s_norm, false, KrylovStatus::non_finite};
+                }
+
+                const std::span<const VecT> p_dir = HasPrecond
+                    ? std::span<const VecT>(z_pre.data(), n)
+                    : std::span<const VecT>(p.data(), n);
+                assign_into(x.data(), n, std::span<const VecT>(x.data(), n) + alpha * p_dir);
+
+                if (s_norm <= tol_abs) {
+                    r_norm = s_norm;
+                    if constexpr (HasObserver) {
+                        observer(iter, r_norm);
+                    }
+                    return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
+                }
+
+                if constexpr (HasPrecond) {
+                    apply_precond(std::span<const VecT>(s.data(), n), z_pre);
+                    spmv(A, z_pre, t);
+                } else {
+                    spmv(A, s, t);
+                }
+
+                const RealT tt = std::real(dot_conj(t, t));
+                if (!std::isfinite(tt)) {
+                    r_norm = s_norm;
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (tt == RealT{0}) {
+                    r_norm = s_norm;
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::breakdown};
+                }
+
+                const VecT ts = static_cast<VecT>(dot_conj(t, s));
+                if (!is_finite_scalar(ts)) {
+                    r_norm = s_norm;
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
+
+                omega = ts / static_cast<VecT>(tt);
+                if (!is_finite_scalar(omega)) {
+                    r_norm = s_norm;
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
+                if (omega == VecT{0}) {
+                    r_norm = s_norm;
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::breakdown};
+                }
+
+                const std::span<const VecT> s_dir = HasPrecond
+                    ? std::span<const VecT>(z_pre.data(), n)
+                    : std::span<const VecT>(s.data(), n);
+                assign_into(x.data(), n, std::span<const VecT>(x.data(), n) + omega * s_dir);
+                assign_into(r.data(), n, std::span<const VecT>(s.data(), n) - omega * std::span<const VecT>(t.data(), n));
+
+                r_norm = norm_l2(r);
+                if (!std::isfinite(r_norm)) {
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
+                if constexpr (HasObserver) {
+                    observer(iter, r_norm);
+                }
+                if (r_norm <= tol_abs) {
+                    return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
+                }
+
+                if (r_norm < best_r_norm * (RealT{1} - flat_tol)) {
+                    best_r_norm = r_norm;
+                    flat_iters = 0;
+                } else if (std::abs(r_norm - prev_r_norm) <= flat_tol * (best_r_norm > RealT{0} ? best_r_norm : RealT{1})) {
+                    ++flat_iters;
+                    if (flat_iters >= kStagnationWindow) {
+                        return KrylovResult<RealT>{false, iter, r_norm, true, KrylovStatus::stagnated};
+                    }
+                } else {
+                    flat_iters = 0;
+                }
+                prev_r_norm = r_norm;
+                rho_old = rho;
+            }
+
+            return KrylovResult<RealT>{false, max_iters, r_norm, false, KrylovStatus::max_iterations};
+        }
+    } // namespace detail
+
+    // Zero-malloc BiCGSTAB (requires scratch.size() >= bicgstab_scratch_size(A.rows()))
+    template<typename MatT, typename IndexT, typename B_T, typename VecT>
+        requires (!std::is_const_v<VecT>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::bicgstab_solve_impl<false, false>(
+            A, b, x, scratch, detail::IdentityPrecondTag{}, detail::NoopObserverTag{}, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::bicgstab_solve_impl<false, true>(
+            A, b, x, scratch, detail::IdentityPrecondTag{}, std::forward<ObserverFn>(observer), rtol, max_iters, atol
+        );
+    }
+
+    // Zero-malloc Right-Preconditioned BiCGSTAB (requires scratch.size() >= bicgstab_preconditioned_scratch_size(A.rows()))
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
+        requires (!std::is_const_v<VecT> && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::bicgstab_solve_impl<true, false>(
+            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), detail::NoopObserverTag{}, rtol, max_iters, atol
+        );
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return detail::bicgstab_solve_impl<true, true>(
+            A, b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol
+        );
+    }
+
+    // WorkspaceArena overloads for BiCGSTAB
+    template<typename MatT, typename IndexT, typename B_T, typename VecT>
+        requires (!std::is_const_v<VecT>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(bicgstab_scratch_size(A.rows()));
+        return bicgstab_solve(A, b, x, scratch, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(bicgstab_scratch_size(A.rows()));
+        return bicgstab_solve(A, b, x, scratch, std::forward<ObserverFn>(observer), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
+        requires (!std::is_const_v<VecT> && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(bicgstab_preconditioned_scratch_size(A.rows()));
+        return bicgstab_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        CsrMatrixView<MatT, IndexT> A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        auto guard = arena.scope();
+        auto scratch = arena.allocate<VecT>(bicgstab_preconditioned_scratch_size(A.rows()));
+        return bicgstab_solve(A, b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol);
+    }
+
+    // CsrMatrix overloads for BiCGSTAB
+    template<typename MatT, typename IndexT, typename B_T, typename VecT>
+        requires (!std::is_const_v<VecT>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, scratch, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, scratch, std::forward<ObserverFn>(observer), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
+        requires (!std::is_const_v<VecT> && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        std::span<VecT> scratch,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, scratch, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT>
+        requires (!std::is_const_v<VecT>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, arena, rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename ObserverFn>
+        requires (!std::is_const_v<VecT> && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, arena, std::forward<ObserverFn>(observer), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
+        requires (!std::is_const_v<VecT> && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), rtol, max_iters, atol);
+    }
+
+    template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn>
+        requires (!std::is_const_v<VecT>
+            && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>
+            && detail::KrylovObserver<ObserverFn, real_of_t<VecT>>)
+    inline KrylovResult<real_of_t<VecT>> bicgstab_solve(
+        const CsrMatrix<MatT, IndexT>& A,
+        std::span<B_T> b,
+        std::span<VecT> x,
+        WorkspaceArena& arena,
+        PrecondFn&& apply_precond,
+        ObserverFn&& observer,
+        real_of_t<VecT> rtol = static_cast<real_of_t<VecT>>(1e-8),
+        std::size_t max_iters = 1000,
+        real_of_t<VecT> atol = static_cast<real_of_t<VecT>>(0)
+    ) {
+        return bicgstab_solve(A.view(), b, x, arena, std::forward<PrecondFn>(apply_precond), std::forward<ObserverFn>(observer), rtol, max_iters, atol);
     }
 
 } // namespace keisan
