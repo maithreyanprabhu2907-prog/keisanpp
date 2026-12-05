@@ -19,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace keisan {
@@ -28,14 +29,16 @@ namespace keisan {
     // ============================================================================
 
     namespace detail {
-        template<typename MatT, typename VecInT, typename VecOutT>
+        template<std::size_t StaticRows = 0, std::size_t StaticCols = 0, typename MatT, typename VecInT, typename VecOutT>
         KEISAN_HOST_DEVICE inline void matvec_noalias(
             const MatT* KEISAN_RESTRICT A,
             const VecInT* KEISAN_RESTRICT x,
             VecOutT* KEISAN_RESTRICT y,
-            std::size_t rows,
-            std::size_t cols
+            [[maybe_unused]] std::size_t rows_arg,
+            [[maybe_unused]] std::size_t cols_arg
         ) {
+            const std::size_t rows = (StaticRows > 0) ? StaticRows : rows_arg;
+            const std::size_t cols = (StaticCols > 0) ? StaticCols : cols_arg;
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
             #pragma omp parallel for schedule(static) if(rows >= 64 && rows * cols >= 4096)
             for (std::ptrdiff_t r_s = 0; r_s < static_cast<std::ptrdiff_t>(rows); ++r_s) {
@@ -44,6 +47,14 @@ namespace keisan {
             for (std::size_t r = 0; r < rows; ++r) {
 #endif
                 const MatT* KEISAN_RESTRICT row = A + r * cols;
+                if constexpr (StaticCols > 0 && StaticCols <= 8) {
+                    VecOutT sum{0};
+                    [&]<std::size_t... C>(std::index_sequence<C...>) {
+                        ((sum = sum + static_cast<VecOutT>(row[C]) * static_cast<VecOutT>(x[C])), ...);
+                    }(std::make_index_sequence<StaticCols>{});
+                    y[r] = sum;
+                    continue;
+                }
                 if constexpr (std::is_same_v<MatT, VecOutT> && std::is_same_v<VecInT, VecOutT> &&
                               simd::is_supported_v<VecOutT>) {
                     using V = simd::SimdVec<VecOutT>;
@@ -81,14 +92,16 @@ namespace keisan {
             }
         }
 
-        template<typename MatT, typename VecInT, typename VecOutT>
+        template<std::size_t StaticRows = 0, std::size_t StaticCols = 0, typename MatT, typename VecInT, typename VecOutT>
         KEISAN_HOST_DEVICE inline void matvec_transposed_noalias(
             const MatT* KEISAN_RESTRICT A,
             const VecInT* KEISAN_RESTRICT x,
             VecOutT* KEISAN_RESTRICT y,
-            std::size_t rows,
-            std::size_t cols
+            [[maybe_unused]] std::size_t rows_arg,
+            [[maybe_unused]] std::size_t cols_arg
         ) {
+            const std::size_t rows = (StaticRows > 0) ? StaticRows : rows_arg;
+            const std::size_t cols = (StaticCols > 0) ? StaticCols : cols_arg;
             for (std::size_t c = 0; c < cols; ++c) {
                 y[c] = VecOutT{0};
             }
@@ -191,6 +204,16 @@ namespace keisan {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: matvec span size too small");
             return;
         }
+        if constexpr (InExt != std::dynamic_extent && OutExt != std::dynamic_extent) {
+            if (matrix_rows == OutExt && matrix_cols == InExt && scratch.empty()) {
+                if (matrix.size() < OutExt * InExt) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: matvec span size too small");
+                    return;
+                }
+                matvec_static<OutExt, InExt>(matrix.data(), input_vec.data(), output_vec.data());
+                return;
+            }
+        }
         matvec(matrix.data(), input_vec.data(), output_vec.data(), matrix_rows, matrix_cols, scratch);
     }
 
@@ -250,6 +273,16 @@ namespace keisan {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: matvec_transposed span size too small");
             return;
         }
+        if constexpr (InExt != std::dynamic_extent && OutExt != std::dynamic_extent) {
+            if (matrix_rows == InExt && matrix_cols == OutExt && scratch.empty()) {
+                if (matrix.size() < InExt * OutExt) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: matvec_transposed span size too small");
+                    return;
+                }
+                matvec_transposed_static<InExt, OutExt>(matrix.data(), input_vec.data(), output_vec.data());
+                return;
+            }
+        }
         matvec_transposed(matrix.data(), input_vec.data(), output_vec.data(), matrix_rows, matrix_cols, scratch);
     }
 
@@ -266,7 +299,7 @@ namespace keisan {
                     Rows, std::span<VecOutT>{},
                     "keisan: matvec_static aliasing exceeds stack buffer capacity",
                     [&](VecOutT* buf) {
-                        detail::matvec_noalias(matrix, input_vec, buf, Rows, Cols);
+                        detail::matvec_noalias<Rows, Cols>(matrix, input_vec, buf, Rows, Cols);
                     },
                     [&](const VecOutT* buf) {
                         for (std::size_t r = 0; r < Rows; ++r) {
@@ -276,7 +309,7 @@ namespace keisan {
                 );
                 return;
             }
-            detail::matvec_noalias(matrix, input_vec, output_vec, Rows, Cols);
+            detail::matvec_noalias<Rows, Cols>(matrix, input_vec, output_vec, Rows, Cols);
         }
     }
 
@@ -311,7 +344,7 @@ namespace keisan {
                     Cols, std::span<VecOutT>{},
                     "keisan: matvec_transposed_static aliasing exceeds stack buffer capacity",
                     [&](VecOutT* buf) {
-                        detail::matvec_transposed_noalias(matrix, input_vec, buf, Rows, Cols);
+                        detail::matvec_transposed_noalias<Rows, Cols>(matrix, input_vec, buf, Rows, Cols);
                     },
                     [&](const VecOutT* buf) {
                         for (std::size_t c = 0; c < Cols; ++c) {
@@ -321,7 +354,7 @@ namespace keisan {
                 );
                 return;
             }
-            detail::matvec_transposed_noalias(matrix, input_vec, output_vec, Rows, Cols);
+            detail::matvec_transposed_noalias<Rows, Cols>(matrix, input_vec, output_vec, Rows, Cols);
         }
     }
 
@@ -1703,13 +1736,20 @@ namespace keisan {
     };
 
     namespace detail {
-        template<typename OutT, typename InT>
+        template<std::size_t StaticLen = 0, typename OutT, typename InT>
         KEISAN_HOST_DEVICE KEISAN_FORCE_INLINE void scale_slice(
             OutT* KEISAN_RESTRICT dst,
             const InT* KEISAN_RESTRICT src,
             OutT alpha,
-            std::size_t len
+            [[maybe_unused]] std::size_t len_arg
         ) noexcept {
+            const std::size_t len = (StaticLen > 0) ? StaticLen : len_arg;
+            if constexpr (StaticLen > 0 && StaticLen <= 8) {
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    ((dst[I] = alpha * static_cast<OutT>(src[I])), ...);
+                }(std::make_index_sequence<StaticLen>{});
+                return;
+            }
             if constexpr (std::is_same_v<InT, OutT> && simd::is_supported_v<OutT>) {
                 using V = simd::SimdVec<OutT>;
                 constexpr std::size_t W = V::width;
@@ -1729,13 +1769,20 @@ namespace keisan {
             }
         }
 
-        template<typename OutT, typename InT>
+        template<std::size_t StaticLen = 0, typename OutT, typename InT>
         KEISAN_HOST_DEVICE KEISAN_FORCE_INLINE void axpy_slice(
             OutT* KEISAN_RESTRICT dst,
             const InT* KEISAN_RESTRICT src,
             OutT alpha,
-            std::size_t len
+            [[maybe_unused]] std::size_t len_arg
         ) noexcept {
+            const std::size_t len = (StaticLen > 0) ? StaticLen : len_arg;
+            if constexpr (StaticLen > 0 && StaticLen <= 8) {
+                [&]<std::size_t... I>(std::index_sequence<I...>) {
+                    ((dst[I] += alpha * static_cast<OutT>(src[I])), ...);
+                }(std::make_index_sequence<StaticLen>{});
+                return;
+            }
             if constexpr (std::is_same_v<InT, OutT> && simd::is_supported_v<OutT>) {
                 using V = simd::SimdVec<OutT>;
                 constexpr std::size_t W = V::width;
@@ -1757,7 +1804,9 @@ namespace keisan {
             }
         }
 
-        template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0, typename MatT, typename InT, typename OutT>
+        template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+                 std::size_t StaticNx = 0, std::size_t StaticNy = 0, std::size_t StaticNz = 0,
+                 typename MatT, typename InT, typename OutT>
         KEISAN_HOST_DEVICE inline void contract_axis_rect_noalias(
             const MatT* KEISAN_RESTRICT op_matrix,
             const InT* KEISAN_RESTRICT in_tensor,
@@ -1768,15 +1817,27 @@ namespace keisan {
             [[maybe_unused]] std::size_t dim_z
         ) {
             constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+            const std::size_t nx = (StaticNx > 0) ? StaticNx : dim_x;
+            const std::size_t ny = (StaticNy > 0) ? StaticNy : dim_y;
+            const std::size_t nz = (StaticNz > 0) ? StaticNz : dim_z;
             if constexpr (axis_idx == 0) {
-                const std::size_t n_pencils = dim_y * dim_z;
-                const std::size_t in_dim = (InDim > 0) ? InDim : dim_x;
+                const std::size_t n_pencils = ny * nz;
+                constexpr std::size_t static_in_dim = (InDim > 0) ? InDim : StaticNx;
+                const std::size_t in_dim = (static_in_dim > 0) ? static_in_dim : nx;
                 const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
                 for (std::size_t p = 0; p < n_pencils; ++p) {
                     const InT* KEISAN_RESTRICT in_ptr = in_tensor + p * in_dim;
                     OutT* KEISAN_RESTRICT out_ptr = out_tensor + p * od;
                     for (std::size_t i = 0; i < od; ++i) {
                         const MatT* KEISAN_RESTRICT row = op_matrix + i * in_dim;
+                        if constexpr (static_in_dim > 0 && static_in_dim <= 8) {
+                            OutT sum{0};
+                            [&]<std::size_t... J>(std::index_sequence<J...>) {
+                                ((sum += static_cast<OutT>(row[J]) * static_cast<OutT>(in_ptr[J])), ...);
+                            }(std::make_index_sequence<static_in_dim>{});
+                            out_ptr[i] = sum;
+                            continue;
+                        }
                         if constexpr (std::is_same_v<MatT, OutT> && std::is_same_v<InT, OutT> &&
                                       simd::is_supported_v<OutT>) {
                             using V = simd::SimdVec<OutT>;
@@ -1809,30 +1870,33 @@ namespace keisan {
                     }
                 }
             } else if constexpr (axis_idx == 1) {
-                const std::size_t in_dim = (InDim > 0) ? InDim : dim_y;
+                constexpr std::size_t static_in_dim = (InDim > 0) ? InDim : StaticNy;
+                const std::size_t in_dim = (static_in_dim > 0) ? static_in_dim : ny;
                 const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
-                for (std::size_t k = 0; k < dim_z; ++k) {
-                    const InT* KEISAN_RESTRICT in_k = in_tensor + k * (dim_x * in_dim);
-                    OutT* KEISAN_RESTRICT out_k = out_tensor + k * (dim_x * od);
+                for (std::size_t k = 0; k < nz; ++k) {
+                    const InT* KEISAN_RESTRICT in_k = in_tensor + k * (nx * in_dim);
+                    OutT* KEISAN_RESTRICT out_k = out_tensor + k * (nx * od);
                     for (std::size_t j = 0; j < od; ++j) {
-                        OutT* KEISAN_RESTRICT out_row = out_k + j * dim_x;
+                        OutT* KEISAN_RESTRICT out_row = out_k + j * nx;
                         const MatT* KEISAN_RESTRICT row = op_matrix + j * in_dim;
-                        scale_slice(out_row, in_k, static_cast<OutT>(row[0]), dim_x);
+                        scale_slice<StaticNx>(out_row, in_k, static_cast<OutT>(row[0]), nx);
                         for (std::size_t q = 1; q < in_dim; ++q) {
-                            axpy_slice(out_row, in_k + q * dim_x, static_cast<OutT>(row[q]), dim_x);
+                            axpy_slice<StaticNx>(out_row, in_k + q * nx, static_cast<OutT>(row[q]), nx);
                         }
                     }
                 }
             } else if constexpr (axis_idx == 2) {
-                const std::size_t nxy = dim_x * dim_y;
-                const std::size_t in_dim = (InDim > 0) ? InDim : dim_z;
+                constexpr std::size_t static_nxy = (StaticNx > 0 && StaticNy > 0) ? (StaticNx * StaticNy) : 0;
+                const std::size_t nxy = (static_nxy > 0) ? static_nxy : (nx * ny);
+                constexpr std::size_t static_in_dim = (InDim > 0) ? InDim : StaticNz;
+                const std::size_t in_dim = (static_in_dim > 0) ? static_in_dim : nz;
                 const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
                 for (std::size_t k = 0; k < od; ++k) {
                     OutT* KEISAN_RESTRICT out_plane = out_tensor + k * nxy;
                     const MatT* KEISAN_RESTRICT row = op_matrix + k * in_dim;
-                    scale_slice(out_plane, in_tensor, static_cast<OutT>(row[0]), nxy);
+                    scale_slice<static_nxy>(out_plane, in_tensor, static_cast<OutT>(row[0]), nxy);
                     for (std::size_t r = 1; r < in_dim; ++r) {
-                        axpy_slice(out_plane, in_tensor + r * nxy, static_cast<OutT>(row[r]), nxy);
+                        axpy_slice<static_nxy>(out_plane, in_tensor + r * nxy, static_cast<OutT>(row[r]), nxy);
                     }
                 }
             }
