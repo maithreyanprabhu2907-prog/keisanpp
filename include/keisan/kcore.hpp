@@ -31,6 +31,155 @@
 #pragma clang diagnostic ignored "-Wpass-failed"
 #endif
 
+namespace keisan::simd {
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    struct SimdTraits<std::complex<T>> {
+        static constexpr bool is_supported = SimdTraits<T>::is_supported;
+        static constexpr std::size_t width = SimdTraits<T>::width;
+    };
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    struct SimdVec<std::complex<T>> {
+        using value_type = std::complex<T>;
+        using real_vec = SimdVec<T>;
+        static constexpr std::size_t width = real_vec::width;
+        real_vec re_{};
+        real_vec im_{};
+
+        SimdVec() noexcept = default;
+        KEISAN_FORCE_INLINE explicit SimdVec(value_type s) noexcept
+            : re_(s.real()), im_(s.imag()) {}
+        KEISAN_FORCE_INLINE SimdVec(real_vec re, real_vec im) noexcept
+            : re_(re), im_(im) {}
+
+        [[nodiscard]] static KEISAN_FORCE_INLINE constexpr std::size_t size() noexcept { return width; }
+
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loadu(const value_type* p) noexcept {
+            const T* raw = reinterpret_cast<const T*>(p);
+            alignas(alignof(real_vec)) T re_buf[width];
+            alignas(alignof(real_vec)) T im_buf[width];
+            for (std::size_t k = 0; k < width; ++k) {
+                re_buf[k] = raw[2 * k];
+                im_buf[k] = raw[2 * k + 1];
+            }
+            return SimdVec(real_vec::loada(re_buf), real_vec::loada(im_buf));
+        }
+
+        KEISAN_FORCE_INLINE void storeu(value_type* p) const noexcept {
+            T* raw = reinterpret_cast<T*>(p);
+            alignas(alignof(real_vec)) T re_buf[width];
+            alignas(alignof(real_vec)) T im_buf[width];
+            re_.storea(re_buf);
+            im_.storea(im_buf);
+            for (std::size_t k = 0; k < width; ++k) {
+                raw[2 * k] = re_buf[k];
+                raw[2 * k + 1] = im_buf[k];
+            }
+        }
+
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const value_type* p) noexcept {
+            return loadu(p);
+        }
+
+        KEISAN_FORCE_INLINE void storea(value_type* p) const noexcept {
+            storeu(p);
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE value_type operator[](std::size_t lane) const noexcept {
+            return value_type(re_[lane], im_[lane]);
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+() const noexcept { return *this; }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator-() const noexcept {
+            return SimdVec(-re_, -im_);
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+(const SimdVec& o) const noexcept {
+            return SimdVec(re_ + o.re_, im_ + o.im_);
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator-(const SimdVec& o) const noexcept {
+            return SimdVec(re_ - o.re_, im_ - o.im_);
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator*(const SimdVec& o) const noexcept {
+            return SimdVec(
+                re_ * o.re_ - im_ * o.im_,
+                re_ * o.im_ + im_ * o.re_
+            );
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator/(const SimdVec& o) const noexcept {
+            const real_vec denom = o.re_ * o.re_ + o.im_ * o.im_;
+            return SimdVec(
+                (re_ * o.re_ + im_ * o.im_) / denom,
+                (im_ * o.re_ - re_ * o.im_) / denom
+            );
+        }
+
+        KEISAN_FORCE_INLINE SimdVec& operator+=(const SimdVec& o) noexcept {
+            re_ += o.re_;
+            im_ += o.im_;
+            return *this;
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator-=(const SimdVec& o) noexcept {
+            re_ -= o.re_;
+            im_ -= o.im_;
+            return *this;
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator*=(const SimdVec& o) noexcept {
+            *this = (*this) * o;
+            return *this;
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator/=(const SimdVec& o) noexcept {
+            *this = (*this) / o;
+            return *this;
+        }
+    };
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<std::complex<T>> conj(const SimdVec<std::complex<T>>& a) noexcept {
+        return SimdVec<std::complex<T>>(a.re_, -a.im_);
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<std::complex<T>> conj_mul(
+        const SimdVec<std::complex<T>>& a,
+        const SimdVec<std::complex<T>>& b) noexcept {
+        return SimdVec<std::complex<T>>(
+            a.re_ * b.re_ + a.im_ * b.im_,
+            a.re_ * b.im_ - a.im_ * b.re_
+        );
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> mag2(const SimdVec<std::complex<T>>& a) noexcept {
+        return a.re_ * a.re_ + a.im_ * a.im_;
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<std::complex<T>> fma(
+        const SimdVec<std::complex<T>>& a,
+        const SimdVec<std::complex<T>>& b,
+        const SimdVec<std::complex<T>>& c) noexcept {
+        return SimdVec<std::complex<T>>(
+            fma(a.re_, b.re_, c.re_) - a.im_ * b.im_,
+            fma(a.re_, b.im_, c.im_) + a.im_ * b.re_
+        );
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE std::complex<T> reduce_add(const SimdVec<std::complex<T>>& a) noexcept {
+        return std::complex<T>(reduce_add(a.re_), reduce_add(a.im_));
+    }
+
+} // namespace keisan::simd
+
 namespace keisan {
 
     namespace detail {
@@ -218,6 +367,18 @@ namespace keisan {
         struct OpPos {
             template<typename T>
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr auto operator()(const T &x) const noexcept { return +x; }
+        };
+
+        struct OpConj {
+            template<typename T>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr auto operator()(const T &x) const noexcept {
+                if constexpr (is_complex_v<T> || Scalar<T>) {
+                    return conj_helper(x);
+                } else {
+                    using simd::conj;
+                    return conj(x);
+                }
+            }
         };
 
         struct OpAbs {
@@ -984,7 +1145,10 @@ namespace keisan {
 
         template<typename S, typename V>
         struct can_eval_simd<ScalarVal<S>, V>
-            : std::bool_constant<std::is_arithmetic_v<S> && !std::is_same_v<S, bool>> {};
+            : std::bool_constant<
+                (std::is_arithmetic_v<S> && !std::is_same_v<S, bool>) ||
+                (is_complex_v<typename V::value_type> && is_complex_v<S>)
+            > {};
 
         template<typename Op, typename V>
         consteval bool unary_op_supports_simd() noexcept {
@@ -2152,6 +2316,13 @@ namespace keisan {
     }
     template<typename Arg> requires detail::is_rvalue_std_array_v<Arg&&>
     auto abs(Arg&&) = delete;
+
+    template<VectorOperand Arg>
+    [[nodiscard]] constexpr auto conj(Arg&& arg) {
+        return detail::make_unary_expr(detail::OpConj{}, std::forward<Arg>(arg));
+    }
+    template<typename Arg> requires detail::is_rvalue_std_array_v<Arg&&>
+    auto conj(Arg&&) = delete;
 
     template<typename MulLhs, typename MulRhs, typename Addend>
         requires (VectorOperand<MulLhs> || Scalar<MulLhs>) &&

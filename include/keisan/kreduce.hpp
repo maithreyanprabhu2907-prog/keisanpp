@@ -35,8 +35,10 @@ namespace keisan {
         enum class ReduceExecMode {
             FAST,
             REPRODUCIBLE,
+            COMPENSATED,
             PARALLEL,
-            PARALLEL_REPRODUCIBLE
+            PARALLEL_REPRODUCIBLE,
+            PARALLEL_COMPENSATED
         };
 
         template<typename ResType>
@@ -122,7 +124,15 @@ namespace keisan {
             }
             template<typename V>
             V eval_simd(std::size_t i) const {
-                return lhs.template eval_simd<V>(i) * rhs.template eval_simd<V>(i);
+                if constexpr (ConjLhs) {
+                    if constexpr (is_complex_v<ResType>) {
+                        return simd::conj_mul(lhs.template eval_simd<V>(i), rhs.template eval_simd<V>(i));
+                    } else {
+                        return lhs.template eval_simd<V>(i) * rhs.template eval_simd<V>(i);
+                    }
+                } else {
+                    return lhs.template eval_simd<V>(i) * rhs.template eval_simd<V>(i);
+                }
             }
         };
 
@@ -131,9 +141,10 @@ namespace keisan {
             const OpT& op;
             static constexpr bool has_simd =
                 !is_complex_v<Val> &&
+                std::is_same_v<Val, ResType> &&
                 std::is_floating_point_v<Val> &&
-                can_all_eval_simd<Val, OpT>();
-            using simd_vec = simd::SimdVec<Val>;
+                can_all_eval_simd<ResType, OpT>();
+            using simd_vec = simd::SimdVec<ResType>;
             ResType eval(std::size_t i) const {
                 return abs_as_res<ResType, Val>(op[i]);
             }
@@ -147,16 +158,29 @@ namespace keisan {
         struct Mag2Transform {
             const OpT& op;
             static constexpr bool has_simd =
-                !is_complex_v<Val> &&
-                can_all_eval_simd<ResType, OpT>();
+                std::is_same_v<typename real_of<Val>::type, ResType> &&
+                can_all_eval_simd<Val, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
             constexpr ResType eval(std::size_t i) const {
-                return static_cast<ResType>(mag2(op[i]));
+                if constexpr (is_complex_v<Val>) {
+                    const auto v = op[i];
+                    const ResType re = static_cast<ResType>(v.real());
+                    const ResType im = static_cast<ResType>(v.imag());
+                    return re * re + im * im;
+                } else {
+                    const ResType v = static_cast<ResType>(op[i]);
+                    return v * v;
+                }
             }
             template<typename V>
             V eval_simd(std::size_t i) const {
-                const V v = op.template eval_simd<V>(i);
-                return v * v;
+                if constexpr (is_complex_v<Val>) {
+                    using CV = simd::SimdVec<Val>;
+                    return simd::mag2(op.template eval_simd<CV>(i));
+                } else {
+                    const V v = op.template eval_simd<V>(i);
+                    return v * v;
+                }
             }
         };
 
@@ -166,7 +190,9 @@ namespace keisan {
             ResType scale;
             ResType inv_scale;
             bool use_div;
-            static constexpr bool has_simd = false;
+            static constexpr bool has_simd =
+                std::is_same_v<typename real_of<Val>::type, ResType> &&
+                can_all_eval_simd<Val, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
             ResType eval(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
@@ -180,6 +206,20 @@ namespace keisan {
                     const ResType v = use_div ? (static_cast<ResType>(op[i]) / scale)
                                               : (static_cast<ResType>(op[i]) * inv_scale);
                     return v * v;
+                }
+            }
+            template<typename V>
+            V eval_simd(std::size_t i) const {
+                if constexpr (is_complex_v<Val>) {
+                    using CV = simd::SimdVec<Val>;
+                    const CV cv = op.template eval_simd<CV>(i);
+                    const V sr = use_div ? (cv.re_ / V(scale)) : (cv.re_ * V(inv_scale));
+                    const V si = use_div ? (cv.im_ / V(scale)) : (cv.im_ * V(inv_scale));
+                    return sr * sr + si * si;
+                } else {
+                    const V v = op.template eval_simd<V>(i);
+                    const V sv = use_div ? (v / V(scale)) : (v * V(inv_scale));
+                    return sv * sv;
                 }
             }
         };
@@ -278,6 +318,61 @@ namespace keisan {
             }
 #endif
             return pairwise_tree_blocks_op<ResType, CombineOp>(block_fn, 0, num_blocks);
+        }
+
+        // Neumaier compensated summation accumulator (zero-malloc, precise-FP guarded)
+        template<typename ResType>
+        struct NeumaierAcc {
+            ResType sum{0};
+            ResType comp{0};
+
+            constexpr void add(ResType x) noexcept {
+                if constexpr (std::is_floating_point_v<ResType>) {
+                    const ResType t = sum + x;
+                    bool finite_t = true;
+                    if (!std::is_constant_evaluated()) {
+                        finite_t = std::isfinite(t);
+                    }
+                    if (finite_t) {
+                        const ResType abs_sum = sum < ResType{0} ? -sum : sum;
+                        const ResType abs_x = x < ResType{0} ? -x : x;
+                        if (abs_sum >= abs_x) {
+                            comp += (sum - t) + x;
+                        } else {
+                            comp += (x - t) + sum;
+                        }
+                    }
+                    sum = t;
+                } else if constexpr (is_complex_v<ResType>) {
+                    using RealT = typename real_of<ResType>::type;
+                    NeumaierAcc<RealT> re_acc{sum.real(), comp.real()};
+                    NeumaierAcc<RealT> im_acc{sum.imag(), comp.imag()};
+                    re_acc.add(x.real());
+                    im_acc.add(x.imag());
+                    sum = ResType{re_acc.sum, im_acc.sum};
+                    comp = ResType{re_acc.comp, im_acc.comp};
+                } else {
+                    sum = sum + x;
+                }
+            }
+
+            constexpr void merge(const NeumaierAcc& other) noexcept {
+                add(other.sum);
+                add(other.comp);
+            }
+
+            [[nodiscard]] constexpr ResType result() const noexcept {
+                return sum + comp;
+            }
+        };
+
+        template<typename ResType, typename Transform>
+        constexpr NeumaierAcc<ResType> neumaier_reduce_range(const Transform& fn, std::size_t start, std::size_t end) {
+            NeumaierAcc<ResType> acc;
+            for (std::size_t i = start; i < end; ++i) {
+                acc.add(fn.eval(i));
+            }
+            return acc;
         }
     } // namespace detail
 
@@ -378,11 +473,54 @@ namespace keisan {
         }
 #endif
 
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+        template<typename ResType, typename Transform>
+        KEISAN_NOINLINE inline ResType reduce_parallel_compensated_omp(std::size_t n, const Transform& fn) {
+            constexpr int MAX_OMP_THREADS = 128;
+            struct alignas(64) PaddedAcc {
+                NeumaierAcc<ResType> value{};
+            };
+            alignas(64) PaddedAcc partial_accs[MAX_OMP_THREADS];
+
+            const int max_t = omp_get_max_threads();
+            const int target_threads = (max_t < MAX_OMP_THREADS) ? max_t : MAX_OMP_THREADS;
+            int actual_threads = 1;
+            #pragma omp parallel num_threads(target_threads)
+            {
+                const int tid = omp_get_thread_num();
+                const int nthreads = omp_get_num_threads();
+                if (tid == 0) {
+                    actual_threads = nthreads;
+                }
+                if (tid < MAX_OMP_THREADS) {
+                    const std::size_t chunk = (n + static_cast<std::size_t>(nthreads) - 1) / static_cast<std::size_t>(nthreads);
+                    const std::size_t start = static_cast<std::size_t>(tid) * chunk;
+                    const std::size_t end = (start + chunk < n) ? (start + chunk) : n;
+                    if (start < end) {
+                        partial_accs[tid].value = neumaier_reduce_range<ResType>(fn, start, end);
+                    }
+                }
+            }
+
+            if (actual_threads > MAX_OMP_THREADS) actual_threads = MAX_OMP_THREADS;
+            NeumaierAcc<ResType> total;
+            for (int t = 0; t < actual_threads; ++t) {
+                total.merge(partial_accs[t].value);
+            }
+            return total.result();
+        }
+#endif
+
         template<typename ResType, typename CombineOp, typename Transform>
         [[nodiscard]] constexpr ResType reduce_engine(std::size_t n, const Transform& fn, ReduceExecMode mode) {
             if (n == 0) return CombineOp::identity();
             if (mode == ReduceExecMode::REPRODUCIBLE) {
                 return reduce_reproducible_impl<false, ResType, CombineOp>(n, fn);
+            }
+            if constexpr (std::is_same_v<CombineOp, ReduceAdd<ResType>>) {
+                if (mode == ReduceExecMode::COMPENSATED) {
+                    return neumaier_reduce_range<ResType>(fn, 0, n).result();
+                }
             }
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
             if (!std::is_constant_evaluated()) {
@@ -391,6 +529,14 @@ namespace keisan {
                         return reduce_reproducible_impl<false, ResType, CombineOp>(n, fn);
                     }
                     return reduce_reproducible_impl<true, ResType, CombineOp>(n, fn);
+                }
+                if constexpr (std::is_same_v<CombineOp, ReduceAdd<ResType>>) {
+                    if (mode == ReduceExecMode::PARALLEL_COMPENSATED) {
+                        if (n < 131072) {
+                            return neumaier_reduce_range<ResType>(fn, 0, n).result();
+                        }
+                        return reduce_parallel_compensated_omp<ResType>(n, fn);
+                    }
                 }
                 if (mode == ReduceExecMode::PARALLEL && n >= 131072) {
                     return reduce_parallel_omp<ResType, CombineOp>(n, fn);
@@ -403,20 +549,24 @@ namespace keisan {
 
     enum class ReductionPolicy {
         FAST,
-        REPRODUCIBLE
+        REPRODUCIBLE,
+        COMPENSATED
     };
 
     namespace detail {
         constexpr ReduceExecMode exec_mode_for(ReductionPolicy policy, bool parallel) noexcept {
             if (parallel) {
-                return (policy == ReductionPolicy::REPRODUCIBLE)
-                    ? ReduceExecMode::PARALLEL_REPRODUCIBLE
-                    : ReduceExecMode::PARALLEL;
+                if (policy == ReductionPolicy::REPRODUCIBLE) return ReduceExecMode::PARALLEL_REPRODUCIBLE;
+                if (policy == ReductionPolicy::COMPENSATED) return ReduceExecMode::PARALLEL_COMPENSATED;
+                return ReduceExecMode::PARALLEL;
             }
-            return (policy == ReductionPolicy::REPRODUCIBLE)
-                ? ReduceExecMode::REPRODUCIBLE
-                : ReduceExecMode::FAST;
+            if (policy == ReductionPolicy::REPRODUCIBLE) return ReduceExecMode::REPRODUCIBLE;
+            if (policy == ReductionPolicy::COMPENSATED) return ReduceExecMode::COMPENSATED;
+            return ReduceExecMode::FAST;
         }
+
+        template<typename AccT, typename DefaultT>
+        using select_acc_t = std::conditional_t<std::is_void_v<AccT>, DefaultT, AccT>;
     } // namespace detail
 
     // sum_reproducible: Blocked tree reduction guaranteeing bit-identical results across thread counts and bounded FP32 error
@@ -480,58 +630,74 @@ namespace keisan {
         return total;
     }
 
-    // sum: reduction with portable SIMD and dual-accumulator dependency breaking
-    template<VectorOperand OperandT>
+    // sum: reduction with portable SIMD, dual-accumulator dependency breaking, and optional AccT
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] constexpr auto sum(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         decltype(auto) op = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op)>;
-        using value_type = std::remove_const_t<typename OpT::value_type>;
-        return detail::reduce_engine<value_type, detail::ReduceAdd<value_type>>(
+        using DefaultT = std::remove_const_t<typename OpT::value_type>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
+        return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             op.size(),
-            detail::SumTransform<OpT, value_type>{op},
+            detail::SumTransform<OpT, ResType>{op},
             detail::exec_mode_for(policy, false));
     }
 
-    // dot: dot product with portable SIMD and dual-accumulator dependency breaking
-    template<VectorOperand Lhs, VectorOperand Rhs>
+    // sum_compensated: Neumaier-compensated summation with optional explicit accumulator type
+    template<typename AccT = void, VectorOperand OperandT>
+    [[nodiscard]] constexpr auto sum_compensated(const OperandT& expr) {
+        return sum<AccT>(expr, ReductionPolicy::COMPENSATED);
+    }
+
+    // dot: dot product with portable SIMD, dual-accumulator dependency breaking, and optional AccT
+    template<typename AccT = void, VectorOperand Lhs, VectorOperand Rhs>
     [[nodiscard]] constexpr auto dot(const Lhs& lhs, const Rhs& rhs, ReductionPolicy policy = ReductionPolicy::FAST) {
         KEISAN_CHECK_SIZE_EQ(lhs.size(), rhs.size(), "keisan: vector size mismatch in dot product");
         decltype(auto) lhs_op = detail::as_operand_ref(lhs);
         decltype(auto) rhs_op = detail::as_operand_ref(rhs);
         using LhsOpT = std::remove_cvref_t<decltype(lhs_op)>;
         using RhsOpT = std::remove_cvref_t<decltype(rhs_op)>;
-        using ResType = std::common_type_t<
+        using DefaultT = std::common_type_t<
             std::remove_const_t<typename LhsOpT::value_type>,
             std::remove_const_t<typename RhsOpT::value_type>
         >;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             lhs.size(),
             detail::DotTransform<LhsOpT, RhsOpT, ResType, false>{lhs_op, rhs_op},
             detail::exec_mode_for(policy, false));
     }
 
-    // norm_l2_squared: squared L2 norm (single-pass, zero redundant evaluation)
-    template<VectorOperand OperandT>
+    // dot_compensated: Neumaier-compensated inner product with optional explicit accumulator type
+    template<typename AccT = void, VectorOperand Lhs, VectorOperand Rhs>
+    [[nodiscard]] constexpr auto dot_compensated(const Lhs& lhs, const Rhs& rhs) {
+        return dot<AccT>(lhs, rhs, ReductionPolicy::COMPENSATED);
+    }
+
+    // norm_l2_squared: squared L2 norm (single-pass, zero redundant evaluation, optional AccT)
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] constexpr auto norm_l2_squared(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         decltype(auto) op = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op)>;
         using Val = std::remove_const_t<typename OpT::value_type>;
         using RealVal = typename real_of<Val>::type;
-        using ResType = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using DefaultT = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             op.size(),
             detail::Mag2Transform<OpT, Val, ResType>{op},
             detail::exec_mode_for(policy, false));
     }
 
-    // norm_l2: Euclidean L2 norm (scaled to avoid overflow/underflow)
-    template<VectorOperand OperandT>
+    // norm_l2: Euclidean L2 norm (scaled to avoid overflow/underflow, optional AccT)
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] inline auto norm_l2(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         decltype(auto) op_ref = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op_ref)>;
         using Val = std::remove_const_t<typename OpT::value_type>;
         using RealVal = typename real_of<Val>::type;
-        using ResType = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using DefaultT = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         const std::size_t n = op_ref.size();
         if (n == 0) { return ResType{0}; }
         if constexpr (detail::is_complex_v<Val>) {
@@ -563,35 +729,44 @@ namespace keisan {
                 return scale;
             }
             const ResType inv_scale = ResType{1} / scale;
-            if (!std::isfinite(inv_scale)) {
-                return scale * std::sqrt(static_cast<ResType>(norm_l2_squared(expr / scale, policy)));
-            }
-            return scale * std::sqrt(static_cast<ResType>(norm_l2_squared(expr * inv_scale, policy)));
+            const bool use_div = !std::isfinite(inv_scale);
+            const ResType sum_sq = detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
+                n,
+                detail::ScaledMag2Transform<OpT, Val, ResType>{op_ref, scale, inv_scale, use_div},
+                detail::exec_mode_for(policy, false));
+            return scale * std::sqrt(sum_sq);
         }
     }
 
     // norm: alias for norm_l2
-    template<VectorOperand OperandT>
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] inline auto norm(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
-        return norm_l2(expr, policy);
+        return norm_l2<AccT>(expr, policy);
     }
 
-    // dot_conj: conjugate inner product for complex vectors (std::conj on lhs)
-    template<VectorOperand Lhs, VectorOperand Rhs>
+    // dot_conj: conjugate inner product for complex vectors (std::conj on lhs, optional AccT)
+    template<typename AccT = void, VectorOperand Lhs, VectorOperand Rhs>
     [[nodiscard]] constexpr auto dot_conj(const Lhs& lhs, const Rhs& rhs, ReductionPolicy policy = ReductionPolicy::FAST) {
         KEISAN_CHECK_SIZE_EQ(lhs.size(), rhs.size(), "keisan: vector size mismatch in dot_conj");
         decltype(auto) lhs_op = detail::as_operand_ref(lhs);
         decltype(auto) rhs_op = detail::as_operand_ref(rhs);
         using LhsOpT = std::remove_cvref_t<decltype(lhs_op)>;
         using RhsOpT = std::remove_cvref_t<decltype(rhs_op)>;
-        using ResType = std::common_type_t<
+        using DefaultT = std::common_type_t<
             std::remove_const_t<typename LhsOpT::value_type>,
             std::remove_const_t<typename RhsOpT::value_type>
         >;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             lhs.size(),
             detail::DotTransform<LhsOpT, RhsOpT, ResType, true>{lhs_op, rhs_op},
             detail::exec_mode_for(policy, false));
+    }
+
+    // dot_conj_compensated: Neumaier-compensated conjugate inner product
+    template<typename AccT = void, VectorOperand Lhs, VectorOperand Rhs>
+    [[nodiscard]] constexpr auto dot_conj_compensated(const Lhs& lhs, const Rhs& rhs) {
+        return dot_conj<AccT>(lhs, rhs, ReductionPolicy::COMPENSATED);
     }
 
     inline namespace ops {
@@ -727,13 +902,14 @@ namespace keisan {
             detail::ReduceExecMode::FAST);
     }
 
-    template<VectorOperand OperandT>
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] inline auto norm_l1(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         decltype(auto) op = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op)>;
         using Val = std::remove_const_t<typename OpT::value_type>;
         using RealVal = typename real_of<Val>::type;
-        using ResType = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using DefaultT = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             op.size(),
             detail::AbsTransform<OpT, Val, ResType>{op},
@@ -844,31 +1020,33 @@ namespace keisan {
         assign_into(p, n, src);
     }
 
-    template<VectorOperand Lhs, VectorOperand Rhs>
+    template<typename AccT = void, VectorOperand Lhs, VectorOperand Rhs>
     [[nodiscard]] inline auto dot_parallel(const Lhs& lhs, const Rhs& rhs, ReductionPolicy policy = ReductionPolicy::FAST) {
         KEISAN_CHECK_SIZE_EQ(lhs.size(), rhs.size(), "keisan: vector size mismatch in dot_parallel");
         decltype(auto) lhs_op = detail::as_operand_ref(lhs);
         decltype(auto) rhs_op = detail::as_operand_ref(rhs);
         using LhsOpT = std::remove_cvref_t<decltype(lhs_op)>;
         using RhsOpT = std::remove_cvref_t<decltype(rhs_op)>;
-        using ResType = std::common_type_t<
+        using DefaultT = std::common_type_t<
             std::remove_const_t<typename LhsOpT::value_type>,
             std::remove_const_t<typename RhsOpT::value_type>
         >;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             lhs.size(),
             detail::DotTransform<LhsOpT, RhsOpT, ResType, false>{lhs_op, rhs_op},
             detail::exec_mode_for(policy, true));
     }
 
-    template<VectorOperand OperandT>
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] inline auto sum_parallel(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         decltype(auto) op = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op)>;
-        using value_type = std::remove_const_t<typename OpT::value_type>;
-        return detail::reduce_engine<value_type, detail::ReduceAdd<value_type>>(
+        using DefaultT = std::remove_const_t<typename OpT::value_type>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
+        return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             op.size(),
-            detail::SumTransform<OpT, value_type>{op},
+            detail::SumTransform<OpT, ResType>{op},
             detail::exec_mode_for(policy, true));
     }
 
@@ -885,18 +1063,19 @@ namespace keisan {
             detail::ReduceExecMode::PARALLEL);
     }
 
-    template<VectorOperand OperandT>
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] inline auto norm_l2_parallel(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         const std::size_t n = expr.size();
         if (n < 131072) {
-            return norm_l2(expr, policy);
+            return norm_l2<AccT>(expr, policy);
         }
         decltype(auto) op = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op)>;
         using Val = std::remove_const_t<typename OpT::value_type>;
         using RealVal = typename real_of<Val>::type;
-        using ResType = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
-        const ResType scale = norm_inf_parallel(expr);
+        using DefaultT = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
+        const ResType scale = static_cast<ResType>(norm_inf_parallel(expr));
         if (scale == ResType{0} || !std::isfinite(scale)) {
             return scale;
         }
@@ -909,13 +1088,14 @@ namespace keisan {
         return scale * std::sqrt(sum_sq);
     }
 
-    template<VectorOperand OperandT>
+    template<typename AccT = void, VectorOperand OperandT>
     [[nodiscard]] inline auto norm_l1_parallel(const OperandT& expr, ReductionPolicy policy = ReductionPolicy::FAST) {
         decltype(auto) op = detail::as_operand_ref(expr);
         using OpT = std::remove_cvref_t<decltype(op)>;
         using Val = std::remove_const_t<typename OpT::value_type>;
         using RealVal = typename real_of<Val>::type;
-        using ResType = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using DefaultT = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
+        using ResType = detail::select_acc_t<AccT, DefaultT>;
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             op.size(),
             detail::AbsTransform<OpT, Val, ResType>{op},
