@@ -9,15 +9,15 @@
   <a href="https://github.com/maithreyanprabhu2907-prog/keisanpp/actions/workflows/ci.yml"><img src="https://github.com/maithreyanprabhu2907-prog/keisanpp/actions/workflows/ci.yml/badge.svg" alt="C++26 GCC 16 CI" /></a>
 </p>
 
-**A zero-allocation, header-only C++26 vector & Discontinuous Galerkin (DG) math library** powered by portable `std::simd`, OpenMP, and SYCL-compatible expression templates.
+**A zero-allocation, header-only C++20 vector, tensor, & sparse linear algebra library** powered by portable `std::simd` (C++26) / SIMD fallbacks, OpenMP, and SYCL-compatible expression templates.
 
 ![keisan++ Architecture](docs/architecture.svg)
 
 ---
 
-## 30-Second Quickstart (C++26 / GCC 16+)
+## 30-Second Quickstart (C++20+)
 
-`keisan++` is a single header: [include/keisan/keisan.hpp](include/keisan/keisan.hpp).
+`keisan++` umbrella entry header: [include/keisan/keisan.hpp](include/keisan/keisan.hpp) (includes [kcore.hpp](include/keisan/kcore.hpp), [kmem.hpp](include/keisan/kmem.hpp), [ksimd.hpp](include/keisan/ksimd.hpp), [kreduce.hpp](include/keisan/kreduce.hpp), [ktensor.hpp](include/keisan/ktensor.hpp), [views.hpp](include/keisan/views.hpp), and [sparse.hpp](include/keisan/sparse.hpp)).
 
 ```cpp
 #include <keisan/keisan.hpp>
@@ -29,8 +29,8 @@ int main() {
     keisan::aligned_vector<double> u(1024, 1.0), f(1024, 2.0), out(1024);
     keisan::assign(out, keisan::fma(0.5, f, u)); // single fused SIMD loop, 0 allocations
 
-    double energy = keisan::dot(out, out);         // portable std::simd FMA reduction
-    double repro  = keisan::sum_repro(out);        // bit-identical pairwise tree sum
+    double energy = keisan::dot(out, out);              // portable SIMD/FMA reduction
+    double repro  = keisan::sum_reproducible(out);      // bit-identical pairwise tree sum
     std::cout << "energy=" << energy << " repro=" << repro << "\n";
 }
 ```
@@ -44,30 +44,44 @@ ctest --test-dir build --output-on-failure
 ./build/regression_bench --quick
 ```
 
-> **Compiler requirement**: C++26 with `<simd>` (GCC 16+ recommended). Pass `-DKEISAN_NO_INTRINSICS` to compile pure portable scalar loops without `<simd>`. CI builds and runs CTest on all configurations, and builds and runs all five `examples/` (`01_fused_expressions`..`05_repro_openmp`) on Release builds.
+> **Compiler requirement**: C++20 baseline (optional C++23 `std::mdspan` interop and C++26 `<simd>` acceleration on GCC 16+). Pass `-DKEISAN_NO_INTRINSICS` to compile pure portable scalar loops without `<simd>`. CI builds and runs CTest on all configurations, and builds and runs all five `examples/` (`01_fused_expressions`..`05_repro_openmp`) on Release builds.
 
 ---
 
-## Documentation Map
+## Documentation Wiki
 
-| Document | What it covers |
+Start at the **[Wiki Home](docs/Home.md)** or jump straight to a page:
+
+| Page | Covers |
 |---|---|
-| **[CMake Setup Guide](docs/cmake_setup.md)** | `FetchContent`, `add_subdirectory`, `find_package`, OpenMP, SIMD flags, and feature macros |
-| **[API Cheatsheet](docs/cheatsheet.md)** | 1-page, color-grouped reference of every public function, type, concept, and macro |
-| **[Detailed API & Design Reference](docs/api_reference.md)** | Per-public-function reference + architectural rationale, complexity, and invariants |
-| **[Architectural Design Guide](docs/architecture.md)** | Deep dive into the 4-layer design, `VecRef` / `std::simd` lowering, aliasing, and zero-malloc patterns |
-| **[Benchmarks & Roofline](docs/benchmarks.md)** | `regression_bench` methodology and measured GCC 16 AVX2+FMA throughput numbers |
-| **[Runnable Examples](examples/)** | Self-contained 30-line programs covering expressions, `WorkspaceArena`, sum-factorization, `solve_nxn_batched`, and `REPRO` reductions |
+| **[Wiki Home](docs/Home.md)** | 15-second overview, architecture diagram, and module map |
+| **[Setup & CMake](docs/Setup.md)** | `FetchContent`, `add_subdirectory`, `find_package`, OpenMP, AVX2 flags |
+| **[API Cheatsheet](docs/Cheatsheet.md)** | 1-page raylib-style reference of every function and type |
+| **[Curated Examples](docs/Examples.md)** | Copy-pasteable recipes + [runnable programs](examples/) |
+| **[🟦 `kcore`](docs/kcore.md)** | Vector math (`+`, `-`, `*`, `/`, `fma`, `clamp`, `sin`) and assignment |
+| **[🟩 `kmem`](docs/kmem.md)** | `aligned_vector`, `StridedSpan`, `MatrixView`, `TensorView3D`, and `WorkspaceArena` |
+| **[🟨 `kreduce`](docs/kreduce.md)** | Fast or bit-identical `sum`, `dot`, `dot_conj`, `norm_l2`, `reduce_min`, `reduce_max` |
+| **[🟧 `ktensor`](docs/ktensor.md)** | `matvec*`, 3D `contract_axis*`, batched $N\times N$ solvers, CSR `spmv`/CG/GMRES, `gather`/`scatter_add` |
+| **[🟪 `ksimd`](docs/ksimd.md)** | C++20 concepts and `KEISAN_*` build macros |
+| **[Benchmarks](docs/Benchmarks.md)** | `regression_bench` throughput numbers and how to run it |
+| **[Examples](examples/)** | 5 short runnable programs (`01_fused_expressions` .. `05_repro_openmp`) |
 
 ---
 
 ## Repository Layout
 
 ```text
-include/keisan/keisan.hpp          Single-header C++26 library
+include/keisan/keisan.hpp          Umbrella header-only C++20 library (includes all modules below)
+include/keisan/kcore.hpp           Expression templates, AST nodes, assign*, elementwise math
+include/keisan/kmem.hpp            aligned_vector, WorkspaceArena, StridedSpan
+include/keisan/ksimd.hpp           Portable SIMD backend traits (C++20 AVX2/NEON + C++26 std::simd)
+include/keisan/kreduce.hpp         ReductionPolicy (FAST / REPRODUCIBLE), sum/dot/norm_*/reduce_*
+include/keisan/ktensor.hpp         matvec*, contract_axis*, batched NxN solvers, gather/scatter_add
+include/keisan/views.hpp           Non-owning MatrixView, TensorView3D, and std::mdspan interop
+include/keisan/sparse.hpp          Zero-malloc CsrMatrix/CsrMatrixView, JacobiPreconditioner, spmv, cg_solve, gmres_solve
 examples/                          Runnable micro-examples (01..05)
 tests/                             CTest suite (vector_math_test, audit_math, edge_cases_test, no_intrinsics_test)
 benchmarks/                        regression_bench, benchmark, opt_compare
-docs/                              architecture.svg, cmake_setup.md, cheatsheet.md, api_reference.md, architecture.md, benchmarks.md
-CMakeLists.txt                     C++26 build, CTest targets, and install/export rules
+docs/                              In-repo Git Wiki (Home, Setup, Cheatsheet, kcore..ksimd, Benchmarks)
+CMakeLists.txt                     C++20 build, CTest targets, and install/export rules
 ```

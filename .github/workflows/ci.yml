@@ -18,41 +18,71 @@ jobs:
       matrix:
         include:
           # Linux GCC 16 (C++26)
-          - name: "Linux GCC 16 Release (AVX2+FMA)"
+          - name: "Linux GCC 16 Release (C++26, AVX2+FMA)"
             os: ubuntu-latest
             cxx: g++-16
+            cxx_std: "26"
             build_type: Release
             cxx_flags: "-mavx2 -mfma"
-          - name: "Linux GCC 16 Release (Default)"
+          - name: "Linux GCC 16 Release (C++26, Default)"
             os: ubuntu-latest
             cxx: g++-16
+            cxx_std: "26"
             build_type: Release
             cxx_flags: ""
-          - name: "Linux GCC 16 Debug (-O0)"
+          - name: "Linux GCC 16 Debug (C++26, -O0)"
             os: ubuntu-latest
             cxx: g++-16
+            cxx_std: "26"
             build_type: Debug
             cxx_flags: "-O0"
 
-          # Linux GCC 16 Sanitizers (ASan + UBSan)
+          # Linux GCC 16 (C++20 default)
+          - name: "Linux GCC 16 Release (C++20, AVX2+FMA)"
+            os: ubuntu-latest
+            cxx: g++-16
+            cxx_std: "20"
+            build_type: Release
+            cxx_flags: ""
+            enable_avx2: "ON"
+
+          # Linux GCC 16 Sanitizers (ASan + UBSan, TSan)
           - name: "Linux GCC 16 ASan+UBSan"
             os: ubuntu-latest
             cxx: g++-16
+            cxx_std: "26"
             build_type: Debug
             cxx_flags: "-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -mavx2 -mfma"
             build_benchmarks: "OFF"
+          - name: "Linux GCC 16 TSan (OpenMP)"
+            os: ubuntu-latest
+            cxx: g++-16
+            cxx_std: "20"
+            build_type: Debug
+            cxx_flags: "-O1 -g -fno-omit-frame-pointer -fsanitize=thread"
+            build_benchmarks: "OFF"
+            omp_num_threads: "4"
 
-          # Linux Clang (C++26)
-          - name: "Linux Clang Release (AVX2+FMA)"
+          # Linux Clang (C++26 & C++20)
+          - name: "Linux Clang Release (C++26, AVX2+FMA)"
             os: ubuntu-latest
             cxx: clang++
+            cxx_std: "26"
             build_type: Release
             cxx_flags: "-mavx2 -mfma"
-          - name: "Linux Clang Release (Default)"
+          - name: "Linux Clang Release (C++26, Default)"
             os: ubuntu-latest
             cxx: clang++
+            cxx_std: "26"
             build_type: Release
             cxx_flags: ""
+          - name: "Linux Clang Release (C++20, AVX2+FMA)"
+            os: ubuntu-latest
+            cxx: clang++
+            cxx_std: "20"
+            build_type: Release
+            cxx_flags: ""
+            enable_avx2: "ON"
 
     steps:
       - uses: actions/checkout@v4
@@ -66,13 +96,11 @@ jobs:
             sudo apt-get install -y g++-16
           fi
 
-      - name: Ensure Clang is available
+      - name: Ensure Clang and OpenMP are available
         if: matrix.cxx == 'clang++'
         run: |
-          if ! command -v clang++ >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y clang
-          fi
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
 
       - name: Configure CMake
         run: |
@@ -89,11 +117,16 @@ jobs:
           else
             EXAMPLES_OPT="OFF"
           fi
+          AVX2_OPT="${{ matrix.enable_avx2 }}"
+          if [ -z "$AVX2_OPT" ]; then
+            AVX2_OPT="OFF"
+          fi
           cmake -B build -S . \
             -DCMAKE_CXX_COMPILER="${{ matrix.cxx }}" \
-            -DCMAKE_CXX_STANDARD=26 \
+            -DCMAKE_CXX_STANDARD="${{ matrix.cxx_std }}" \
             -DCMAKE_BUILD_TYPE="${{ matrix.build_type }}" \
             -DCMAKE_CXX_FLAGS="${{ matrix.cxx_flags }}" \
+            -DKEISAN_ENABLE_AVX2="$AVX2_OPT" \
             -DKEISAN_BUILD_TESTS=ON \
             -DKEISAN_BUILD_BENCHMARKS="$BENCH_OPT" \
             -DKEISAN_BUILD_EXAMPLES="$EXAMPLES_OPT"
@@ -102,6 +135,8 @@ jobs:
         run: cmake --build build --config ${{ matrix.build_type }}
 
       - name: Run Tests
+        env:
+          OMP_NUM_THREADS: ${{ matrix.omp_num_threads || '2' }}
         run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
       - name: Run Examples
@@ -114,7 +149,7 @@ jobs:
           ./build/05_repro_openmp
 
       - name: Run Regression Benchmark Smoke Check
-        if: matrix.build_type == 'Release' && contains(matrix.cxx_flags, 'mavx2')
+        if: matrix.build_type == 'Release' && (contains(matrix.cxx_flags, 'mavx2') || matrix.enable_avx2 == 'ON')
         run: ./build/regression_bench --quick
 
   edge-cases-matrix:
@@ -135,10 +170,22 @@ jobs:
             os: ubuntu-latest
             cxx: g++-16
             cxx_flags: "-DKEISAN_NO_INTRINSICS"
-          - name: "Edge Cases GCC 16 (KEISAN_NO_EXCEPTIONS)"
+          - name: "Edge Cases GCC 16 (KEISAN_NO_CHECKS)"
             os: ubuntu-latest
             cxx: g++-16
-            cxx_flags: "-DKEISAN_NO_EXCEPTIONS"
+            cxx_flags: "-DKEISAN_NO_CHECKS"
+          - name: "Edge Cases GCC 16 (KEISAN_NO_EXCEPTIONS -fno-exceptions)"
+            os: ubuntu-latest
+            cxx: g++-16
+            cxx_flags: "-DKEISAN_NO_EXCEPTIONS -fno-exceptions"
+          - name: "Edge Cases GCC 16 (KEISAN_NO_EXCEPTIONS + KEISAN_NO_CHECKS)"
+            os: ubuntu-latest
+            cxx: g++-16
+            cxx_flags: "-DKEISAN_NO_EXCEPTIONS -DKEISAN_NO_CHECKS -fno-exceptions"
+          - name: "Edge Cases GCC 16 (Scalar Fallback: NO_STD_SIMD + NO_INTRINSICS)"
+            os: ubuntu-latest
+            cxx: g++-16
+            cxx_flags: "-DKEISAN_NO_STD_SIMD -DKEISAN_NO_INTRINSICS"
           - name: "Edge Cases Clang (KEISAN_STRICT_ZERO_MALLOC)"
             os: ubuntu-latest
             cxx: clang++
@@ -147,10 +194,22 @@ jobs:
             os: ubuntu-latest
             cxx: clang++
             cxx_flags: "-DKEISAN_NO_INTRINSICS"
+          - name: "Edge Cases Clang (KEISAN_NO_CHECKS)"
+            os: ubuntu-latest
+            cxx: clang++
+            cxx_flags: "-DKEISAN_NO_CHECKS"
           - name: "Edge Cases Clang (KEISAN_NO_EXCEPTIONS -fno-exceptions)"
             os: ubuntu-latest
             cxx: clang++
             cxx_flags: "-DKEISAN_NO_EXCEPTIONS -fno-exceptions"
+          - name: "Edge Cases Clang (KEISAN_NO_EXCEPTIONS + KEISAN_NO_CHECKS)"
+            os: ubuntu-latest
+            cxx: clang++
+            cxx_flags: "-DKEISAN_NO_EXCEPTIONS -DKEISAN_NO_CHECKS -fno-exceptions"
+          - name: "Edge Cases Clang (Scalar Fallback: NO_STD_SIMD + NO_INTRINSICS)"
+            os: ubuntu-latest
+            cxx: clang++
+            cxx_flags: "-DKEISAN_NO_STD_SIMD -DKEISAN_NO_INTRINSICS"
 
     steps:
       - uses: actions/checkout@v4
@@ -164,13 +223,11 @@ jobs:
             sudo apt-get install -y g++-16
           fi
 
-      - name: Ensure Clang is available
+      - name: Ensure Clang and OpenMP are available
         if: matrix.cxx == 'clang++'
         run: |
-          if ! command -v clang++ >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y clang
-          fi
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
 
       - name: Configure CMake
         run: |
@@ -183,8 +240,53 @@ jobs:
             -DKEISAN_BUILD_BENCHMARKS=OFF \
             -DKEISAN_BUILD_EXAMPLES=OFF
 
-      - name: Build edge_cases_test
-        run: cmake --build build --config Release --target edge_cases_test
+      - name: Build Tests (Strict Zero Malloc compatible subset)
+        if: contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')
+        run: cmake --build build --config Release --target vector_math_test edge_cases_test no_intrinsics_test
 
-      - name: Run edge_cases_test
-        run: ctest --test-dir build -C Release -R '^edge_cases_test$' --output-on-failure
+      - name: Run Tests (Strict Zero Malloc compatible subset)
+        if: contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')
+        run: ctest --test-dir build -C Release -E '^audit_math$' --output-on-failure
+
+      - name: Build All Tests
+        if: "!contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')"
+        run: cmake --build build --config Release
+
+      - name: Run All Tests
+        if: "!contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')"
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  windows-msvc:
+    name: "Windows MSVC Release (C++20, AVX2)"
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -S . \
+            -DCMAKE_CXX_STANDARD=20 \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=ON \
+            -DKEISAN_BUILD_EXAMPLES=ON
+
+      - name: Build Targets
+        run: cmake --build build --config Release
+
+      - name: Run Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Run Examples
+        run: |
+          ./build/Release/01_fused_expressions.exe
+          ./build/Release/02_zero_malloc_rk.exe
+          ./build/Release/03_sum_factorization.exe
+          ./build/Release/04_batched_imex.exe
+          ./build/Release/05_repro_openmp.exe
+
+      - name: Run Regression Benchmark Smoke Check
+        run: ./build/Release/regression_bench.exe --quick

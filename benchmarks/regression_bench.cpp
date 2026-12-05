@@ -31,8 +31,12 @@ namespace {
 
 bool g_quick = false;
 int g_impossible = 0;
+int g_unstable_fail = 0;
+int g_floor_fail = 0;
 double g_peak_gflops = 0.0;
 double g_peak_copy_gbps = 0.0;
+constexpr double kUnstablePrintSpread = 1.5;
+constexpr double kQuickMaxSpread = 4.0;
 
 inline void escape_memory(void* p) {
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -78,15 +82,27 @@ Timing time_kernel(F&& f, int reps, int trials = 5) {
 }
 
 void report(const char* key, double value, const Timing& t, const char* note, const char* unit,
-            double ceiling = 0.0) {
+            double ceiling = 0.0, double sanity_floor = 0.0) {
     const double spread = (t.min_ms > 0.0) ? (t.max_ms / t.min_ms) : 0.0;
     const bool impossible = (ceiling > 0.0 && value > ceiling * 10.0);
+    const bool below_floor = (sanity_floor > 0.0 && value < sanity_floor);
+    const bool unstable_print = (spread > kUnstablePrintSpread);
+    const bool unstable_fail = (g_quick && spread > kQuickMaxSpread);
     if (impossible) {
         ++g_impossible;
     }
-    std::printf("%s=%.3f  (%s, %s)%s\n", key, value, note, unit,
-                impossible ? "  IMPOSSIBLE" : "");
-    std::printf("%s_SPREAD=%.2f%s\n", key, spread, spread > 1.5 ? "  UNSTABLE" : "");
+    if (below_floor) {
+        ++g_floor_fail;
+    }
+    if (unstable_fail) {
+        ++g_unstable_fail;
+    }
+    std::printf("%s=%.3f  (%s, %s)%s%s\n", key, value, note, unit,
+                impossible ? "  IMPOSSIBLE" : "",
+                below_floor ? "  BELOW_FLOOR" : "");
+    std::printf("%s_SPREAD=%.2f%s%s\n", key, spread,
+                unstable_print ? "  UNSTABLE" : "",
+                unstable_fail ? "  FAIL" : "");
 }
 
 // -----------------------------------------------------------------------------
@@ -177,12 +193,12 @@ BENCH_NOINLINE double k_dot_serial(double* a, const double* b, std::size_t n) {
 
 BENCH_NOINLINE double k_dot_par(double* a, const double* b, std::size_t n) {
     a[0] += 1.0;
-    return dot_par(std::span<const double>(a, n), std::span<const double>(b, n));
+    return dot_parallel(std::span<const double>(a, n), std::span<const double>(b, n));
 }
 
 BENCH_NOINLINE double k_dot_repro(double* a, const double* b, std::size_t n) {
     a[0] += 1.0;
-    return dot_repro(std::span<const double>(a, n), std::span<const double>(b, n));
+    return dot_reproducible(std::span<const double>(a, n), std::span<const double>(b, n));
 }
 
 BENCH_NOINLINE double k_dot_det(double* a, const double* b, std::size_t n) {
@@ -217,7 +233,7 @@ template <std::size_t M>
 BENCH_NOINLINE void k_matvec_fixed(double* A, const double* x, double* y, std::size_t E) {
     for (std::size_t e = 0; e < E; ++e) {
         A[0] += 1.0;
-        matvec_fixed<M, M>(A, x, y);
+        matvec_static<M, M>(A, x, y);
     }
     escape_memory(y);
 }
@@ -234,14 +250,14 @@ BENCH_NOINLINE void k_contract_sf(const double* D, double* u, double* o, std::si
 
 BENCH_NOINLINE void k_solve4(const double* const* Ap, const double* const* bp, double* const* xp,
                              std::size_t E) {
-    solve_4x4_batched<double>(Ap, bp, xp, E);
+    solve_batched_soa<4, double>(Ap, bp, xp, E);
     escape_memory(xp[0]);
 }
 
 template <std::size_t N>
 BENCH_NOINLINE void k_solve_nxn(const double* const* Ap, const double* const* bp, double* const* xp,
                                 std::size_t E) {
-    solve_nxn_batched<N, double>(Ap, bp, xp, E);
+    solve_batched_soa<N, double>(Ap, bp, xp, E);
     escape_memory(xp[0]);
 }
 
@@ -283,15 +299,15 @@ void section_stream(std::size_t n) {
 
     Timing t = time_kernel([&] { k_triad(a, b, c); }, 1);
     report("STREAM_TRIAD_GBPS", bytes3 / 1e9 / (t.min_ms * 1e-3), t, "2 read + 1 write", "GB/s",
-           g_peak_copy_gbps);
+           g_peak_copy_gbps, 0.05);
 
     t = time_kernel([&] { k_triad_stream(a, b, c); }, 1);
     report("STREAM_NON_TEMPORAL_GBPS", bytes3 / 1e9 / (t.min_ms * 1e-3), t,
-           "assign_stream", "GB/s", g_peak_copy_gbps);
+           "assign_stream", "GB/s", g_peak_copy_gbps, 0.05);
 
     t = time_kernel([&] { k_axpy(a, b); }, 1);
     report("STREAM_AXPY_GBPS", bytes3 / 1e9 / (t.min_ms * 1e-3), t, "2 read + 1 write", "GB/s",
-           g_peak_copy_gbps);
+           g_peak_copy_gbps, 0.05);
 }
 
 void section_dot(std::size_t n) {
@@ -304,22 +320,22 @@ void section_dot(std::size_t n) {
     volatile double sink = 0.0;
 
     Timing t = time_kernel([&] { sink = sink + k_dot_serial(a.data(), b.data(), n); }, 1);
-    report("DOT_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "1 thread", "GB/s", g_peak_copy_gbps);
+    report("DOT_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "1 thread", "GB/s", g_peak_copy_gbps, 0.05);
 
 #if defined(_OPENMP)
     t = time_kernel([&] { sink = sink + k_dot_par(a.data(), b.data(), n); }, 3);
-    report("DOT_PAR_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "omp", "GB/s", g_peak_copy_gbps);
+    report("DOT_PAR_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "omp", "GB/s", g_peak_copy_gbps, 0.05);
 #else
     std::printf("DOT_PAR_GBPS=SKIPPED  (not built with OpenMP)\n");
 #endif
 
     t = time_kernel([&] { sink = sink + k_dot_repro(a.data(), b.data(), n); }, 1);
     report("DOT_REPRO_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "bit-reproducible", "GB/s",
-           g_peak_copy_gbps);
+           g_peak_copy_gbps, 0.05);
 
     t = time_kernel([&] { sink = sink + k_dot_det(a.data(), b.data(), n); }, 1);
     report("DOT_DET_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "deterministic", "GB/s",
-           g_peak_copy_gbps);
+           g_peak_copy_gbps, 0.05);
     (void)sink;
 }
 
@@ -347,13 +363,13 @@ void section_matvec_one() {
         return;
     }
 
-    matvec_fixed<Np, Np>(A.data(), x.data(), y.data());
+    matvec_static<Np, Np>(A.data(), x.data(), y.data());
     md = 0.0;
     for (std::size_t i = 0; i < Np; ++i) {
         md = std::max(md, std::abs(y[i] - ref[i]));
     }
     if (md > 1e-10) {
-        std::printf("  !! matvec_fixed Np=%zu maxdiff %.3e — NOT timed\n", Np, md);
+        std::printf("  !! matvec_static Np=%zu maxdiff %.3e — NOT timed\n", Np, md);
         ++g_impossible;
         return;
     }
@@ -364,11 +380,11 @@ void section_matvec_one() {
 
     Timing t = time_kernel([&] { k_matvec_rt(A.data(), x.data(), y.data(), Np, E); }, reps);
     std::snprintf(key, sizeof(key), "MATVEC_NP%zu_GFLOPS", Np);
-    report(key, flops / (t.min_ms * 1e6), t, "runtime cols", "GFLOPS", g_peak_gflops);
+    report(key, flops / (t.min_ms * 1e6), t, "runtime cols", "GFLOPS", g_peak_gflops, 0.005);
 
     t = time_kernel([&] { k_matvec_fixed<Np>(A.data(), x.data(), y.data(), E); }, reps);
     std::snprintf(key, sizeof(key), "MATVEC_FIXED_NP%zu_GFLOPS", Np);
-    report(key, flops / (t.min_ms * 1e6), t, "compile-time cols", "GFLOPS", g_peak_gflops);
+    report(key, flops / (t.min_ms * 1e6), t, "compile-time cols", "GFLOPS", g_peak_gflops, 0.005);
 }
 
 template <std::size_t N>
@@ -387,9 +403,9 @@ void section_contract_one(std::size_t E) {
 
     char key[64];
     std::snprintf(key, sizeof(key), "SF_N%zu_GFLOPS", N);
-    report(key, sf_flops / (ts.min_ms * 1e6), ts, "sum-factorized", "GFLOPS", g_peak_gflops);
+    report(key, sf_flops / (ts.min_ms * 1e6), ts, "sum-factorized", "GFLOPS", g_peak_gflops, 0.05);
     std::snprintf(key, sizeof(key), "SF_N%zu_DENSE_GFLOPS", N);
-    report(key, dense_flops / (td.min_ms * 1e6), td, "dense matvec", "GFLOPS", g_peak_gflops);
+    report(key, dense_flops / (td.min_ms * 1e6), td, "dense matvec", "GFLOPS", g_peak_gflops, 0.05);
     std::printf("SF_N%zu_SPEEDUP=%.3f  (dense / sum-factorized)\n", N, td.min_ms / ts.min_ms);
 }
 
@@ -417,10 +433,10 @@ void section_solve4() {
     }
 
     const Timing t = time_kernel([&] { k_solve4(Ap.data(), bp.data(), xp.data(), E); }, 3);
-    std::printf("SOLVE4_MELEM_S=%.3f  (%.2f GFLOPS, %.3g systems)\n",
-                static_cast<double>(E) / (t.min_ms * 1e3),
+    report("SOLVE4_MELEM_S", static_cast<double>(E) / (t.min_ms * 1e3), t,
+           "batched 4x4", "MElem/s", 0.0, 0.05);
+    std::printf("SOLVE4_GFLOPS=%.2f  (%.3g systems)\n",
                 (30.0 * static_cast<double>(E)) / (t.min_ms * 1e6), static_cast<double>(E));
-    std::printf("SOLVE4_SPREAD=%.2f\n", t.max_ms / t.min_ms);
 }
 
 template <std::size_t N>
@@ -448,9 +464,10 @@ void section_solve_nxn() {
     }
 
     const Timing t = time_kernel([&] { k_solve_nxn<N>(Ap.data(), bp.data(), xp.data(), E); }, 3);
-    std::printf("SOLVE%zu_MELEM_S=%.3f  (%.3g systems)\n",
-                N, static_cast<double>(E) / (t.min_ms * 1e3), static_cast<double>(E));
-    std::printf("SOLVE%zu_SPREAD=%.2f\n", N, t.max_ms / t.min_ms);
+    char key[64];
+    std::snprintf(key, sizeof(key), "SOLVE%zu_MELEM_S", N);
+    report(key, static_cast<double>(E) / (t.min_ms * 1e3), t,
+           "batched NxN", "MElem/s", 0.0, 0.01);
 }
 
 } // namespace
@@ -494,6 +511,11 @@ int main(int argc, char** argv) {
     section_solve_nxn<6>();
 
     std::printf("IMPOSSIBLE_COUNT=%d\n", g_impossible);
+    std::printf("UNSTABLE_FAIL_COUNT=%d\n", g_unstable_fail);
+    std::printf("FLOOR_FAIL_COUNT=%d\n", g_floor_fail);
     std::printf("# done\n");
+    if (g_quick) {
+        return (g_impossible == 0 && g_unstable_fail == 0 && g_floor_fail == 0) ? 0 : 1;
+    }
     return g_impossible == 0 ? 0 : 1;
 }
