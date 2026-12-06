@@ -1,4 +1,4 @@
-> **Wiki:** **Home** · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md)
+> **Wiki:** **Home** · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
 
 # `keisan++` (`keisan`) Wiki
 
@@ -38,3 +38,4 @@ Write normal math like `out = a + 0.5 * b`. It runs in one SIMD loop, never allo
 - **[Cheatsheet](Cheatsheet.md)** — 1-page lookup table of every function.
 - **[Examples](Examples.md)** — Curated copy-pasteable recipes (and [runnable programs](../examples/)).
 - **[Benchmarks](Benchmarks.md)** — Speed numbers and how to run `regression_bench`.
+- **[Verification](Verification.md)** — Standalone reference test suite in `tools/` (cross-checked against Eigen 3.4.0).
