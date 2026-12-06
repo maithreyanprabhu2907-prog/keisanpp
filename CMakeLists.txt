@@ -281,6 +281,26 @@ if(KEISAN_BUILD_BENCHMARKS)
         endif()
     endif()
 
+    add_executable(odd_bench benchmarks/odd_bench.cpp)
+    target_link_libraries(odd_bench PRIVATE keisan::keisan)
+    if(TARGET OpenMP::OpenMP_CXX)
+        target_link_libraries(odd_bench PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    if(MSVC)
+        target_compile_options(odd_bench PRIVATE
+            $<$<CONFIG:Release>:/O2>
+            $<$<CONFIG:Release>:/fp:precise>
+            ${KEISAN_ARCH_FLAGS}
+            /W4 /WX
+        )
+    else()
+        target_compile_options(odd_bench PRIVATE
+            $<$<CONFIG:Release>:-O3>
+            ${KEISAN_ARCH_FLAGS}
+            -Wall -Wextra -Wpedantic -Werror
+        )
+    endif()
+
     # Optimization Comparison Benchmarks (-Ofast vs -O3 vs -Os)
     add_executable(bench_ofast benchmarks/opt_compare.cpp)
     target_link_libraries(bench_ofast PRIVATE keisan::keisan)
