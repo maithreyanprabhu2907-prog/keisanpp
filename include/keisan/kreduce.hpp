@@ -26,9 +26,6 @@ namespace keisan {
 #pragma GCC optimize("no-fast-math", "no-associative-math")
 #elif defined(__clang__)
 #pragma float_control(precise, on, push)
-#elif defined(_MSC_VER)
-#pragma float_control(precise, on, push)
-#pragma fp_contract(off)
 #endif
 
     namespace detail {
@@ -464,9 +461,6 @@ namespace keisan {
 #pragma GCC pop_options
 #elif defined(__clang__)
 #pragma float_control(pop)
-#elif defined(_MSC_VER)
-#pragma fp_contract(on)
-#pragma float_control(pop)
 #endif
 
     namespace detail {
@@ -618,30 +612,30 @@ namespace keisan {
             if (mode == ReduceExecMode::REPRODUCIBLE) {
                 return reduce_reproducible_impl<false, ResType, CombineOp>(n, fn);
             }
+            if (mode == ReduceExecMode::PARALLEL_REPRODUCIBLE) {
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+                if (!std::is_constant_evaluated() && n >= 131072) {
+                    return reduce_reproducible_impl<true, ResType, CombineOp>(n, fn);
+                }
+#endif
+                return reduce_reproducible_impl<false, ResType, CombineOp>(n, fn);
+            }
             if constexpr (std::is_same_v<CombineOp, ReduceAdd<ResType>>) {
                 if (mode == ReduceExecMode::COMPENSATED) {
                     return neumaier_reduce_range<ResType>(fn, 0, n).result();
                 }
-            }
+                if (mode == ReduceExecMode::PARALLEL_COMPENSATED) {
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-            if (!std::is_constant_evaluated()) {
-                if (mode == ReduceExecMode::PARALLEL_REPRODUCIBLE) {
-                    if (n < 131072) {
-                        return reduce_reproducible_impl<false, ResType, CombineOp>(n, fn);
-                    }
-                    return reduce_reproducible_impl<true, ResType, CombineOp>(n, fn);
-                }
-                if constexpr (std::is_same_v<CombineOp, ReduceAdd<ResType>>) {
-                    if (mode == ReduceExecMode::PARALLEL_COMPENSATED) {
-                        if (n < 131072) {
-                            return neumaier_reduce_range<ResType>(fn, 0, n).result();
-                        }
+                    if (!std::is_constant_evaluated() && n >= 131072) {
                         return reduce_parallel_compensated_omp<ResType>(n, fn);
                     }
+#endif
+                    return neumaier_reduce_range<ResType>(fn, 0, n).result();
                 }
-                if (mode == ReduceExecMode::PARALLEL && n >= 131072) {
-                    return reduce_parallel_omp<ResType, CombineOp>(n, fn);
-                }
+            }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            if (!std::is_constant_evaluated() && mode == ReduceExecMode::PARALLEL && n >= 131072) {
+                return reduce_parallel_omp<ResType, CombineOp>(n, fn);
             }
 #endif
             return reduce_fast_range<ResType, CombineOp>(fn, 0, n);

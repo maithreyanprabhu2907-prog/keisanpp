@@ -99,6 +99,63 @@ void test_complex_runtime() {
         TEST_ASSERT(approx_eq(dc.imag(), 1.0f, 1e-5));
         TEST_ASSERT(approx_eq(norm_l2_squared(zf), 30.0f, 1e-5));
     }
+
+    // Issue #26: Large finite complex division must not overflow denominator to +inf -> NaN
+    {
+        constexpr std::size_t n_d = 9; // covers SIMD lanes (width 4 under AVX2) + scalar tail
+        std::vector<std::complex<double>> a_large(n_d, {1e200, 1e200});
+        std::vector<std::complex<double>> b_large(n_d, {1e200, 1e200});
+        std::vector<std::complex<double>> q_large(n_d);
+        {
+            ZeroMallocGuard guard("complex_double_large_div");
+            q_large <<= a_large / b_large;
+        }
+        for (std::size_t i = 0; i < n_d; ++i) {
+            TEST_ASSERT(std::isfinite(q_large[i].real()) && std::isfinite(q_large[i].imag()));
+            TEST_ASSERT(approx_eq(q_large[i].real(), 1.0, 1e-12));
+            TEST_ASSERT(approx_eq(q_large[i].imag(), 0.0, 1e-12));
+        }
+
+        // Test both |c| >= |d| and |c| < |d| branches of Smith's scaling
+        std::vector<std::complex<double>> a_mix(n_d);
+        std::vector<std::complex<double>> b_mix(n_d);
+        std::vector<std::complex<double>> q_mix(n_d);
+        for (std::size_t i = 0; i < n_d; ++i) {
+            if (i % 2 == 0) {
+                a_mix[i] = {1e200, -2e200};
+                b_mix[i] = {1e200, 0.5e200}; // |c| > |d|, quotient = (0, -2)
+            } else {
+                a_mix[i] = {1e200, 2e200};
+                b_mix[i] = {0.5e200, -1e200}; // |c| < |d|, quotient = (-1.2, 1.6)
+            }
+        }
+        q_mix <<= a_mix / b_mix;
+        for (std::size_t i = 0; i < n_d; ++i) {
+            TEST_ASSERT(std::isfinite(q_mix[i].real()) && std::isfinite(q_mix[i].imag()));
+            if (i % 2 == 0) {
+                TEST_ASSERT(approx_eq(q_mix[i].real(), 0.0, 1e-12));
+                TEST_ASSERT(approx_eq(q_mix[i].imag(), -2.0, 1e-12));
+            } else {
+                TEST_ASSERT(approx_eq(q_mix[i].real(), -1.2, 1e-12));
+                TEST_ASSERT(approx_eq(q_mix[i].imag(), 1.6, 1e-12));
+            }
+        }
+
+        // Float complex large finite inputs (1e25^2 > FLT_MAX)
+        constexpr std::size_t n_f = 17; // covers SIMD lanes (width 8 under AVX2) + scalar tail
+        std::vector<std::complex<float>> af_large(n_f, {1e25f, 1e25f});
+        std::vector<std::complex<float>> bf_large(n_f, {1e25f, 1e25f});
+        std::vector<std::complex<float>> qf_large(n_f);
+        {
+            ZeroMallocGuard guard("complex_float_large_div");
+            qf_large <<= af_large / bf_large;
+        }
+        for (std::size_t i = 0; i < n_f; ++i) {
+            TEST_ASSERT(std::isfinite(qf_large[i].real()) && std::isfinite(qf_large[i].imag()));
+            TEST_ASSERT(approx_eq(qf_large[i].real(), 1.0f, 1e-5));
+            TEST_ASSERT(approx_eq(qf_large[i].imag(), 0.0f, 1e-5));
+        }
+    }
 }
 
 void test_concepts_and_constexpr() {
@@ -276,6 +333,12 @@ void test_strided_span_and_views() {
         TEST_ASSERT(empty_ss.size() == 0);
         TEST_ASSERT(sum(empty_ss) == 0.0);
         TEST_ASSERT(dot(empty_ss, empty_ss) == 0.0);
+
+        double dummy = 0.0;
+        StridedSpan<double> empty_zero_stride(&dummy, 0, 0);
+        TEST_ASSERT(empty_zero_stride.end() - empty_zero_stride.begin() == 0);
+        StridedSpan<double> empty_null_zero(nullptr, 0, 0);
+        TEST_ASSERT(empty_null_zero.end() - empty_null_zero.begin() == 0);
     }
 
     // Interleaved AoS data: [x, y, z]
@@ -350,6 +413,7 @@ void test_strided_span_and_views() {
         arr *= 0.5;
         arr /= 1.0;
 
+        sp <<= arr;
         sp <<= arr + 1.0;
         sp += arr;
         sp -= 2.0;
@@ -434,9 +498,10 @@ void test_dg_kernels_edge_cases() {
         const T tol = std::is_same_v<T, float> ? T{1e-4} : T{1e-10};
         for (std::size_t E : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{7},
                               std::size_t{15}, std::size_t{31}, std::size_t{37}, std::size_t{64}}) {
-            std::vector<T> A(N * N * E), b(N * E), x(N * E, T{0});
-            std::vector<const T*> Ap(N * N), bp(N);
-            std::vector<T*> xp(N), xp_inplace(N);
+            std::vector<T> A(N * N * E, T{0}), b(N * E, T{0}), x(N * E, T{0});
+            std::array<const T*, N * N> Ap{};
+            std::array<const T*, N> bp{};
+            std::array<T*, N> xp{}, xp_inplace{};
             for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A.data() + i * E;
             for (std::size_t i = 0; i < N; ++i) {
                 bp[i] = b.data() + i * E;
@@ -479,17 +544,23 @@ void test_dg_kernels_edge_cases() {
         // Singular matrix check (both SIMD body at e=0 and tail at e=E-1)
         for (std::size_t E : {std::size_t{1}, std::size_t{9}}) {
             for (std::size_t bad_e : {std::size_t{0}, E - 1}) {
-                std::vector<T> A(N * N * E, T{0}), b(N * E, T{1}), x(N * E, T{0});
-                std::vector<const T*> Ap(N * N), bp(N);
-                std::vector<T*> xp(N);
-                for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A.data() + i * E;
+                std::vector<T> A_sing;
+                A_sing.assign(N * N * E, T{0});
+                std::vector<T> b_sing;
+                b_sing.assign(N * E, T{1});
+                std::vector<T> x_sing;
+                x_sing.assign(N * E, T{0});
+                std::array<const T*, N * N> Ap{};
+                std::array<const T*, N> bp{};
+                std::array<T*, N> xp{};
+                for (std::size_t i = 0; i < N * N; ++i) Ap[i] = A_sing.data() + i * E;
                 for (std::size_t i = 0; i < N; ++i) {
-                    bp[i] = b.data() + i * E;
-                    xp[i] = x.data() + i * E;
+                    bp[i] = b_sing.data() + i * E;
+                    xp[i] = x_sing.data() + i * E;
                 }
                 for (std::size_t e = 0; e < E; ++e) {
                     for (std::size_t r = 0; r < N; ++r) {
-                        A[(r * N + r) * E + e] = (e == bad_e && r == N - 1) ? T{0} : T{2};
+                        A_sing[(r * N + r) * E + e] = (e == bad_e && r == N - 1) ? T{0} : T{2};
                     }
                 }
                 bool threw = false;
@@ -781,7 +852,10 @@ void test_assign_par_paths() {
 #if !defined(KEISAN_STRICT_ZERO_MALLOC)
     // Resizing without KEISAN_STRICT_ZERO_MALLOC on both serial (<16384) and parallel (>=16384) paths
     for (std::size_t n : {std::size_t{511}, std::size_t{20000}}) {
-        std::vector<double> a(n, 1.5), b(n, 2.5);
+        std::vector<double> a;
+        a.assign(n, 1.5);
+        std::vector<double> b;
+        b.assign(n, 2.5);
         std::vector<double> empty_dst; // capacity 0
         assign_parallel(empty_dst, 2.0 * a + b);
         TEST_ASSERT(empty_dst.size() == n);
@@ -990,7 +1064,7 @@ void test_option_a_for_type() {
         // Axis X: 4 -> 6
         {
             const std::size_t out_dim = 6;
-            std::vector<T> D(out_dim * nx);
+            std::vector<T> D(out_dim * nx, T{0});
             for (std::size_t r = 0; r < out_dim; ++r) {
                 for (std::size_t c = 0; c < nx; ++c) {
                     D[r * nx + c] = static_cast<T>((r + 1) * (c + 2)) * T{0.1};
@@ -1010,6 +1084,16 @@ void test_option_a_for_type() {
                         }
                         TEST_ASSERT(approx_eq(out[(k * ny + j) * out_dim + i], expected, tol));
                     }
+                }
+            }
+            // Aliasing between op_matrix and out_tensor
+            {
+                std::vector<T> op_alias_out(out_dim * ny * nz, T{0});
+                std::copy(D.begin(), D.end(), op_alias_out.begin());
+                ZeroMallocGuard guard("contract_axis_rect_x_op_alias");
+                contract_axis_rectangular<Axis::X, 6, 4>(op_alias_out.data(), in.data(), op_alias_out.data(), out_dim, nx, ny, nz);
+                for (std::size_t idx = 0; idx < out.size(); ++idx) {
+                    TEST_ASSERT(approx_eq(op_alias_out[idx], out[idx], tol));
                 }
             }
             // Aliasing / in-place when out_dim < nx (shrinks into same buffer)
@@ -1035,7 +1119,7 @@ void test_option_a_for_type() {
         // Axis Y: 3 -> 5
         {
             const std::size_t out_dim = 5;
-            std::vector<T> D(out_dim * ny);
+            std::vector<T> D(out_dim * ny, T{0});
             for (std::size_t r = 0; r < out_dim; ++r) {
                 for (std::size_t c = 0; c < ny; ++c) {
                     D[r * ny + c] = static_cast<T>(r + 2 * c + 1) * T{0.15};
@@ -1063,7 +1147,7 @@ void test_option_a_for_type() {
         // Axis Z: 2 -> 4
         {
             const std::size_t out_dim = 4;
-            std::vector<T> D(out_dim * nz);
+            std::vector<T> D(out_dim * nz, T{0});
             for (std::size_t r = 0; r < out_dim; ++r) {
                 for (std::size_t c = 0; c < nz; ++c) {
                     D[r * nz + c] = static_cast<T>((r + 1) * 3 - c) * T{0.2};
@@ -1142,6 +1226,46 @@ void test_option_a_for_type() {
                                         out_dim, nx, ny, nz);
             for (std::size_t i = 0; i < elem_out; ++i) {
                 TEST_ASSERT(approx_eq(out_rect[b * elem_out + i], single_out[i], tol));
+            }
+        }
+
+        // Aliasing between op_matrix and out_tensor in contract_axis_batched (in != out and in == out)
+        {
+            const std::size_t b_small = 3;
+            const std::size_t small_elem = nx * ny * nz;
+            std::vector<T> D_batched(nx * nx);
+            for (std::size_t r = 0; r < nx; ++r) {
+                for (std::size_t c = 0; c < nx; ++c) {
+                    D_batched[r * nx + c] = static_cast<T>((r + 1) * (c + 1)) * T{0.05};
+                }
+            }
+            std::vector<T> ref_diff(b_small * small_elem, T{0});
+            contract_axis_batched<Axis::X, 5>(D_batched.data(), in.data(), ref_diff.data(), nx, ny, nz, b_small);
+
+            std::vector<T> op_alias_buf(b_small * small_elem, T{0});
+            std::copy(D_batched.begin(), D_batched.end(), op_alias_buf.begin());
+            {
+                ZeroMallocGuard guard("contract_axis_batched_op_alias");
+                contract_axis_batched<Axis::X, 5>(op_alias_buf.data(), in.data(), op_alias_buf.data(), nx, ny, nz, b_small);
+            }
+            for (std::size_t i = 0; i < ref_diff.size(); ++i) {
+                TEST_ASSERT(approx_eq(op_alias_buf[i], ref_diff[i], tol));
+            }
+
+            // op_matrix == in_tensor == out_tensor with small_elem <= 1024
+            std::vector<T> triple_alias(b_small * small_elem);
+            for (std::size_t i = 0; i < triple_alias.size(); ++i) {
+                triple_alias[i] = static_cast<T>((i % 7) + 1) * T{0.1};
+            }
+            std::vector<T> D_triple(triple_alias.begin(), triple_alias.begin() + nx * nx);
+            std::vector<T> ref_triple(b_small * small_elem, T{0});
+            contract_axis_batched<Axis::X, 5>(D_triple.data(), triple_alias.data(), ref_triple.data(), nx, ny, nz, b_small);
+            {
+                ZeroMallocGuard guard("contract_axis_batched_triple_alias");
+                contract_axis_batched<Axis::X, 5>(triple_alias.data(), triple_alias.data(), triple_alias.data(), nx, ny, nz, b_small);
+            }
+            for (std::size_t i = 0; i < ref_triple.size(); ++i) {
+                TEST_ASSERT(approx_eq(triple_alias[i], ref_triple[i], tol));
             }
         }
     }
@@ -1337,6 +1461,90 @@ void test_ast_lifetime_and_deleted_rvalues() {
     }
     TEST_ASSERT(approx_eq(out[0], 22.0) && approx_eq(out[1], 44.0) &&
                 approx_eq(out[2], 66.0) && approx_eq(out[3], 88.0));
+
+    // 5) Mixed-type rvalue + rvalue std::vector binary operations (Issue #27)
+    auto both_rvalue_add = std::vector<double>{1.0, 2.0, 3.0, 4.0} + std::vector<float>{0.5f, 1.5f, 2.5f, 3.5f};
+    {
+        ZeroMallocGuard guard("ast_mixed_both_rvalue_add");
+        out <<= both_rvalue_add;
+    }
+    TEST_ASSERT(approx_eq(out[0], 1.5) && approx_eq(out[1], 3.5) &&
+                approx_eq(out[2], 5.5) && approx_eq(out[3], 7.5));
+
+    auto both_rvalue_sub = std::vector<float>{10.0f, 20.0f, 30.0f, 40.0f} - std::vector<double>{1.0, 2.0, 3.0, 4.0};
+    {
+        ZeroMallocGuard guard("ast_mixed_both_rvalue_sub");
+        out <<= both_rvalue_sub;
+    }
+    TEST_ASSERT(approx_eq(out[0], 9.0) && approx_eq(out[1], 18.0) &&
+                approx_eq(out[2], 27.0) && approx_eq(out[3], 36.0));
+
+    auto both_rvalue_mul = std::vector<double>{2.0, 3.0, 4.0, 5.0} * std::vector<float>{1.5f, 2.0f, 2.5f, 3.0f};
+    {
+        ZeroMallocGuard guard("ast_mixed_both_rvalue_mul");
+        out <<= both_rvalue_mul;
+    }
+    TEST_ASSERT(approx_eq(out[0], 3.0) && approx_eq(out[1], 6.0) &&
+                approx_eq(out[2], 10.0) && approx_eq(out[3], 15.0));
+
+    auto both_rvalue_div = std::vector<float>{9.0f, 16.0f, 25.0f, 36.0f} / std::vector<double>{3.0, 4.0, 5.0, 6.0};
+    {
+        ZeroMallocGuard guard("ast_mixed_both_rvalue_div");
+        out <<= both_rvalue_div;
+    }
+    TEST_ASSERT(approx_eq(out[0], 3.0) && approx_eq(out[1], 4.0) &&
+                approx_eq(out[2], 5.0) && approx_eq(out[3], 6.0));
+
+    // 6) std::complex scalar with rvalue real std::vector (Issue #27)
+    const std::complex<double> cz{2.0, -3.0};
+    std::vector<double> real_lval = {1.0, 2.0, 3.0, 4.0};
+    std::vector<double> real_rval_src = {1.0, 2.0, 3.0, 4.0};
+    std::vector<std::complex<double>> c_expected(4);
+    std::vector<std::complex<double>> c_out(4);
+    {
+        ZeroMallocGuard guard("ast_complex_scalar_rvalue_real_vec");
+        c_expected <<= cz * real_lval;
+        c_out <<= cz * std::move(real_rval_src);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        TEST_ASSERT(approx_eq(c_out[i].real(), c_expected[i].real()));
+        TEST_ASSERT(approx_eq(c_out[i].imag(), c_expected[i].imag()));
+    }
+    std::vector<std::complex<double>> c_out_inline(cz * std::vector<double>{1.0, 2.0, 3.0, 4.0});
+    for (std::size_t i = 0; i < 4; ++i) {
+        TEST_ASSERT(approx_eq(c_out_inline[i].real(), c_expected[i].real()));
+        TEST_ASSERT(approx_eq(c_out_inline[i].imag(), c_expected[i].imag()));
+    }
+
+    auto complex_rval_expr = std::complex<double>{1.0, 2.0} * std::vector<double>{3.0, 4.0, 5.0, 6.0};
+    static_assert(std::is_same_v<typename decltype(complex_rval_expr)::value_type, std::complex<double>>);
+    {
+        ZeroMallocGuard guard("ast_complex_scalar_rvalue_real_vec_deferred");
+        c_out <<= complex_rval_expr;
+    }
+    TEST_ASSERT(approx_eq(c_out[0].real(), 3.0) && approx_eq(c_out[0].imag(), 6.0));
+    TEST_ASSERT(approx_eq(c_out[3].real(), 6.0) && approx_eq(c_out[3].imag(), 12.0));
+
+    auto complex_rval_rhs = std::vector<double>{3.0, 4.0, 5.0, 6.0} * std::complex<double>{1.0, 2.0};
+    {
+        ZeroMallocGuard guard("ast_rvalue_real_vec_times_complex_scalar");
+        c_out <<= complex_rval_rhs;
+    }
+    TEST_ASSERT(approx_eq(c_out[0].real(), 3.0) && approx_eq(c_out[0].imag(), 6.0));
+    TEST_ASSERT(approx_eq(c_out[3].real(), 6.0) && approx_eq(c_out[3].imag(), 12.0));
+
+    auto complex_rval_add = std::complex<double>{1.0, 2.0} + std::vector<double>{3.0, 4.0, 5.0, 6.0};
+    auto complex_rval_sub = std::complex<double>{1.0, 2.0} - std::vector<double>{3.0, 4.0, 5.0, 6.0};
+    auto complex_rval_div = std::complex<double>{2.0, 4.0} / std::vector<double>{2.0, 2.0, 2.0, 2.0};
+    {
+        ZeroMallocGuard guard("ast_complex_scalar_rvalue_add_sub_div");
+        c_out <<= complex_rval_add;
+        TEST_ASSERT(approx_eq(c_out[0].real(), 4.0) && approx_eq(c_out[0].imag(), 2.0));
+        c_out <<= complex_rval_sub;
+        TEST_ASSERT(approx_eq(c_out[0].real(), -2.0) && approx_eq(c_out[0].imag(), 2.0));
+        c_out <<= complex_rval_div;
+        TEST_ASSERT(approx_eq(c_out[0].real(), 1.0) && approx_eq(c_out[0].imag(), 2.0));
+    }
 }
 
 void test_scratch_span_large_zero_malloc() {
@@ -1397,6 +1605,34 @@ void test_scratch_span_large_zero_malloc() {
         contract_axis_rectangular<Axis::X>(D.data(), field.data(), field.data(), P, P, P, P, std::span<double>(c_scratch));
     }
     TEST_ASSERT(approx_eq(field[0], 3.0) && approx_eq(field[P * P * P - 1], 3.0));
+
+    // 5) contract_axis_batched with total_out > 1024 and aliasing using scratch span and WorkspaceArena
+    {
+        constexpr std::size_t B = 12;
+        constexpr std::size_t Q = 5; // 5^3 = 125; 12 * 125 = 1500 > 1024
+        std::vector<double> D_b(Q * Q, 0.0);
+        for (std::size_t r = 0; r < Q; ++r) D_b[r * Q + r] = 2.0;
+
+        // 5a) span scratch with shifted overlap
+        std::vector<double> b_buf(B * Q * Q * Q + 1, 1.5);
+        std::vector<double> b_scratch(B * Q * Q * Q);
+        {
+            ZeroMallocGuard guard("scratch_contract_batched_1500");
+            contract_axis_batched<Axis::X>(
+                D_b.data(), b_buf.data() + 1, b_buf.data(), Q, Q, Q, B, std::span<double>(b_scratch));
+        }
+        TEST_ASSERT(approx_eq(b_buf[0], 3.0) && approx_eq(b_buf[B * Q * Q * Q - 1], 3.0));
+
+        // 5b) WorkspaceArena with shifted overlap
+        std::vector<double> a_buf(B * Q * Q * Q + 1, 1.5);
+        WorkspaceArena arena(B * Q * Q * Q * sizeof(double) + 1024);
+        {
+            ZeroMallocGuard guard("arena_contract_batched_1500");
+            contract_axis_batched<Axis::X>(
+                D_b.data(), a_buf.data() + 1, a_buf.data(), Q, Q, Q, B, arena);
+        }
+        TEST_ASSERT(approx_eq(a_buf[0], 3.0) && approx_eq(a_buf[B * Q * Q * Q - 1], 3.0));
+    }
 }
 
 void test_complex_extended_and_repro() {
@@ -1508,6 +1744,30 @@ void test_strided_span_operators_and_iterators() {
     auto sub = s.subspan(1, 3);
     TEST_ASSERT(sub.size() == 3);
     TEST_ASSERT(approx_eq(sub[0], 3.0) && approx_eq(sub[2], 5.0));
+
+    // Overlapping contiguous-to-strided assignment sharing base pointer with stride > 1
+    {
+        std::vector<double> overlap_buf = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+        StridedSpan<double> dst(overlap_buf.data(), 4, 2);
+        std::span<const double> src(overlap_buf.data(), 4);
+        dst <<= src;
+        TEST_ASSERT(approx_eq(dst[0], 1.0));
+        TEST_ASSERT(approx_eq(dst[1], 2.0));
+        TEST_ASSERT(approx_eq(dst[2], 3.0));
+        TEST_ASSERT(approx_eq(dst[3], 4.0));
+    }
+
+    // Overlapping contiguous-to-strided compound update sharing base pointer with stride > 1
+    {
+        std::vector<double> overlap_buf = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+        StridedSpan<double> dst(overlap_buf.data(), 4, 2);
+        std::span<const double> src(overlap_buf.data(), 4);
+        dst += src;
+        TEST_ASSERT(approx_eq(dst[0], 2.0));
+        TEST_ASSERT(approx_eq(dst[1], 5.0));
+        TEST_ASSERT(approx_eq(dst[2], 8.0));
+        TEST_ASSERT(approx_eq(dst[3], 11.0));
+    }
 }
 
 void test_ode_rk4_convergence_and_quadrature_exactness() {
@@ -1971,6 +2231,52 @@ void test_views_and_sparse_krylov() {
         }
     }
 
+    // 7b) SoaLuWorkspace with float elements and uint64_t pivot indices on a 4-byte-aligned arena
+    {
+        constexpr std::size_t N = 4;
+        for (std::size_t E : {std::size_t{1}, std::size_t{5}}) {
+            using Ws = SoaLuWorkspace<N, float, std::uint64_t>;
+            const std::size_t req = Ws::required_bytes(E);
+            std::vector<std::uint64_t> backing((req + sizeof(float) + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t), 0);
+            // Offset by sizeof(float) so arena.data() is 4-byte aligned but NOT 8-byte aligned.
+            std::span<std::byte> arena(reinterpret_cast<std::byte*>(backing.data()) + sizeof(float), req);
+
+            std::vector<float> A(N * N * E, 0.0f), b(N * E, 0.0f), x(N * E, 0.0f);
+            for (std::size_t e = 0; e < E; ++e) {
+                // Row-permuted diagonally dominant matrix to exercise pivoting.
+                for (std::size_t r = 0; r < N; ++r) {
+                    const std::size_t pc = (r + 1) % N;
+                    for (std::size_t c = 0; c < N; ++c) {
+                        A[(r * N + c) * E + e] = (c == pc) ? (10.0f + static_cast<float>(r)) : 0.25f;
+                    }
+                }
+                // Known solution x_true = [1, 2, 3, 4], compute b = A * x_true
+                for (std::size_t r = 0; r < N; ++r) {
+                    float rhs = 0.0f;
+                    for (std::size_t c = 0; c < N; ++c) {
+                        rhs += A[(r * N + c) * E + e] * static_cast<float>(c + 1);
+                    }
+                    b[r * E + e] = rhs;
+                }
+            }
+
+            SoaBatchView<const float, N * N> Av(std::span<const float>(A), E);
+            SoaBatchView<const float, N> bv(std::span<const float>(b), E);
+            SoaBatchView<float, N> xv(std::span<float>(x), E);
+
+            Ws ws(arena, E);
+            auto lu_res = try_lu_factor_batched_soa<N, float, std::uint64_t>(Av, ws);
+            TEST_ASSERT(lu_res.ok);
+            lu_solve_batched_soa<N, float, std::uint64_t>(ws, bv, xv);
+
+            for (std::size_t e = 0; e < E; ++e) {
+                for (std::size_t r = 0; r < N; ++r) {
+                    TEST_ASSERT(approx_eq(x[r * E + e], static_cast<float>(r + 1), 1e-5f));
+                }
+            }
+        }
+    }
+
     // 8) Strided MatrixView matvec & matvec_transposed with aliased input/output
     {
         std::vector<double> buf = {
@@ -2073,7 +2379,9 @@ void test_zero_malloc_guard_catches_aligned_new() {
     };
     const std::size_t before = g_alloc_count.load(std::memory_order_acquire);
     g_track_allocs.store(true, std::memory_order_release);
-    OverAligned* p = new OverAligned{};
+    OverAligned* volatile p = new OverAligned{};
+    volatile double p_sink = p->data[0];
+    (void)p_sink;
     g_track_allocs.store(false, std::memory_order_release);
     const std::size_t after = g_alloc_count.load(std::memory_order_acquire);
     delete p;
@@ -2132,6 +2440,187 @@ void test_zero_malloc_guard_catches_aligned_new() {
     }
 }
 
+void test_matvec_fixed_extent_span() {
+    using namespace keisan;
+
+    // 2x3 matvec with fixed-extent spans
+    {
+        const std::array<double, 6> A_arr = {
+            1.0, 2.0, 3.0,
+            4.0, 5.0, 6.0
+        };
+        const std::array<double, 3> x_arr = {10.0, 20.0, 30.0};
+        std::array<double, 2> y_arr = {0.0, 0.0};
+
+        std::span<const double, 6> A(A_arr);
+        std::span<const double, 3> x(x_arr);
+        std::span<double, 2> y(y_arr);
+
+        {
+            ZeroMallocGuard guard("matvec_fixed_extent_span");
+            matvec(A, x, y, 2, 3);
+        }
+        TEST_ASSERT(approx_eq(y_arr[0], 140.0));
+        TEST_ASSERT(approx_eq(y_arr[1], 320.0));
+    }
+
+    // 2x3 matvec_transposed with fixed-extent spans
+    {
+        const std::array<double, 6> A_arr = {
+            1.0, 2.0, 3.0,
+            4.0, 5.0, 6.0
+        };
+        const std::array<double, 2> x_arr = {10.0, 20.0};
+        std::array<double, 3> y_arr = {0.0, 0.0, 0.0};
+
+        std::span<const double, 6> A(A_arr);
+        std::span<const double, 2> x(x_arr);
+        std::span<double, 3> y(y_arr);
+
+        {
+            ZeroMallocGuard guard("matvec_transposed_fixed_extent_span");
+            matvec_transposed(A, x, y, 2, 3);
+        }
+        TEST_ASSERT(approx_eq(y_arr[0], 90.0));
+        TEST_ASSERT(approx_eq(y_arr[1], 120.0));
+        TEST_ASSERT(approx_eq(y_arr[2], 150.0));
+    }
+
+    // 2x2 aliased matvec and matvec_transposed with fixed-extent spans
+    {
+        const std::array<double, 4> A_arr = {
+            2.0, 1.0,
+            0.0, 3.0
+        };
+        std::array<double, 2> xy_arr = {3.0, 4.0};
+        std::span<const double, 4> A(A_arr);
+        std::span<const double, 2> x(xy_arr);
+        std::span<double, 2> y(xy_arr);
+
+        {
+            ZeroMallocGuard guard("matvec_fixed_extent_span_alias");
+            matvec(A, x, y, 2, 2);
+        }
+        TEST_ASSERT(approx_eq(xy_arr[0], 10.0));
+        TEST_ASSERT(approx_eq(xy_arr[1], 12.0));
+
+        std::array<double, 2> xyt_arr = {1.0, 2.0};
+        std::span<const double, 2> xt(xyt_arr);
+        std::span<double, 2> yt(xyt_arr);
+
+        {
+            ZeroMallocGuard guard("matvec_transposed_fixed_extent_span_alias");
+            matvec_transposed(A, xt, yt, 2, 2);
+        }
+        TEST_ASSERT(approx_eq(xyt_arr[0], 2.0));
+        TEST_ASSERT(approx_eq(xyt_arr[1], 7.0));
+    }
+}
+
+void test_parallel_compensated_policy() {
+    using namespace keisan;
+
+    for (std::size_t n : {std::size_t{1024}, std::size_t{150000}}) {
+        std::vector<double> a(n, 1.0);
+        std::vector<double> b(n, 1.0);
+        a[0] = 1e16;
+        a[n - 1] = -1e16;
+        b[n - 1] = -1.0;
+
+        // sum_parallel(a, COMPENSATED): 1e16 + (n - 2)*1.0 + (-1e16) == n - 2
+        const double expected_sum = static_cast<double>(n - 2);
+        const double sp_comp = sum_parallel(a, ReductionPolicy::COMPENSATED);
+        TEST_ASSERT(approx_eq(sp_comp, expected_sum, 1e-12, 1e-12));
+
+        // dot_parallel(a, b, COMPENSATED): (1e16*1) + (n - 2)*1.0 + (1e16*(-1)) == n - 2
+        a[n - 1] = 1e16;
+        const double dp_comp = dot_parallel(a, b, ReductionPolicy::COMPENSATED);
+        TEST_ASSERT(approx_eq(dp_comp, expected_sum, 1e-12, 1e-12));
+    }
+}
+
+void test_zero_extent_view_slicing() {
+    using namespace keisan;
+
+    // MatrixView with zero rows and non-zero cols (nullptr data)
+    {
+        MatrixView<double> m_zero_rows(nullptr, 0, 3);
+        auto c1 = m_zero_rows.col(1);
+        TEST_ASSERT(c1.empty());
+        TEST_ASSERT(c1.data() == nullptr);
+
+        auto sub = m_zero_rows.subview(0, 1, 0, 2);
+        TEST_ASSERT(sub.empty());
+        TEST_ASSERT(sub.rows() == 0 && sub.cols() == 2);
+        TEST_ASSERT(sub.data() == nullptr);
+    }
+
+    // MatrixView with non-zero rows, zero cols, and non-zero row_stride (nullptr data)
+    {
+        MatrixView<double> m_zero_cols(nullptr, 3, 0, 4);
+        auto r1 = m_zero_cols.row(1);
+        TEST_ASSERT(r1.empty());
+        TEST_ASSERT(r1.data() == nullptr);
+
+        auto sub = m_zero_cols.subview(1, 0, 2, 0);
+        TEST_ASSERT(sub.empty());
+        TEST_ASSERT(sub.rows() == 2 && sub.cols() == 0);
+        TEST_ASSERT(sub.data() == nullptr);
+    }
+
+    // Static zero-extent MatrixView
+    {
+        MatrixView<double, 0, 3> m_static_zero_rows(nullptr);
+        auto c2 = m_static_zero_rows.col(2);
+        TEST_ASSERT(c2.empty());
+        TEST_ASSERT(c2.data() == nullptr);
+    }
+
+    // TensorView3D with zero nx (nullptr data, non-zero strides)
+    {
+        TensorView3D<double> t_zero_x(nullptr, 0, 3, 2, 4, 12);
+        auto s1 = t_zero_x.slice_z(1);
+        TEST_ASSERT(s1.empty() && s1.rows() == 3 && s1.cols() == 0);
+        TEST_ASSERT(s1.data() == nullptr);
+
+        auto px = t_zero_x.pencil_x(1, 1);
+        TEST_ASSERT(px.empty());
+        TEST_ASSERT(px.data() == nullptr);
+
+        auto sub = t_zero_x.subview(0, 1, 1, 0, 2, 1);
+        TEST_ASSERT(sub.empty() && sub.nx() == 0 && sub.ny() == 2 && sub.nz() == 1);
+        TEST_ASSERT(sub.data() == nullptr);
+    }
+
+    // TensorView3D with zero ny (nullptr data)
+    {
+        TensorView3D<double> t_zero_y(nullptr, 3, 0, 2, 3, 12);
+        auto s1 = t_zero_y.slice_z(1);
+        TEST_ASSERT(s1.empty() && s1.rows() == 0 && s1.cols() == 3);
+        TEST_ASSERT(s1.data() == nullptr);
+
+        auto py = t_zero_y.pencil_y(1, 1);
+        TEST_ASSERT(py.empty());
+        TEST_ASSERT(py.data() == nullptr);
+
+        auto sub = t_zero_y.subview(1, 0, 1, 2, 0, 1);
+        TEST_ASSERT(sub.empty() && sub.nx() == 2 && sub.ny() == 0 && sub.nz() == 1);
+        TEST_ASSERT(sub.data() == nullptr);
+    }
+
+    // TensorView3D with zero nz (nullptr data)
+    {
+        TensorView3D<double> t_zero_z(nullptr, 3, 2, 0);
+        auto pz = t_zero_z.pencil_z(1, 1);
+        TEST_ASSERT(pz.empty());
+        TEST_ASSERT(pz.data() == nullptr);
+
+        auto sub = t_zero_z.subview(1, 1, 0, 2, 1, 0);
+        TEST_ASSERT(sub.empty() && sub.nx() == 2 && sub.ny() == 1 && sub.nz() == 0);
+        TEST_ASSERT(sub.data() == nullptr);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2169,6 +2658,9 @@ int main() {
     test_views_and_sparse_krylov();
     test_openmp_large_parallel_and_repro();
     test_zero_malloc_guard_catches_aligned_new();
+    test_matvec_fixed_extent_span();
+    test_parallel_compensated_policy();
+    test_zero_extent_view_slicing();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;

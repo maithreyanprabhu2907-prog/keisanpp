@@ -4,7 +4,6 @@
 #include <keisan/keisan.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -19,11 +18,7 @@
 #include <omp.h>
 #endif
 
-#if defined(_MSC_VER)
-#define BENCH_NOINLINE __declspec(noinline)
-#else
 #define BENCH_NOINLINE __attribute__((noinline))
-#endif
 
 using namespace keisan;
 
@@ -39,12 +34,7 @@ constexpr double kUnstablePrintSpread = 1.5;
 constexpr double kQuickMaxSpread = 4.0;
 
 inline void escape_memory(void* p) {
-#if defined(_MSC_VER) && !defined(__clang__)
-    std::atomic_signal_fence(std::memory_order_seq_cst);
-    (void)p;
-#else
     asm volatile("" : : "r"(p) : "memory");
-#endif
 }
 
 // Mutates an element by 1.0 (> 0.5 ULP for |x| < 2^52) so the compiler cannot

@@ -143,7 +143,7 @@ namespace keisan {
             [[nodiscard]] friend constexpr iterator operator+(difference_type n, iterator it) noexcept { return it += n; }
             [[nodiscard]] friend constexpr iterator operator-(iterator it, difference_type n) noexcept { return it -= n; }
             [[nodiscard]] friend constexpr difference_type operator-(const iterator& a, const iterator& b) noexcept {
-                return (a.ptr_ - b.ptr_) / static_cast<difference_type>(a.stride_);
+                return (a.ptr_ == b.ptr_ || a.stride_ == 0) ? 0 : (a.ptr_ - b.ptr_) / static_cast<difference_type>(a.stride_);
             }
 
             [[nodiscard]] friend constexpr bool operator==(const iterator& a, const iterator& b) noexcept { return a.ptr_ == b.ptr_; }

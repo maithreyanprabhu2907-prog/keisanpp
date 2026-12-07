@@ -1071,7 +1071,7 @@ std::string generate_markdown_report(const std::vector<SizeBenchmarkGroup>& grou
     ss << "## Comprehensive Performance Benchmarks (-Ofast Optimization)\n\n";
     ss << "Benchmark configuration & hardware environment:\n";
     ss << "- **CPU Microarchitecture**: AMD Ryzen 5 5500 (6 Cores / 12 Hardware Threads, AVX2, FMA3, 16 MB L3 Cache)\n";
-    ss << "- **Compiler Optimization**: `-Ofast` mode (MSVC `/O2 /fp:fast /openmp /arch:AVX2` | GCC/Clang `-Ofast -fopenmp -mavx2`)\n";
+    ss << "- **Compiler Optimization**: `-Ofast` mode (GCC/Clang `-Ofast -fopenmp -mavx2`)\n";
     ss << "- **Core Workload**: Multi-vector linear combination (`out = 2.5 * a + 1.5 * b - 0.5 * c`)\n";
     ss << "- **Arithmetic Precision**: `double` (64-bit IEEE-754 floating point with fast math enabled)\n";
     ss << "- **Memory Traffic**: 32 bytes/element (3 reads + 1 write)\n";
@@ -1255,7 +1255,7 @@ std::string generate_markdown_report(const std::vector<SizeBenchmarkGroup>& grou
 
     // 7. -Ofast Optimization Analysis
     ss << "### `-Ofast` Microarchitectural Optimization Analysis\n\n";
-    ss << "Building with `-Ofast` (or MSVC `/fp:fast /O2 /openmp /arch:AVX2`) yields critical performance enhancements on modern x86-64 processors:\n\n";
+    ss << "Building with `-Ofast` yields critical performance enhancements on modern x86-64 processors:\n\n";
     ss << "1. **Hardware FMA Fusing**: Allows the compiler to fuse multiplication and addition operations into single-cycle hardware `vfmadd213pd` / `vfmadd231pd` instructions, doubling theoretical peak floating-point throughput.\n";
     ss << "2. **Tree Reassociation**: Enables out-of-order algebraic reassociation across `keisan`'s 8-way unrolled reduction trees (`sum`, `dot`), breaking serial accumulator dependency chains and saturating CPU execution ports.\n";
     ss << "3. **64-Byte Cache Alignment**: `aligned_vector<T>` ensures zero split-cache-line loads and unaligned penalties across AVX2 256-bit registers.\n";

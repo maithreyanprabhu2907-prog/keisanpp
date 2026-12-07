@@ -679,9 +679,13 @@ int main() {
 #if defined(_OPENMP)
     // Warm up OpenMP runtime thread pool before ZeroMallocGuard checks.
     {
-        using namespace keisan;
-        std::vector<double> w_in(64, 1.0), w_out(64, 0.0);
-        assign_parallel(w_out, 2.0 * w_in);
+        int omp_warm = 0;
+        #pragma omp parallel reduction(+:omp_warm)
+        {
+            omp_warm += 1;
+        }
+        volatile int omp_sink = omp_warm;
+        (void)omp_sink;
     }
 #endif
 

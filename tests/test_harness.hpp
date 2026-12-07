@@ -62,25 +62,16 @@ namespace keisan_test_detail {
 
 inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
     const std::size_t bytes = size == 0 ? 1 : size;
-#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
-    return _aligned_malloc(bytes, align);
-#else
     void* p = nullptr;
     const std::size_t a = align < sizeof(void*) ? sizeof(void*) : align;
     if (posix_memalign(&p, a, bytes) != 0) {
         return nullptr;
     }
     return p;
-#endif
 }
 
 inline void free_aligned_impl(void* ptr) noexcept {
-    if (!ptr) return;
-#if defined(_WIN32) || defined(_MSC_VER) || defined(__MINGW32__)
-    _aligned_free(ptr);
-#else
     std::free(ptr);
-#endif
 }
 
 inline void* alloc_unaligned(std::size_t size) noexcept {

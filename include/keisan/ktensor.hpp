@@ -193,6 +193,12 @@ namespace keisan {
         matvec(matrix, input_vec, output_vec, matrix_rows, matrix_cols, std::span<VecOutT>{});
     }
 
+    template<std::size_t Rows, std::size_t Cols, typename MatT, typename VecInT, typename VecOutT>
+    KEISAN_HOST_DEVICE inline void matvec_static(const MatT* matrix, const VecInT* input_vec, VecOutT* output_vec);
+
+    template<std::size_t Rows, std::size_t Cols, typename MatT, typename VecInT, typename VecOutT>
+    KEISAN_HOST_DEVICE inline void matvec_transposed_static(const MatT* matrix, const VecInT* input_vec, VecOutT* output_vec);
+
     template<typename MatT, typename VecInT, typename VecOutT, std::size_t MatExt, std::size_t InExt, std::size_t OutExt>
         requires (!std::is_const_v<VecOutT>)
     KEISAN_HOST_DEVICE inline void matvec(
@@ -1997,7 +2003,12 @@ namespace keisan {
             return;
         }
 
-        const bool aliased = detail::memory_ranges_overlap(in_tensor, in_total * sizeof(InT), out_tensor, out_total * sizeof(OutT));
+        const std::size_t in_axis_dim = (axis_idx == 0) ? dim_x : ((axis_idx == 1) ? dim_y : dim_z);
+        const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
+        const std::size_t op_elems = od * in_axis_dim;
+        const bool aliased =
+            detail::memory_ranges_overlap(in_tensor, in_total * sizeof(InT), out_tensor, out_total * sizeof(OutT)) ||
+            detail::memory_ranges_overlap(op_matrix, op_elems * sizeof(MatT), out_tensor, out_total * sizeof(OutT));
         if (aliased) {
             detail::with_overlap_scratch<OutT, 1024>(
                 out_total, scratch,
@@ -2120,7 +2131,8 @@ namespace keisan {
         std::size_t dim_x,
         std::size_t dim_y,
         std::size_t dim_z,
-        std::size_t batch_size
+        std::size_t batch_size,
+        std::span<OutT> scratch = {}
     ) {
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         static_assert(axis_idx <= 2, "keisan: contract_axis_batched Axis must be 0 (X), 1 (Y), or 2 (Z)");
@@ -2169,10 +2181,14 @@ namespace keisan {
             return;
         }
 
-        const bool aliased = detail::memory_ranges_overlap(in_tensor, total_in * sizeof(InT), out_tensor, total_out * sizeof(OutT));
+        const std::size_t in_axis_dim = (axis_idx == 0) ? dim_x : ((axis_idx == 1) ? dim_y : dim_z);
+        const std::size_t op_elems = od * in_axis_dim;
+        const bool op_aliased = detail::memory_ranges_overlap(op_matrix, op_elems * sizeof(MatT), out_tensor, total_out * sizeof(OutT));
+        const bool aliased = detail::memory_ranges_overlap(in_tensor, total_in * sizeof(InT), out_tensor, total_out * sizeof(OutT)) || op_aliased;
         if (aliased) {
             constexpr std::size_t STACK_TOTAL_CAP = 1024;
-            if (static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
+            if (!op_aliased &&
+                static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
                 in_elem == out_elem && out_elem <= STACK_TOTAL_CAP) {
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
                 #pragma omp parallel for schedule(static) if(batch_size >= 64 && total_out >= 4096)
@@ -2200,7 +2216,7 @@ namespace keisan {
                 return;
             }
             detail::with_overlap_scratch<OutT, STACK_TOTAL_CAP>(
-                total_out, std::span<OutT>{},
+                total_out, scratch,
                 "keisan: contract_axis_batched aliased buffer exceeds stack capacity",
                 [&](OutT* buf) {
                     for (std::size_t b = 0; b < batch_size; ++b) {
@@ -2242,7 +2258,8 @@ namespace keisan {
         std::size_t dim_x,
         std::size_t dim_y,
         std::size_t dim_z,
-        std::size_t batch_size
+        std::size_t batch_size,
+        std::span<OutT> scratch = {}
     ) {
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0 || out_axis_dim == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
@@ -2272,7 +2289,7 @@ namespace keisan {
             return;
         }
         contract_axis_batched<AxisDir, OutDim, InDim>(
-            op_matrix.data(), in_tensor.data(), out_tensor.data(), out_axis_dim, dim_x, dim_y, dim_z, batch_size);
+            op_matrix.data(), in_tensor.data(), out_tensor.data(), out_axis_dim, dim_x, dim_y, dim_z, batch_size, scratch);
     }
 
     // Batched square 3D tensor contraction across batch_size elements.
@@ -2284,11 +2301,30 @@ namespace keisan {
         std::size_t dim_x,
         std::size_t dim_y,
         std::size_t dim_z,
-        std::size_t batch_size
+        std::size_t batch_size,
+        std::span<OutT> scratch = {}
     ) {
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
-        contract_axis_batched<AxisDir, AxisDim, AxisDim>(op_matrix, in_tensor, out_tensor, dim, dim_x, dim_y, dim_z, batch_size);
+        contract_axis_batched<AxisDir, AxisDim, AxisDim>(op_matrix, in_tensor, out_tensor, dim, dim_x, dim_y, dim_z, batch_size, scratch);
+    }
+
+    template<auto AxisDir, std::size_t AxisDim = 0, typename MatT, typename InT, typename OutT>
+    inline void contract_axis_batched(
+        const MatT* op_matrix,
+        const InT* in_tensor,
+        OutT* out_tensor,
+        std::size_t dim_x,
+        std::size_t dim_y,
+        std::size_t dim_z,
+        std::size_t batch_size,
+        WorkspaceArena& arena
+    ) {
+        if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
+        const std::size_t elem = dim_x * dim_y * dim_z;
+        const std::size_t total_out = batch_size * elem;
+        auto scratch = arena.allocate<OutT>(total_out);
+        contract_axis_batched<AxisDir, AxisDim>(op_matrix, in_tensor, out_tensor, dim_x, dim_y, dim_z, batch_size, scratch);
     }
 
     template<auto AxisDir, std::size_t AxisDim = 0, typename MatT, typename InT, typename OutT,
@@ -2300,7 +2336,8 @@ namespace keisan {
         std::size_t dim_x,
         std::size_t dim_y,
         std::size_t dim_z,
-        std::size_t batch_size
+        std::size_t batch_size,
+        std::span<OutT> scratch = {}
     ) {
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
@@ -2321,7 +2358,7 @@ namespace keisan {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_axis_batched span size too small");
             return;
         }
-        contract_axis_batched<AxisDir, AxisDim>(op_matrix.data(), in_tensor.data(), out_tensor.data(), dim_x, dim_y, dim_z, batch_size);
+        contract_axis_batched<AxisDir, AxisDim>(op_matrix.data(), in_tensor.data(), out_tensor.data(), dim_x, dim_y, dim_z, batch_size, scratch);
     }
 
 } // namespace keisan
