@@ -191,12 +191,14 @@ namespace keisan {
 
         [[nodiscard]] constexpr std::span<T, Cols> row(std::size_t r) const noexcept {
             assert(r < rows() && "keisan: MatrixView row index out of bounds");
-            return std::span<T, Cols>(data_ + r * row_stride_, cols());
+            T* ptr = (cols() == 0 || data_ == nullptr) ? nullptr : (data_ + r * row_stride_);
+            return std::span<T, Cols>(ptr, cols());
         }
 
         [[nodiscard]] constexpr StridedSpan<T> col(std::size_t c) const noexcept {
             assert(c < cols() && "keisan: MatrixView col index out of bounds");
-            return StridedSpan<T>(data_ + c, rows(), row_stride_);
+            T* ptr = (rows() == 0 || data_ == nullptr) ? nullptr : (data_ + c);
+            return StridedSpan<T>(ptr, rows(), row_stride_);
         }
 
         [[nodiscard]] constexpr MatrixView<T> subview(
@@ -211,8 +213,11 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: MatrixView subview out of range");
             }
 #endif
+            T* ptr = (num_rows == 0 || num_cols == 0 || data_ == nullptr)
+                ? nullptr
+                : (data_ + row_offset * row_stride_ + col_offset);
             return MatrixView<T>(
-                data_ + row_offset * row_stride_ + col_offset,
+                ptr,
                 num_rows,
                 num_cols,
                 row_stride_
@@ -440,22 +445,26 @@ namespace keisan {
 
         [[nodiscard]] constexpr MatrixView<T, Ny, Nx> slice_z(std::size_t z) const noexcept {
             assert(z < nz() && "keisan: TensorView3D z-slice out of bounds");
-            return MatrixView<T, Ny, Nx>(data_ + z * stride_z_, ny(), nx(), stride_y_);
+            T* ptr = (nx() == 0 || ny() == 0 || data_ == nullptr) ? nullptr : (data_ + z * stride_z_);
+            return MatrixView<T, Ny, Nx>(ptr, ny(), nx(), stride_y_);
         }
 
         [[nodiscard]] constexpr std::span<T, Nx> pencil_x(std::size_t y, std::size_t z) const noexcept {
             assert(y < ny() && z < nz() && "keisan: TensorView3D pencil_x index out of bounds");
-            return std::span<T, Nx>(data_ + y * stride_y_ + z * stride_z_, nx());
+            T* ptr = (nx() == 0 || data_ == nullptr) ? nullptr : (data_ + y * stride_y_ + z * stride_z_);
+            return std::span<T, Nx>(ptr, nx());
         }
 
         [[nodiscard]] constexpr StridedSpan<T> pencil_y(std::size_t x, std::size_t z) const noexcept {
             assert(x < nx() && z < nz() && "keisan: TensorView3D pencil_y index out of bounds");
-            return StridedSpan<T>(data_ + x + z * stride_z_, ny(), stride_y_);
+            T* ptr = (ny() == 0 || data_ == nullptr) ? nullptr : (data_ + x + z * stride_z_);
+            return StridedSpan<T>(ptr, ny(), stride_y_);
         }
 
         [[nodiscard]] constexpr StridedSpan<T> pencil_z(std::size_t x, std::size_t y) const noexcept {
             assert(x < nx() && y < ny() && "keisan: TensorView3D pencil_z index out of bounds");
-            return StridedSpan<T>(data_ + x + y * stride_y_, nz(), stride_z_);
+            T* ptr = (nz() == 0 || data_ == nullptr) ? nullptr : (data_ + x + y * stride_y_);
+            return StridedSpan<T>(ptr, nz(), stride_z_);
         }
 
         [[nodiscard]] constexpr TensorView3D<T> subview(
@@ -473,8 +482,11 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: TensorView3D subview out of range");
             }
 #endif
+            T* ptr = (sub_nx == 0 || sub_ny == 0 || sub_nz == 0 || data_ == nullptr)
+                ? nullptr
+                : (data_ + x_offset + y_offset * stride_y_ + z_offset * stride_z_);
             return TensorView3D<T>(
-                data_ + x_offset + y_offset * stride_y_ + z_offset * stride_z_,
+                ptr,
                 sub_nx,
                 sub_ny,
                 sub_nz,
@@ -1169,7 +1181,7 @@ namespace keisan {
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         constexpr std::size_t eff_out_dim = (OutDim > 0) ? OutDim : ((MatRows != std::dynamic_extent) ? MatRows : 0);
         constexpr std::size_t eff_in_dim = (InDim > 0) ? InDim : ((MatCols != std::dynamic_extent) ? MatCols : 0);
-        const std::size_t in_axis_dim = (axis_idx == 0) ? nx : (axis_idx == 1 ? ny : nz);
+        [[maybe_unused]] const std::size_t in_axis_dim = (axis_idx == 0) ? nx : (axis_idx == 1 ? ny : nz);
         KEISAN_CHECK_SIZE_EQ(in_axis_dim, op_matrix.cols(), "keisan: contract_axis_batched flat-buffer input axis mismatch with op_matrix.cols()");
         const std::size_t out_dim = op_matrix.rows();
         const std::size_t out_nx = (axis_idx == 0) ? out_dim : nx;

@@ -57,11 +57,7 @@
 
 #ifndef SYCL_EXTERNAL
 #if defined(__SYCL_DEVICE_ONLY__) || defined(SYCL_LANGUAGE_VERSION)
-#if defined(_MSC_VER) && !defined(__clang__)
-#define SYCL_EXTERNAL __declspec(sycl_device)
-#else
 #define SYCL_EXTERNAL __attribute__((sycl_device))
-#endif
 #else
 #define SYCL_EXTERNAL
 #endif
@@ -87,10 +83,7 @@
 // Inlining, Restrict, Vectorization Pragmas, and Error Macros
 // ============================================================================
 
-#if defined(_MSC_VER)
-#define KEISAN_FORCE_INLINE __forceinline
-#define KEISAN_NOINLINE __declspec(noinline)
-#elif defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__)
 #define KEISAN_FORCE_INLINE inline __attribute__((always_inline))
 #define KEISAN_NOINLINE __attribute__((noinline))
 #else
@@ -103,15 +96,11 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 #define KEISAN_RESTRICT __restrict__
-#elif defined(_MSC_VER)
-#define KEISAN_RESTRICT __restrict
 #else
 #define KEISAN_RESTRICT
 #endif
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#define KEISAN_PRAGMA_SIMD __pragma(loop(ivdep))
-#elif defined(__clang__)
+#if defined(__clang__)
 #define KEISAN_PRAGMA_SIMD _Pragma("clang loop vectorize(assume_safety)")
 #elif defined(__GNUC__)
 #define KEISAN_PRAGMA_SIMD _Pragma("GCC ivdep")
@@ -721,14 +710,14 @@ namespace keisan::simd {
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> fma(const SimdVec<double>& a, const SimdVec<double>& b, const SimdVec<double>& c) noexcept {
-#if defined(__FMA__) || (defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__))
+#if defined(__FMA__)
         return SimdVec<double>(_mm256_fmadd_pd(a.v_, b.v_, c.v_));
 #else
         return a * b + c;
 #endif
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> fma(const SimdVec<float>& a, const SimdVec<float>& b, const SimdVec<float>& c) noexcept {
-#if defined(__FMA__) || (defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__))
+#if defined(__FMA__)
         return SimdVec<float>(_mm256_fmadd_ps(a.v_, b.v_, c.v_));
 #else
         return a * b + c;
@@ -967,14 +956,14 @@ namespace keisan::simd {
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> fma(const SimdVec<double>& a, const SimdVec<double>& b, const SimdVec<double>& c) noexcept {
-#if defined(__FMA__) || (defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__))
+#if defined(__FMA__)
         return SimdVec<double>(_mm_fmadd_pd(a.v_, b.v_, c.v_));
 #else
         return a * b + c;
 #endif
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> fma(const SimdVec<float>& a, const SimdVec<float>& b, const SimdVec<float>& c) noexcept {
-#if defined(__FMA__) || (defined(_MSC_VER) && !defined(__clang__) && defined(__AVX2__))
+#if defined(__FMA__)
         return SimdVec<float>(_mm_fmadd_ps(a.v_, b.v_, c.v_));
 #else
         return a * b + c;

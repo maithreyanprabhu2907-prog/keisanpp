@@ -50,3 +50,23 @@ Every run checks:
 | `STREAM_AXPY` | **86.61 GB/s** | Fits in L3 cache |
 | `DOT_PAR` (12 threads, OpenMP) | **211.53 GB/s** | Multi-core in L3 cache |
 | `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **2.66 GB/s** | Don't use `assign_stream` for small arrays |
+
+---
+
+## Domain Benchmarks
+
+In addition to `regression_bench`, three focused benchmark executables are built when `-DKEISAN_BUILD_BENCHMARKS=ON` is enabled:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_BENCHMARKS=ON
+cmake --build build --target bench_core_reduce bench_tensor_views bench_sparse -j
+./build/bench_core_reduce
+./build/bench_tensor_views
+./build/bench_sparse
+```
+
+| Target | Source | What It Measures |
+|---|---|---|
+| **`bench_core_reduce`** | [`benchmarks/bench_core_reduce.cpp`](../benchmarks/bench_core_reduce.cpp) | `WorkspaceArena` vs `std::vector`/`aligned_vector` scratch allocation and partial-overlap `assign`; `StridedSpan` (`stride=3`) vs contiguous `std::span` (`assign`, `sum`, `dot`); `sum`, `dot`/`dot_conj`, `norm_l1`, `norm_inf`, `reduce_min`, `reduce_max` across `FAST`, `REPRODUCIBLE`, `COMPENSATED`, and `*_parallel(FAST)` (`float`, `double`, `std::complex<double>`). |
+| **`bench_tensor_views`** | [`benchmarks/bench_tensor_views.cpp`](../benchmarks/bench_tensor_views.cpp) | `matvec`, `matvec_static<16,16>`, `matvec_transposed`, and `MatrixView` (contiguous vs strided subview); `contract_axis_batched` along `Axis::X`/`Y`/`Z` (`N=4,6,8`, `float`/`double`) and `TensorView3D` overloads; `solve_batched_soa` vs amortized `lu_factor_batched_soa` + `lu_solve_batched_soa` (`N=4,8,16`); `transpose_aos_to_soa`/`transpose_soa_to_aos`, `gather`, and `scatter_add`. |
+| **`bench_sparse`** | [`benchmarks/bench_sparse.cpp`](../benchmarks/bench_sparse.cpp) | `spmv` across 2D (`128×128`, `256×256`) and 3D (`32×32×32`) Laplacians (`float`/`double`, `uint32_t`/`size_t`); `JacobiPreconditioner`, `BlockJacobiPreconditioner(bs=4)`, and `Ilu0Preconditioner` setup/factorize/apply; `cg_solve` (2D SPD Laplacian) and `gmres_solve(30)` / `bicgstab_solve` (nonsymmetric 2D convection-diffusion) comparing unpreconditioned, Jacobi, BlockJacobi, and ILU(0) (ms/solve and iterations). |

@@ -110,11 +110,13 @@ namespace keisan::simd {
             );
         }
         [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator/(const SimdVec& o) const noexcept {
-            const real_vec denom = o.re_ * o.re_ + o.im_ * o.im_;
-            return SimdVec(
-                (re_ * o.re_ + im_ * o.im_) / denom,
-                (im_ * o.re_ - re_ * o.im_) / denom
-            );
+            // Smith's scaled complex division to prevent denominator overflow/underflow
+            const auto c_ge_d = abs(o.re_) >= abs(o.im_);
+            const real_vec r = select(c_ge_d, o.im_ / o.re_, o.re_ / o.im_);
+            const real_vec denom = select(c_ge_d, o.re_ + o.im_ * r, o.im_ + o.re_ * r);
+            const real_vec num_re = select(c_ge_d, re_ + im_ * r, re_ * r + im_);
+            const real_vec num_im = select(c_ge_d, im_ - re_ * r, im_ * r - re_);
+            return SimdVec(num_re / denom, num_im / denom);
         }
 
         KEISAN_FORCE_INLINE SimdVec& operator+=(const SimdVec& o) noexcept {
@@ -1021,28 +1023,28 @@ namespace keisan {
         }
 
         template<typename S>
-        KEISAN_HOST_DEVICE_INLINE constexpr bool has_partial_overlap(const ScalarVal<S>&, const char*, const char*, std::size_t) noexcept {
+        KEISAN_HOST_DEVICE_INLINE constexpr bool has_partial_overlap(const ScalarVal<S>&, const char*, const char*, std::size_t, std::size_t = 1) noexcept {
             return false;
         }
 
         template<typename Vec>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const VecRef<Vec>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size) noexcept {
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const VecRef<Vec>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             using SrcT = std::remove_cv_t<typename VecRef<Vec>::value_type>;
             if (!ref.data() || ref.size() == 0) return false;
             const char* p_begin = reinterpret_cast<const char*>(ref.data());
             const char* p_end = p_begin + ref.size() * sizeof(SrcT);
             const std::less<const char*> lt{};
             if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return false;
-            return !(p_begin == dst_begin && sizeof(SrcT) == dst_elem_size);
+            return !(p_begin == dst_begin && dst_stride == 1 && sizeof(SrcT) == dst_elem_size);
         }
 
         template<typename Vec>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const OwnedVecLeaf<Vec>&, const char*, const char*, std::size_t) noexcept {
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const OwnedVecLeaf<Vec>&, const char*, const char*, std::size_t, std::size_t = 1) noexcept {
             return false;
         }
 
         template<typename T>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const StridedSpan<T>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size) noexcept {
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const StridedSpan<T>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             using SrcT = std::remove_cv_t<T>;
             if (!ref.data() || ref.size() == 0) return false;
             const char* p_begin = reinterpret_cast<const char*>(ref.data());
@@ -1050,25 +1052,25 @@ namespace keisan {
             const char* p_end = p_begin + span_elems * sizeof(SrcT);
             const std::less<const char*> lt{};
             if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return false;
-            return !(p_begin == dst_begin && ref.stride() == 1 && sizeof(SrcT) == dst_elem_size);
+            return !(p_begin == dst_begin && ref.stride() == dst_stride && sizeof(SrcT) == dst_elem_size);
         }
 
         template<typename Op, typename L, typename R>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const BinExpr<Op, L, R>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size) noexcept {
-            return has_partial_overlap(expr.lhs, dst_begin, dst_end, dst_elem_size) ||
-                   has_partial_overlap(expr.rhs, dst_begin, dst_end, dst_elem_size);
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const BinExpr<Op, L, R>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            return has_partial_overlap(expr.lhs, dst_begin, dst_end, dst_elem_size, dst_stride) ||
+                   has_partial_overlap(expr.rhs, dst_begin, dst_end, dst_elem_size, dst_stride);
         }
 
         template<typename Op, typename Arg>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const UnaryExpr<Op, Arg>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size) noexcept {
-            return has_partial_overlap(expr.operand, dst_begin, dst_end, dst_elem_size);
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const UnaryExpr<Op, Arg>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            return has_partial_overlap(expr.operand, dst_begin, dst_end, dst_elem_size, dst_stride);
         }
 
         template<typename Op, typename A, typename B, typename C>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const TernaryExpr<Op, A, B, C>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size) noexcept {
-            return has_partial_overlap(expr.a, dst_begin, dst_end, dst_elem_size) ||
-                   has_partial_overlap(expr.b, dst_begin, dst_end, dst_elem_size) ||
-                   has_partial_overlap(expr.c, dst_begin, dst_end, dst_elem_size);
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const TernaryExpr<Op, A, B, C>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            return has_partial_overlap(expr.a, dst_begin, dst_end, dst_elem_size, dst_stride) ||
+                   has_partial_overlap(expr.b, dst_begin, dst_end, dst_elem_size, dst_stride) ||
+                   has_partial_overlap(expr.c, dst_begin, dst_end, dst_elem_size, dst_stride);
         }
 
         // Single shared overlap-scratch helper replacing duplicated STACK_BUF_CAP -> scratch -> zero-malloc/heap/device ladders
@@ -1255,16 +1257,18 @@ namespace keisan {
             const char* dst_begin = reinterpret_cast<const char*>(dst);
             const char* dst_end = dst_begin + count * sizeof(T);
             if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+                const std::size_t loop_count =
+                    (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : count;
                 detail::with_overlap_scratch<T, 1024>(
-                    count, std::forward<Scratch>(scratch),
+                    loop_count, std::forward<Scratch>(scratch),
                     "keisan: assign_into partial overlap scratch/buffer error",
                     [&](T* buf) {
-                        for (std::size_t i = 0; i < count; ++i) {
+                        for (std::size_t i = 0; i < loop_count; ++i) {
                             buf[i] = static_cast<T>(storage[i]);
                         }
                     },
                     [&](const T* buf) {
-                        for (std::size_t i = 0; i < count; ++i) {
+                        for (std::size_t i = 0; i < loop_count; ++i) {
                             dst[i] = buf[i];
                         }
                     }
@@ -1394,16 +1398,19 @@ namespace keisan {
             const char* dst_begin = reinterpret_cast<const char*>(p);
             const char* dst_end = dst_begin + n * sizeof(T);
             if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+                constexpr std::size_t EffectiveExtent = static_extent_v<StorageT>;
+                const std::size_t loop_n =
+                    (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : n;
                 with_overlap_scratch<T, 1024>(
-                    n, scratch,
+                    loop_n, scratch,
                     "keisan: apply_vec_inplace_ptr partial overlap scratch/buffer error",
                     [&](T* buf) {
-                        for (std::size_t i = 0; i < n; ++i) {
+                        for (std::size_t i = 0; i < loop_n; ++i) {
                             buf[i] = static_cast<T>(storage[i]);
                         }
                     },
                     [&](const T* buf) {
-                        for (std::size_t i = 0; i < n; ++i) {
+                        for (std::size_t i = 0; i < loop_n; ++i) {
                             fn(p[i], buf[i]);
                         }
                     }
@@ -1490,7 +1497,7 @@ namespace keisan {
             const char* dst_begin = reinterpret_cast<const char*>(dst.data());
             const std::size_t span_elems = (dst.stride() == 0) ? 1 : ((n - 1) * dst.stride() + 1);
             const char* dst_end = dst_begin + span_elems * sizeof(T);
-            if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+            if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T), dst.stride())) {
                 with_overlap_scratch<T, 1024>(
                     n, std::span<T>{},
                     "keisan: StridedSpan compound assignment overlap exceeds stack buffer",
@@ -1576,7 +1583,7 @@ namespace keisan {
             const char* dst_begin = reinterpret_cast<const char*>(dst.data());
             const std::size_t span_elems = (dst.stride() == 0) ? 1 : ((n - 1) * dst.stride() + 1);
             const char* dst_end = dst_begin + span_elems * sizeof(T);
-            if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+            if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T), dst.stride())) {
                 with_overlap_scratch<T, 1024>(
                     n, std::forward<Scratch>(scratch),
                     "keisan: StridedSpan assignment overlap exceeds stack buffer",
@@ -1874,13 +1881,15 @@ namespace keisan {
             return std::move(lhs);
         }
 
-        template<typename T, typename Alloc, Scalar S> requires detail::is_valid_numeric_v<T>
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator+(std::vector<T, Alloc>&& lhs, const S& scalar) noexcept {
             lhs += scalar;
             return std::move(lhs);
         }
 
-        template<Scalar S, typename T, typename Alloc> requires detail::is_valid_numeric_v<T>
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator+(const S& scalar, std::vector<T, Alloc>&& rhs) noexcept {
             rhs += scalar;
             return std::move(rhs);
@@ -1908,13 +1917,15 @@ namespace keisan {
             return std::move(lhs);
         }
 
-        template<typename T, typename Alloc, Scalar S> requires detail::is_valid_numeric_v<T>
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator-(std::vector<T, Alloc>&& lhs, const S& scalar) noexcept {
             lhs -= scalar;
             return std::move(lhs);
         }
 
-        template<Scalar S, typename T, typename Alloc> requires detail::is_valid_numeric_v<T>
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator-(const S& scalar, std::vector<T, Alloc>&& rhs) noexcept {
             detail::apply_scalar_inplace(rhs, scalar, [](auto& r, const auto& s) noexcept { r = s - r; });
             return std::move(rhs);
@@ -1942,13 +1953,15 @@ namespace keisan {
             return std::move(lhs);
         }
 
-        template<typename T, typename Alloc, Scalar S> requires detail::is_valid_numeric_v<T>
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator*(std::vector<T, Alloc>&& lhs, const S& scalar) noexcept {
             lhs *= scalar;
             return std::move(lhs);
         }
 
-        template<Scalar S, typename T, typename Alloc> requires detail::is_valid_numeric_v<T>
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator*(const S& scalar, std::vector<T, Alloc>&& rhs) noexcept {
             rhs *= scalar;
             return std::move(rhs);
@@ -1976,13 +1989,15 @@ namespace keisan {
             return std::move(lhs);
         }
 
-        template<typename T, typename Alloc, Scalar S> requires detail::is_valid_numeric_v<T>
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator/(std::vector<T, Alloc>&& lhs, const S& scalar) noexcept {
             lhs /= scalar;
             return std::move(lhs);
         }
 
-        template<Scalar S, typename T, typename Alloc> requires detail::is_valid_numeric_v<T>
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && std::is_same_v<std::common_type_t<T, S>, T>
         [[nodiscard]] inline std::vector<T, Alloc> operator/(const S& scalar, std::vector<T, Alloc>&& rhs) noexcept {
             detail::apply_scalar_inplace(rhs, scalar, [](auto& r, const auto& s) noexcept { r = s / r; });
             return std::move(rhs);
@@ -2044,6 +2059,80 @@ namespace keisan {
         [[nodiscard]] inline auto operator/(const Lhs& lhs, std::vector<T, Alloc>&& rhs) {
             return detail::make_bin_expr(detail::OpDiv{}, lhs, std::move(rhs));
         }
+
+        // Mixed-type rvalue + rvalue std::vector overloads
+        template<typename T1, typename Alloc1, typename T2, typename Alloc2>
+            requires detail::is_valid_numeric_v<T1> && detail::is_valid_numeric_v<T2> && (!std::is_same_v<T1, T2>)
+        [[nodiscard]] inline auto operator+(std::vector<T1, Alloc1>&& lhs, std::vector<T2, Alloc2>&& rhs) {
+            return detail::make_bin_expr(detail::OpAdd{}, std::move(lhs), std::move(rhs));
+        }
+
+        template<typename T1, typename Alloc1, typename T2, typename Alloc2>
+            requires detail::is_valid_numeric_v<T1> && detail::is_valid_numeric_v<T2> && (!std::is_same_v<T1, T2>)
+        [[nodiscard]] inline auto operator-(std::vector<T1, Alloc1>&& lhs, std::vector<T2, Alloc2>&& rhs) {
+            return detail::make_bin_expr(detail::OpSub{}, std::move(lhs), std::move(rhs));
+        }
+
+        template<typename T1, typename Alloc1, typename T2, typename Alloc2>
+            requires detail::is_valid_numeric_v<T1> && detail::is_valid_numeric_v<T2> && (!std::is_same_v<T1, T2>)
+        [[nodiscard]] inline auto operator*(std::vector<T1, Alloc1>&& lhs, std::vector<T2, Alloc2>&& rhs) {
+            return detail::make_bin_expr(detail::OpMul{}, std::move(lhs), std::move(rhs));
+        }
+
+        template<typename T1, typename Alloc1, typename T2, typename Alloc2>
+            requires detail::is_valid_numeric_v<T1> && detail::is_valid_numeric_v<T2> && (!std::is_same_v<T1, T2>)
+        [[nodiscard]] inline auto operator/(std::vector<T1, Alloc1>&& lhs, std::vector<T2, Alloc2>&& rhs) {
+            return detail::make_bin_expr(detail::OpDiv{}, std::move(lhs), std::move(rhs));
+        }
+
+        // Mixed-type scalar + rvalue std::vector overloads (e.g. std::complex<double> * std::vector<double>&&)
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator+(std::vector<T, Alloc>&& lhs, const S& scalar) {
+            return detail::make_bin_expr(detail::OpAdd{}, std::move(lhs), scalar);
+        }
+
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator+(const S& scalar, std::vector<T, Alloc>&& rhs) {
+            return detail::make_bin_expr(detail::OpAdd{}, scalar, std::move(rhs));
+        }
+
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator-(std::vector<T, Alloc>&& lhs, const S& scalar) {
+            return detail::make_bin_expr(detail::OpSub{}, std::move(lhs), scalar);
+        }
+
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator-(const S& scalar, std::vector<T, Alloc>&& rhs) {
+            return detail::make_bin_expr(detail::OpSub{}, scalar, std::move(rhs));
+        }
+
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator*(std::vector<T, Alloc>&& lhs, const S& scalar) {
+            return detail::make_bin_expr(detail::OpMul{}, std::move(lhs), scalar);
+        }
+
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator*(const S& scalar, std::vector<T, Alloc>&& rhs) {
+            return detail::make_bin_expr(detail::OpMul{}, scalar, std::move(rhs));
+        }
+
+        template<typename T, typename Alloc, Scalar S>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator/(std::vector<T, Alloc>&& lhs, const S& scalar) {
+            return detail::make_bin_expr(detail::OpDiv{}, std::move(lhs), scalar);
+        }
+
+        template<Scalar S, typename T, typename Alloc>
+            requires detail::is_valid_numeric_v<T> && (!std::is_same_v<std::common_type_t<T, S>, T>)
+        [[nodiscard]] inline auto operator/(const S& scalar, std::vector<T, Alloc>&& rhs) {
+            return detail::make_bin_expr(detail::OpDiv{}, scalar, std::move(rhs));
+        }
     } // namespace ops
 
     template<typename T, typename Alloc, VectorOperand Src>
@@ -2098,7 +2187,61 @@ namespace keisan {
 #if defined(KEISAN_HAS_X86_INTRIN)
             if constexpr (std::is_same_v<T, double>) {
                 std::size_t i = 0;
-#if defined(__AVX__)
+#if defined(__AVX512F__)
+                while (i < n && (reinterpret_cast<std::uintptr_t>(p + i) & 63) != 0) {
+                    p[i] = static_cast<double>(storage[i]);
+                    ++i;
+                }
+                if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
+                              std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
+                    const double* KEISAN_RESTRICT sp = storage.data();
+                    for (; i + 8 <= n; i += 8) {
+                        _mm512_stream_pd(p + i, _mm512_loadu_pd(sp + i));
+                    }
+                } else {
+                    if constexpr (simd::is_supported_v<double> && simd::width_v<double> == 8) {
+                        using V8 = simd::SimdVec<double>;
+                        if constexpr (detail::can_eval_simd_v<StorageT, V8>) {
+                            alignas(64) double tmp[8];
+                            for (; i + 8 <= n; i += 8) {
+                                const V8 v = storage.template eval_simd<V8>(i);
+                                v.storea(tmp);
+                                _mm512_stream_pd(p + i, _mm512_load_pd(tmp));
+                            }
+                        } else {
+                            for (; i + 8 <= n; i += 8) {
+                                const __m512d val = _mm512_set_pd(
+                                    static_cast<double>(storage[i + 7]),
+                                    static_cast<double>(storage[i + 6]),
+                                    static_cast<double>(storage[i + 5]),
+                                    static_cast<double>(storage[i + 4]),
+                                    static_cast<double>(storage[i + 3]),
+                                    static_cast<double>(storage[i + 2]),
+                                    static_cast<double>(storage[i + 1]),
+                                    static_cast<double>(storage[i])
+                                );
+                                _mm512_stream_pd(p + i, val);
+                            }
+                        }
+                    } else {
+                        for (; i + 8 <= n; i += 8) {
+                            const __m512d val = _mm512_set_pd(
+                                static_cast<double>(storage[i + 7]),
+                                static_cast<double>(storage[i + 6]),
+                                static_cast<double>(storage[i + 5]),
+                                static_cast<double>(storage[i + 4]),
+                                static_cast<double>(storage[i + 3]),
+                                static_cast<double>(storage[i + 2]),
+                                static_cast<double>(storage[i + 1]),
+                                static_cast<double>(storage[i])
+                            );
+                            _mm512_stream_pd(p + i, val);
+                        }
+                    }
+                }
+                for (; i < n; ++i) { p[i] = static_cast<double>(storage[i]); }
+                _mm_sfence();
+#elif defined(__AVX__)
                 while (i < n && (reinterpret_cast<std::uintptr_t>(p + i) & 31) != 0) {
                     p[i] = static_cast<double>(storage[i]);
                     ++i;
@@ -2172,7 +2315,77 @@ namespace keisan {
 #endif
             } else if constexpr (std::is_same_v<T, float>) {
                 std::size_t i = 0;
-#if defined(__AVX__)
+#if defined(__AVX512F__)
+                while (i < n && (reinterpret_cast<std::uintptr_t>(p + i) & 63) != 0) {
+                    p[i] = static_cast<float>(storage[i]);
+                    ++i;
+                }
+                if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
+                              std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
+                    const float* KEISAN_RESTRICT sp = storage.data();
+                    for (; i + 16 <= n; i += 16) {
+                        _mm512_stream_ps(p + i, _mm512_loadu_ps(sp + i));
+                    }
+                } else {
+                    if constexpr (simd::is_supported_v<float> && simd::width_v<float> == 16) {
+                        using V16 = simd::SimdVec<float>;
+                        if constexpr (detail::can_eval_simd_v<StorageT, V16>) {
+                            alignas(64) float tmp[16];
+                            for (; i + 16 <= n; i += 16) {
+                                const V16 v = storage.template eval_simd<V16>(i);
+                                v.storea(tmp);
+                                _mm512_stream_ps(p + i, _mm512_load_ps(tmp));
+                            }
+                        } else {
+                            for (; i + 16 <= n; i += 16) {
+                                const __m512 val = _mm512_set_ps(
+                                    static_cast<float>(storage[i + 15]),
+                                    static_cast<float>(storage[i + 14]),
+                                    static_cast<float>(storage[i + 13]),
+                                    static_cast<float>(storage[i + 12]),
+                                    static_cast<float>(storage[i + 11]),
+                                    static_cast<float>(storage[i + 10]),
+                                    static_cast<float>(storage[i + 9]),
+                                    static_cast<float>(storage[i + 8]),
+                                    static_cast<float>(storage[i + 7]),
+                                    static_cast<float>(storage[i + 6]),
+                                    static_cast<float>(storage[i + 5]),
+                                    static_cast<float>(storage[i + 4]),
+                                    static_cast<float>(storage[i + 3]),
+                                    static_cast<float>(storage[i + 2]),
+                                    static_cast<float>(storage[i + 1]),
+                                    static_cast<float>(storage[i])
+                                );
+                                _mm512_stream_ps(p + i, val);
+                            }
+                        }
+                    } else {
+                        for (; i + 16 <= n; i += 16) {
+                            const __m512 val = _mm512_set_ps(
+                                static_cast<float>(storage[i + 15]),
+                                static_cast<float>(storage[i + 14]),
+                                static_cast<float>(storage[i + 13]),
+                                static_cast<float>(storage[i + 12]),
+                                static_cast<float>(storage[i + 11]),
+                                static_cast<float>(storage[i + 10]),
+                                static_cast<float>(storage[i + 9]),
+                                static_cast<float>(storage[i + 8]),
+                                static_cast<float>(storage[i + 7]),
+                                static_cast<float>(storage[i + 6]),
+                                static_cast<float>(storage[i + 5]),
+                                static_cast<float>(storage[i + 4]),
+                                static_cast<float>(storage[i + 3]),
+                                static_cast<float>(storage[i + 2]),
+                                static_cast<float>(storage[i + 1]),
+                                static_cast<float>(storage[i])
+                            );
+                            _mm512_stream_ps(p + i, val);
+                        }
+                    }
+                }
+                for (; i < n; ++i) { p[i] = static_cast<float>(storage[i]); }
+                _mm_sfence();
+#elif defined(__AVX__)
                 while (i < n && (reinterpret_cast<std::uintptr_t>(p + i) & 31) != 0) {
                     p[i] = static_cast<float>(storage[i]);
                     ++i;

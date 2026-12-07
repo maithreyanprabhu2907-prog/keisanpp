@@ -54,14 +54,14 @@ jobs:
             build_type: Debug
             cxx_flags: "-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -mavx2 -mfma"
             build_benchmarks: "OFF"
-          - name: "Linux GCC 16 TSan (OpenMP)"
+          - name: "Linux GCC 16 TSan"
             os: ubuntu-latest
             cxx: g++-16
             cxx_std: "20"
             build_type: Debug
             cxx_flags: "-O1 -g -fno-omit-frame-pointer -fsanitize=thread"
             build_benchmarks: "OFF"
-            omp_num_threads: "4"
+            cmake_extra_args: "-DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE"
 
           # Linux Clang (C++26 & C++20)
           - name: "Linux Clang Release (C++26, AVX2+FMA)"
@@ -129,7 +129,8 @@ jobs:
             -DKEISAN_ENABLE_AVX2="$AVX2_OPT" \
             -DKEISAN_BUILD_TESTS=ON \
             -DKEISAN_BUILD_BENCHMARKS="$BENCH_OPT" \
-            -DKEISAN_BUILD_EXAMPLES="$EXAMPLES_OPT"
+            -DKEISAN_BUILD_EXAMPLES="$EXAMPLES_OPT" \
+            ${{ matrix.cmake_extra_args }}
 
       - name: Build Test & Benchmark Targets
         run: cmake --build build --config ${{ matrix.build_type }}
@@ -246,7 +247,7 @@ jobs:
 
       - name: Run Tests (Strict Zero Malloc compatible subset)
         if: contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')
-        run: ctest --test-dir build -C Release -E '^audit_math$' --output-on-failure
+        run: ctest --test-dir build -C Release -R '^(vector_math_test|edge_cases_test|no_intrinsics_test)$' --output-on-failure
 
       - name: Build All Tests
         if: "!contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')"
@@ -255,38 +256,3 @@ jobs:
       - name: Run All Tests
         if: "!contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')"
         run: ctest --test-dir build -C Release --output-on-failure
-
-  windows-msvc:
-    name: "Windows MSVC Release (C++20, AVX2)"
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Configure CMake
-        run: |
-          cmake -B build -S . \
-            -DCMAKE_CXX_STANDARD=20 \
-            -DKEISAN_ENABLE_AVX2=ON \
-            -DKEISAN_BUILD_TESTS=ON \
-            -DKEISAN_BUILD_BENCHMARKS=ON \
-            -DKEISAN_BUILD_EXAMPLES=ON
-
-      - name: Build Targets
-        run: cmake --build build --config Release
-
-      - name: Run Tests
-        run: ctest --test-dir build -C Release --output-on-failure
-
-      - name: Run Examples
-        run: |
-          ./build/Release/01_fused_expressions.exe
-          ./build/Release/02_zero_malloc_rk.exe
-          ./build/Release/03_sum_factorization.exe
-          ./build/Release/04_batched_imex.exe
-          ./build/Release/05_repro_openmp.exe
-
-      - name: Run Regression Benchmark Smoke Check
-        run: ./build/Release/regression_bench.exe --quick

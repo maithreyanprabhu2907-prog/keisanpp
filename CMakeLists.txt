@@ -54,6 +54,7 @@ option(KEISAN_BUILD_TESTS "Build keisan unit and zero-malloc tests" ${PROJECT_IS
 option(KEISAN_BUILD_BENCHMARKS "Build keisan performance benchmarks" ${PROJECT_IS_TOP_LEVEL})
 option(KEISAN_BUILD_EXAMPLES "Build keisan runnable examples" OFF)
 option(KEISAN_ENABLE_AVX2 "Enable AVX2/FMA flags on tests and examples on x86_64" OFF)
+option(KEISAN_ENABLE_AVX512 "Enable AVX-512F/FMA flags on tests, examples, and benchmarks on x86_64" OFF)
 option(KEISAN_BUILD_MACRO_MATRIX_TESTS "Build configuration-macro matrix test targets" OFF)
 option(KEISAN_BUILD_SYCL_TESTS "Build optional SYCL kernel test" OFF)
 
@@ -63,36 +64,28 @@ endif()
 
 set(KEISAN_ARCH_FLAGS "")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64|x86_64|AMD64")
-    if(MSVC)
-        set(KEISAN_ARCH_FLAGS "/arch:AVX2")
+    if(KEISAN_ENABLE_AVX512)
+        set(KEISAN_ARCH_FLAGS "-mavx512f" "-mfma")
     else()
         set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
     endif()
 endif()
 
 function(keisan_apply_warnings target)
-    if(MSVC)
-        target_compile_options(${target} PRIVATE /W4 /WX /wd4702 /EHsc)
-    else()
-        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
-        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
-            target_compile_options(${target} PRIVATE -Wno-mismatched-new-delete)
-        elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            target_compile_options(${target} PRIVATE -Wno-pass-failed)
-        endif()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 11)
+        target_compile_options(${target} PRIVATE -Wno-mismatched-new-delete)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(${target} PRIVATE -Wno-pass-failed)
     endif()
     get_target_property(_keisan_target_defs ${target} COMPILE_DEFINITIONS)
     if(CMAKE_CXX_FLAGS MATCHES "KEISAN_NO_EXCEPTIONS" OR (_keisan_target_defs AND _keisan_target_defs MATCHES "KEISAN_NO_EXCEPTIONS"))
-        if(MSVC)
-            target_compile_options(${target} PRIVATE /wd4100)
-        else()
-            target_compile_options(${target} PRIVATE -Wno-unused-parameter)
-        endif()
+        target_compile_options(${target} PRIVATE -Wno-unused-parameter)
     endif()
 endfunction()
 
 function(keisan_apply_arch target)
-    if(KEISAN_ENABLE_AVX2 AND KEISAN_ARCH_FLAGS)
+    if((KEISAN_ENABLE_AVX512 OR KEISAN_ENABLE_AVX2) AND KEISAN_ARCH_FLAGS)
         target_compile_options(${target} PRIVATE ${KEISAN_ARCH_FLAGS})
     endif()
 endfunction()
@@ -165,21 +158,19 @@ if(KEISAN_BUILD_TESTS)
         keisan_add_matrix_test(vector_math_no_intrinsics_test tests/vector_math_test.cpp KEISAN_NO_INTRINSICS)
         keisan_add_matrix_test(audit_math_no_intrinsics_test tests/audit_math.cpp KEISAN_NO_INTRINSICS)
 
-        if(NOT MSVC)
-            keisan_add_matrix_test(vector_math_no_exceptions_test tests/vector_math_test.cpp KEISAN_NO_EXCEPTIONS)
-            target_compile_options(vector_math_no_exceptions_test PRIVATE -fno-exceptions)
-            keisan_add_matrix_test(audit_math_no_exceptions_test tests/audit_math.cpp KEISAN_NO_EXCEPTIONS)
-            target_compile_options(audit_math_no_exceptions_test PRIVATE -fno-exceptions)
-            keisan_add_matrix_test(edge_cases_no_exceptions_test tests/edge_cases_test.cpp KEISAN_NO_EXCEPTIONS)
-            target_compile_options(edge_cases_no_exceptions_test PRIVATE -fno-exceptions)
+        keisan_add_matrix_test(vector_math_no_exceptions_test tests/vector_math_test.cpp KEISAN_NO_EXCEPTIONS)
+        target_compile_options(vector_math_no_exceptions_test PRIVATE -fno-exceptions)
+        keisan_add_matrix_test(audit_math_no_exceptions_test tests/audit_math.cpp KEISAN_NO_EXCEPTIONS)
+        target_compile_options(audit_math_no_exceptions_test PRIVATE -fno-exceptions)
+        keisan_add_matrix_test(edge_cases_no_exceptions_test tests/edge_cases_test.cpp KEISAN_NO_EXCEPTIONS)
+        target_compile_options(edge_cases_no_exceptions_test PRIVATE -fno-exceptions)
 
-            keisan_add_matrix_test(vector_math_no_exceptions_no_checks_test tests/vector_math_test.cpp KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS)
-            target_compile_options(vector_math_no_exceptions_no_checks_test PRIVATE -fno-exceptions)
-            keisan_add_matrix_test(audit_math_no_exceptions_no_checks_test tests/audit_math.cpp KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS)
-            target_compile_options(audit_math_no_exceptions_no_checks_test PRIVATE -fno-exceptions)
-            keisan_add_matrix_test(edge_cases_no_exceptions_no_checks_test tests/edge_cases_test.cpp KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS)
-            target_compile_options(edge_cases_no_exceptions_no_checks_test PRIVATE -fno-exceptions)
-        endif()
+        keisan_add_matrix_test(vector_math_no_exceptions_no_checks_test tests/vector_math_test.cpp KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS)
+        target_compile_options(vector_math_no_exceptions_no_checks_test PRIVATE -fno-exceptions)
+        keisan_add_matrix_test(audit_math_no_exceptions_no_checks_test tests/audit_math.cpp KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS)
+        target_compile_options(audit_math_no_exceptions_no_checks_test PRIVATE -fno-exceptions)
+        keisan_add_matrix_test(edge_cases_no_exceptions_no_checks_test tests/edge_cases_test.cpp KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS)
+        target_compile_options(edge_cases_no_exceptions_no_checks_test PRIVATE -fno-exceptions)
     endif()
 
     if(KEISAN_BUILD_SYCL_TESTS)
@@ -242,64 +233,53 @@ if(KEISAN_BUILD_BENCHMARKS)
     if(TARGET OpenMP::OpenMP_CXX)
         target_link_libraries(benchmark PRIVATE OpenMP::OpenMP_CXX)
     endif()
-    if(MSVC)
-        target_compile_options(benchmark PRIVATE
-            $<$<CONFIG:Release>:/O2>
-            $<$<CONFIG:Release>:/fp:precise>
-            ${KEISAN_ARCH_FLAGS}
-            /W4
-        )
-    else()
-        target_compile_options(benchmark PRIVATE
-            $<$<CONFIG:Release>:-O3>
-            ${KEISAN_ARCH_FLAGS}
-            -Wall
-            -Wextra
-        )
-    endif()
+    target_compile_options(benchmark PRIVATE
+        $<$<CONFIG:Release>:-O3>
+        ${KEISAN_ARCH_FLAGS}
+        -Wall
+        -Wextra
+    )
 
     add_executable(regression_bench benchmarks/regression_bench.cpp)
     target_link_libraries(regression_bench PRIVATE keisan::keisan)
     if(TARGET OpenMP::OpenMP_CXX)
         target_link_libraries(regression_bench PRIVATE OpenMP::OpenMP_CXX)
     endif()
-    if(MSVC)
-        target_compile_options(regression_bench PRIVATE
-            $<$<CONFIG:Release>:/O2>
-            $<$<CONFIG:Release>:/fp:precise>
-            ${KEISAN_ARCH_FLAGS}
-            /W4 /WX
-        )
-    else()
-        target_compile_options(regression_bench PRIVATE
+    target_compile_options(regression_bench PRIVATE
+        $<$<CONFIG:Release>:-O3>
+        ${KEISAN_ARCH_FLAGS}
+        -Wall -Wextra -Wpedantic -Werror
+    )
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(regression_bench PRIVATE -Wno-pass-failed)
+    endif()
+
+    foreach(bench_name bench_core_reduce bench_tensor_views bench_sparse)
+        add_executable(${bench_name} benchmarks/${bench_name}.cpp)
+        target_link_libraries(${bench_name} PRIVATE keisan::keisan)
+        if(TARGET OpenMP::OpenMP_CXX)
+            target_link_libraries(${bench_name} PRIVATE OpenMP::OpenMP_CXX)
+        endif()
+        target_compile_options(${bench_name} PRIVATE
             $<$<CONFIG:Release>:-O3>
             ${KEISAN_ARCH_FLAGS}
             -Wall -Wextra -Wpedantic -Werror
         )
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            target_compile_options(regression_bench PRIVATE -Wno-pass-failed)
+            target_compile_options(${bench_name} PRIVATE -Wno-pass-failed)
         endif()
-    endif()
+    endforeach()
 
     add_executable(odd_bench benchmarks/odd_bench.cpp)
     target_link_libraries(odd_bench PRIVATE keisan::keisan)
     if(TARGET OpenMP::OpenMP_CXX)
         target_link_libraries(odd_bench PRIVATE OpenMP::OpenMP_CXX)
     endif()
-    if(MSVC)
-        target_compile_options(odd_bench PRIVATE
-            $<$<CONFIG:Release>:/O2>
-            $<$<CONFIG:Release>:/fp:precise>
-            ${KEISAN_ARCH_FLAGS}
-            /W4 /WX
-        )
-    else()
-        target_compile_options(odd_bench PRIVATE
-            $<$<CONFIG:Release>:-O3>
-            ${KEISAN_ARCH_FLAGS}
-            -Wall -Wextra -Wpedantic -Werror
-        )
-    endif()
+    target_compile_options(odd_bench PRIVATE
+        $<$<CONFIG:Release>:-O3>
+        ${KEISAN_ARCH_FLAGS}
+        -Wall -Wextra -Wpedantic -Werror
+    )
 
     # Optimization Comparison Benchmarks (-Ofast vs -O3 vs -Os)
     add_executable(bench_ofast benchmarks/opt_compare.cpp)
@@ -314,20 +294,9 @@ if(KEISAN_BUILD_BENCHMARKS)
     target_link_libraries(bench_os PRIVATE keisan::keisan)
     target_compile_definitions(bench_os PRIVATE OPT_OS)
 
-    if(MSVC)
-        target_compile_options(bench_ofast PRIVATE $<$<CONFIG:Release>:/O2> $<$<CONFIG:Release>:/fp:fast> ${KEISAN_ARCH_FLAGS} /W4)
-        target_compile_options(bench_o3 PRIVATE $<$<CONFIG:Release>:/O2> $<$<CONFIG:Release>:/fp:precise> ${KEISAN_ARCH_FLAGS} /W4)
-        target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:/O1> $<$<CONFIG:Release>:/Os> $<$<CONFIG:Release>:/fp:precise> ${KEISAN_ARCH_FLAGS} /W4)
-    else()
-        target_compile_options(bench_ofast PRIVATE $<$<CONFIG:Release>:-Ofast> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-        target_compile_options(bench_o3 PRIVATE $<$<CONFIG:Release>:-O3> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-        if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-            # MinGW GCC + libstdc++ under C++20 hits an undefined reference to std::string(std::string&&) with -Os
-            target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-O1> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-        else()
-            target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-Os> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-        endif()
-    endif()
+    target_compile_options(bench_ofast PRIVATE $<$<CONFIG:Release>:-Ofast> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
+    target_compile_options(bench_o3 PRIVATE $<$<CONFIG:Release>:-O3> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
+    target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-Os> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
 endif()
 
 if(KEISAN_BUILD_EXAMPLES)
