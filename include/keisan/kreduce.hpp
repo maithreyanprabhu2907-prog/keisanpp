@@ -1167,6 +1167,9 @@ namespace keisan {
             std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> p,
             std::size_t n,
             const Storage& storage) {
+            if constexpr (RestrictDst) {
+                detail::assert_expr_no_alias(storage, p, n * sizeof(T));
+            }
             #pragma omp parallel
             {
                 const int tid = omp_get_thread_num();

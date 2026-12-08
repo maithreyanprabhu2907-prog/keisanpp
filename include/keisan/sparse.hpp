@@ -351,6 +351,10 @@ namespace keisan {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv output_vec must not alias matrix storage");
         }
 #endif
+        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), x, matrix.cols() * sizeof(VecInT));
+        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), vals, nnz * sizeof(MatT));
+        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), row_ptr, (rows + 1) * sizeof(IndexT));
+        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), col_idx, nnz * sizeof(IndexT));
 
         if (matrix.cols() == 0 || nnz == 0) {
             std::fill_n(y, rows, VecOutT{0});
@@ -517,6 +521,10 @@ namespace keisan {
             std::conditional_t<Restrict, const VecInT* KEISAN_RESTRICT, const VecInT*> x,
             std::conditional_t<Restrict, VecOutT* KEISAN_RESTRICT, VecOutT*> y
         ) noexcept {
+            if constexpr (Restrict) {
+                KEISAN_ASSERT_NO_ALIAS(y, n * sizeof(VecOutT), x, n * sizeof(VecInT));
+            }
+            KEISAN_ASSERT_NO_ALIAS(y, n * sizeof(VecOutT), d, n * sizeof(T));
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
             #pragma omp parallel for schedule(static) if(n >= 131072)
             for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
@@ -719,6 +727,10 @@ namespace keisan {
             std::conditional_t<Restrict, VecOutT* KEISAN_RESTRICT, VecOutT*> y
         ) const noexcept {
             const T* KEISAN_RESTRICT blks = inv_blocks_.data();
+            if constexpr (Restrict) {
+                KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), x, n_ * sizeof(VecInT));
+            }
+            KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), blks, inv_blocks_.size() * sizeof(T));
             const std::size_t bs = block_size_;
             auto apply_block = [&](std::size_t b) noexcept {
                 if constexpr (!Restrict) {
@@ -973,10 +985,10 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: Ilu0Preconditioner::apply output size mismatch");
             if (n_ == 0) return;
 
-#if !defined(KEISAN_NO_CHECKS)
-            const bool exact_inplace =
+            [[maybe_unused]] const bool exact_inplace =
                 (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
                 && (sizeof(VecInT) == sizeof(VecOutT));
+#if !defined(KEISAN_NO_CHECKS)
             if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n_ * sizeof(VecInT), out.data(), n_ * sizeof(VecOutT))) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::apply input and output must not partially overlap");
             }
@@ -988,6 +1000,14 @@ namespace keisan {
             const IndexT* KEISAN_RESTRICT cidx = col_idx_.data();
             const IndexT* KEISAN_RESTRICT didx = diag_idx_.data();
             const T* KEISAN_RESTRICT lu = lu_vals_.data();
+
+            KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), lu, lu_vals_.size() * sizeof(T));
+            KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), rptr, row_ptr_.size() * sizeof(IndexT));
+            KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), cidx, col_idx_.size() * sizeof(IndexT));
+            KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), didx, diag_idx_.size() * sizeof(IndexT));
+            if (!exact_inplace) {
+                KEISAN_ASSERT_NO_ALIAS(y, n_ * sizeof(VecOutT), x, n_ * sizeof(VecInT));
+            }
 
             // Forward substitution: L * y = x (unit diagonal on L)
             for (std::size_t i = 0; i < n_; ++i) {

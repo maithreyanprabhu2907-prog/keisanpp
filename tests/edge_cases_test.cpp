@@ -4079,6 +4079,151 @@ void test_issue_54_kmem_regressions() {
 #endif
     }
 }
+
+void test_issue_59_alias_assertions() {
+    using namespace keisan;
+
+#if !defined(NDEBUG) && !defined(KEISAN_NO_CHECKS) && defined(__unix__)
+    {
+        auto expect_abort = [](auto&& fn) {
+            std::fflush(nullptr);
+            pid_t pid = ::fork();
+            TEST_ASSERT(pid >= 0);
+            if (pid == 0) {
+                fn();
+                ::_exit(0);
+            }
+            int status = 0;
+            TEST_ASSERT(::waitpid(pid, &status, 0) == pid);
+            TEST_ASSERT(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        };
+
+        // 1. Direct KEISAN_ASSERT_NO_ALIAS checks: nullptr / 0-byte / disjoint must not trap
+        std::array<double, 8> buf{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+        KEISAN_ASSERT_NO_ALIAS(nullptr, 16, buf.data(), 16);
+        KEISAN_ASSERT_NO_ALIAS(buf.data(), 16, nullptr, 16);
+        KEISAN_ASSERT_NO_ALIAS(buf.data(), 0, buf.data(), 16);
+        KEISAN_ASSERT_NO_ALIAS(buf.data(), 16, buf.data(), 0);
+        KEISAN_ASSERT_NO_ALIAS(buf.data(), 4 * sizeof(double), buf.data() + 4, 4 * sizeof(double));
+
+        // Overlapping ranges must trap with SIGABRT
+        expect_abort([&] {
+            KEISAN_ASSERT_NO_ALIAS(buf.data(), 4 * sizeof(double), buf.data() + 2, 4 * sizeof(double));
+        });
+
+        // 2. assign_simd_loop<..., RestrictDst=true> must trap on overlapping src
+        expect_abort([&] {
+            std::span<const double> src(buf.data() + 1, 4);
+            detail::assign_simd_loop<std::dynamic_extent, false, false, true, double>(
+                buf.data(), 4, detail::as_operand_ref(src));
+        });
+
+        // 3. assign_strided_direct_impl<true> must trap on overlapping src
+        expect_abort([&] {
+            std::span<const double> src(buf.data() + 1, 4);
+            detail::assign_strided_direct_impl<true, double>(
+                buf.data(), 4, 2, detail::as_operand_ref(src));
+        });
+
+        // 4. assign_stream_ptr<true> must trap on overlapping src
+        expect_abort([&] {
+            std::span<const double> src(buf.data() + 1, 4);
+            detail::assign_stream_ptr<true, double>(buf.data(), 4, src);
+        });
+
+#if defined(_OPENMP)
+        // 5. assign_par_omp_impl<true> must trap on overlapping src
+        expect_abort([&] {
+            std::span<const double> src(buf.data() + 1, 4);
+            detail::assign_par_omp_impl<true, double>(
+                buf.data(), 4, detail::as_operand_ref(src));
+        });
+#endif
+
+        // 6. matvec_noalias must trap on overlapping output and input
+        expect_abort([&] {
+            std::array<double, 4> mat{1.0, 0.0, 0.0, 1.0};
+            double* volatile p_out = buf.data();
+            detail::matvec_noalias(mat.data(), buf.data(), p_out, 2, 2);
+        });
+
+        // 7. contract_axis_rect_noalias must trap on overlapping input and output
+        expect_abort([&] {
+            std::array<double, 4> op{1.0, 0.0, 0.0, 1.0};
+            double* volatile p_out = buf.data();
+            detail::contract_axis_rect_noalias<Axis::X>(
+                op.data(), buf.data(), p_out, 2, 2, 2, 1);
+        });
+    }
+#endif
+
+    // Exercise Restrict=false (valid exact in-place) and Restrict=true (disjoint) paths
+    {
+        std::array<double, 8> in{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+        std::array<double, 8> out{};
+        std::array<double, 8> inplace = in;
+
+        // Restrict=true with disjoint buffers
+        detail::assign_simd_loop<std::dynamic_extent, false, false, true, double>(
+            out.data(), 8, detail::as_operand_ref(std::span<const double>(in)));
+        for (std::size_t i = 0; i < 8; ++i) TEST_ASSERT(approx_eq(out[i], in[i]));
+
+        // Restrict=false with exact in-place
+        detail::assign_simd_loop<std::dynamic_extent, false, false, false, double>(
+            inplace.data(), 8, detail::as_operand_ref(2.0 * std::span<const double>(inplace)));
+        for (std::size_t i = 0; i < 8; ++i) TEST_ASSERT(approx_eq(inplace[i], 2.0 * in[i]));
+
+        // Strided Restrict=true (disjoint) and Restrict=false (in-place)
+        std::array<double, 8> strided_out{};
+        detail::assign_strided_direct_impl<true, double>(
+            strided_out.data(), 4, 2, detail::as_operand_ref(std::span<const double>(in.data(), 4)));
+        for (std::size_t i = 0; i < 4; ++i) TEST_ASSERT(approx_eq(strided_out[i * 2], in[i]));
+
+        StridedSpan<double> strided_inplace(strided_out.data(), 4, 2);
+        detail::assign_strided_direct_impl<false, double>(
+            strided_out.data(), 4, 2, detail::as_operand_ref(2.0 * strided_inplace));
+        for (std::size_t i = 0; i < 4; ++i) TEST_ASSERT(approx_eq(strided_out[i * 2], 2.0 * in[i]));
+
+        // Stream Restrict=true (disjoint) and Restrict=false (in-place)
+        detail::assign_stream_ptr<true, double>(out.data(), 8, std::span<const double>(in));
+        for (std::size_t i = 0; i < 8; ++i) TEST_ASSERT(approx_eq(out[i], in[i]));
+        detail::assign_stream_ptr<false, double>(out.data(), 8, 0.5 * std::span<const double>(out));
+        for (std::size_t i = 0; i < 8; ++i) TEST_ASSERT(approx_eq(out[i], 0.5 * in[i]));
+
+#if defined(_OPENMP)
+        detail::assign_par_omp_impl<true, double>(
+            out.data(), 8, detail::as_operand_ref(std::span<const double>(in)));
+        for (std::size_t i = 0; i < 8; ++i) TEST_ASSERT(approx_eq(out[i], in[i]));
+        detail::assign_par_omp_impl<false, double>(
+            out.data(), 8, detail::as_operand_ref(3.0 * std::span<const double>(out)));
+        for (std::size_t i = 0; i < 8; ++i) TEST_ASSERT(approx_eq(out[i], 3.0 * in[i]));
+#endif
+
+        // Sparse preconditioners: Restrict=true (out-of-place) and Restrict=false (in-place)
+        std::vector<double> dense{4.0, 1.0, 0.0, 1.0, 4.0, 1.0, 0.0, 1.0, 4.0};
+        auto csr = CsrMatrix<double>::from_dense(dense.data(), 3, 3);
+        JacobiPreconditioner<double> jacobi(csr);
+        BlockJacobiPreconditioner<double> bjacobi(csr, 1);
+        Ilu0Preconditioner<double> ilu0(csr);
+
+        std::vector<double> v_in{4.0, 8.0, 12.0};
+        std::vector<double> v_out(3, 0.0);
+        jacobi.apply(std::span<const double>(v_in), std::span<double>(v_out));
+        TEST_ASSERT(approx_eq(v_out[0], 1.0) && approx_eq(v_out[1], 2.0) && approx_eq(v_out[2], 3.0));
+        jacobi.apply(std::span<const double>(v_out), std::span<double>(v_out));
+        TEST_ASSERT(approx_eq(v_out[0], 0.25) && approx_eq(v_out[1], 0.5) && approx_eq(v_out[2], 0.75));
+
+        bjacobi.apply(std::span<const double>(v_in), std::span<double>(v_out));
+        TEST_ASSERT(approx_eq(v_out[0], 1.0) && approx_eq(v_out[1], 2.0) && approx_eq(v_out[2], 3.0));
+        bjacobi.apply(std::span<const double>(v_out), std::span<double>(v_out));
+        TEST_ASSERT(approx_eq(v_out[0], 0.25) && approx_eq(v_out[1], 0.5) && approx_eq(v_out[2], 0.75));
+
+        ilu0.apply(std::span<const double>(v_in), std::span<double>(v_out));
+        std::vector<double> v_inplace = v_in;
+        ilu0.apply(std::span<const double>(v_inplace), std::span<double>(v_inplace));
+        for (std::size_t i = 0; i < 3; ++i) TEST_ASSERT(approx_eq(v_out[i], v_inplace[i]));
+    }
+}
 } // namespace
 
 int main() {
@@ -4130,6 +4275,7 @@ int main() {
     test_issue_55_regressions();
     test_issue_56_overlap_distinct_allocations();
     test_issue_54_kmem_regressions();
+    test_issue_59_alias_assertions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
