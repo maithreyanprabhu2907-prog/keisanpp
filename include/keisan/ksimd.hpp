@@ -1252,6 +1252,31 @@ namespace keisan::simd {
         return vaddvq_f32(a.v_);
     }
 
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> min_nan(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
+        return SimdVec<double>(vminq_f64(a.v_, b.v_));
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> min_nan(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
+        return SimdVec<float>(vminq_f32(a.v_, b.v_));
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> max_nan(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
+        return SimdVec<double>(vmaxq_f64(a.v_, b.v_));
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> max_nan(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
+        return SimdVec<float>(vmaxq_f32(a.v_, b.v_));
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE double reduce_min_nan(const SimdVec<double>& a) noexcept {
+        return vgetq_lane_f64(vminq_f64(a.v_, vextq_f64(a.v_, a.v_, 1)), 0);
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE float reduce_min_nan(const SimdVec<float>& a) noexcept {
+        return vminvq_f32(a.v_);
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE double reduce_max_nan(const SimdVec<double>& a) noexcept {
+        return vgetq_lane_f64(vmaxq_f64(a.v_, vextq_f64(a.v_, a.v_, 1)), 0);
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE float reduce_max_nan(const SimdVec<float>& a) noexcept {
+        return vmaxvq_f32(a.v_);
+    }
+
     [[nodiscard]] KEISAN_FORCE_INLINE bool any_of(const SimdMask<double>& m) noexcept {
         return vmaxvq_u32(vreinterpretq_u32_u64(m.m_)) != 0;
     }
@@ -1375,6 +1400,44 @@ namespace keisan::simd {
     template<typename T>
     [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> fms(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
         return fma(a, b, -c);
+    }
+
+    template<typename T>
+    [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> min_nan(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return select((b < a) || (b != b), b, a);
+    }
+
+    template<typename T>
+    [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> max_nan(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return select((b > a) || (b != b), b, a);
+    }
+
+    template<typename T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_min_nan(const SimdVec<T>& a) noexcept {
+        T res = a[0];
+        for (std::size_t k = 1; k < SimdVec<T>::width; ++k) {
+            const T v = a[k];
+            if constexpr (std::is_floating_point_v<T>) {
+                if (std::isnan(v) || v < res) { res = v; }
+            } else {
+                if (v < res) { res = v; }
+            }
+        }
+        return res;
+    }
+
+    template<typename T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_max_nan(const SimdVec<T>& a) noexcept {
+        T res = a[0];
+        for (std::size_t k = 1; k < SimdVec<T>::width; ++k) {
+            const T v = a[k];
+            if constexpr (std::is_floating_point_v<T>) {
+                if (std::isnan(v) || v > res) { res = v; }
+            } else {
+                if (v > res) { res = v; }
+            }
+        }
+        return res;
     }
 #endif
 

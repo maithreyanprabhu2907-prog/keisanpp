@@ -58,5 +58,5 @@ Thumbs.db
 # Generated benchmark output
 benchmark_results.md
 
-# Standalone comparison tools
-tools/
+# Standalone comparison tools build directory
+tools/build/
