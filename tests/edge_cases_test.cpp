@@ -3359,6 +3359,64 @@ void test_issues_39_40_44() {
         TEST_ASSERT(keisan::sum_compensated(runtime_overflow) == std::numeric_limits<double>::infinity());
     }
 }
+
+void test_issue_48_regressions() {
+    using namespace keisan;
+    std::cout << "[TEST] Issue #48 regressions (scatter_add negative signed index & contract_axis_rectangular overflow)...\n";
+
+    // 1. scatter_add with signed negative index must throw std::out_of_range (under !KEISAN_NO_CHECKS)
+    //    instead of wrapping max_idx + 1 to 0 and bypassing overlap detection.
+#if !defined(KEISAN_NO_CHECKS)
+    {
+        double buf[4] = {1.0, 2.0, 3.0, 4.0};
+        const int neg_idx[2] = {-1, 0};
+        bool threw = false;
+        try {
+            scatter_add(buf, buf, neg_idx, 2);
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+#endif
+
+    // 2. contract_axis_rectangular: od * in_axis_dim overflow must throw std::length_error
+    {
+        const double dummy_mat[1] = {1.0};
+        const float dummy_in[1] = {1.0f};
+        float dummy_out[1] = {0.0f};
+        const std::size_t dim_half = std::size_t{1} << ((std::numeric_limits<std::size_t>::digits / 2) + 1);
+        // dim_x = dim_half, out_axis_dim = dim_half -> in_total * sizeof(float) and out_total * sizeof(float) fit,
+        // but od * in_axis_dim overflows size_t.
+        bool threw = false;
+        try {
+            contract_axis_rectangular<Axis::X>(dummy_mat, dummy_in, dummy_out, dim_half, dim_half, 1, 1);
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // 3. contract_axis_rectangular: op_elems * sizeof(MatT) overflow must throw std::length_error
+    {
+        const double dummy_mat[1] = {1.0};
+        const float dummy_in[1] = {1.0f};
+        float dummy_out[1] = {0.0f};
+        // sizeof(double) == 8, sizeof(float) == 4.
+        // dim_x = 4, out_axis_dim = (SIZE_MAX / 16) + 1:
+        //   out_total * sizeof(float) <= SIZE_MAX / 4 + 4 (fits)
+        //   op_elems = out_axis_dim * 4 <= SIZE_MAX / 4 + 4 (fits)
+        //   op_elems * sizeof(double) > SIZE_MAX (overflows!)
+        const std::size_t out_dim = (std::numeric_limits<std::size_t>::max() / (sizeof(double) * 2)) + 1;
+        bool threw = false;
+        try {
+            contract_axis_rectangular<Axis::X>(dummy_mat, dummy_in, dummy_out, out_dim, 4, 1, 1);
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+}
 } // namespace
 
 int main() {
@@ -3403,6 +3461,7 @@ int main() {
     test_issue_36_37_43_regressions();
     test_sparse_validation_and_safety();
     test_issues_39_40_44();
+    test_issue_48_regressions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
