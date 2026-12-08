@@ -2474,6 +2474,7 @@ namespace keisan {
             using StorageT = std::remove_cvref_t<decltype(storage)>;
 
 #if defined(KEISAN_HAS_X86_INTRIN)
+            using SrcPtr = std::conditional_t<RestrictDst, const T* KEISAN_RESTRICT, const T*>;
             if constexpr (std::is_same_v<T, double>) {
                 std::size_t i = 0;
 #if defined(__AVX512F__)
@@ -2483,7 +2484,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
-                    std::conditional_t<RestrictDst, const double* KEISAN_RESTRICT, const double*> sp = storage.data();
+                    SrcPtr sp = storage.data();
                     for (; i + 8 <= n; i += 8) {
                         _mm512_stream_pd(p + i, _mm512_loadu_pd(sp + i));
                     }
@@ -2537,7 +2538,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
-                    std::conditional_t<RestrictDst, const double* KEISAN_RESTRICT, const double*> sp = storage.data();
+                    SrcPtr sp = storage.data();
                     for (; i + 4 <= n; i += 4) {
                         _mm256_stream_pd(p + i, _mm256_loadu_pd(sp + i));
                     }
@@ -2583,7 +2584,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
-                    std::conditional_t<RestrictDst, const double* KEISAN_RESTRICT, const double*> sp = storage.data();
+                    SrcPtr sp = storage.data();
                     for (; i + 2 <= n; i += 2) {
                         _mm_stream_pd(p + i, _mm_loadu_pd(sp + i));
                     }
@@ -2611,7 +2612,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
-                    std::conditional_t<RestrictDst, const float* KEISAN_RESTRICT, const float*> sp = storage.data();
+                    SrcPtr sp = storage.data();
                     for (; i + 16 <= n; i += 16) {
                         _mm512_stream_ps(p + i, _mm512_loadu_ps(sp + i));
                     }
@@ -2681,7 +2682,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
-                    std::conditional_t<RestrictDst, const float* KEISAN_RESTRICT, const float*> sp = storage.data();
+                    SrcPtr sp = storage.data();
                     for (; i + 8 <= n; i += 8) {
                         _mm256_stream_ps(p + i, _mm256_loadu_ps(sp + i));
                     }
@@ -2735,7 +2736,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
-                    std::conditional_t<RestrictDst, const float* KEISAN_RESTRICT, const float*> sp = storage.data();
+                    SrcPtr sp = storage.data();
                     for (; i + 4 <= n; i += 4) {
                         _mm_stream_ps(p + i, _mm_loadu_ps(sp + i));
                     }
