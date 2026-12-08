@@ -2381,6 +2381,7 @@ void test_openmp_large_parallel_and_repro() {
 }
 
 void test_zero_malloc_guard_catches_aligned_new() {
+#if !defined(KEISAN_TEST_TSAN)
     struct alignas(64) OverAligned {
         double data[8];
     };
@@ -2403,6 +2404,7 @@ void test_zero_malloc_guard_catches_aligned_new() {
     g_track_allocs.store(false, std::memory_order_release);
     const std::size_t after_av = g_alloc_count.load(std::memory_order_acquire);
     TEST_ASSERT(after_av > before_av);
+#endif
 
     // Krylov solvers must fail fast on NaN without spinning max_iters
     {
@@ -2691,7 +2693,7 @@ void test_issue_41_and_45_regressions() {
     }
 #endif
 
-#if !defined(KEISAN_NO_CHECKS)
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     // Issue #41: cross-aliased contract_axis_batched must validate dimensions
     {
         std::vector<double> op_buf(3 * 3, 1.0);
@@ -2800,6 +2802,7 @@ void test_issue_36_37_43_regressions() {
             TEST_ASSERT(approx_eq(shared_buf[i], w_ref[i]));
         }
 
+#if !defined(KEISAN_NO_EXCEPTIONS)
         // 4. Overflow rejection in WorkspaceArena overload
         bool threw_overflow = false;
         try {
@@ -2809,6 +2812,7 @@ void test_issue_36_37_43_regressions() {
             threw_overflow = true;
         }
         TEST_ASSERT(threw_overflow);
+#endif
     }
 
     // Issue #37: partial overlap in raw-pointer gather, and dst/indices overlap in scatter_add
@@ -2862,6 +2866,7 @@ void test_issue_36_37_43_regressions() {
         const auto piv_addr = reinterpret_cast<std::uintptr_t>(ws.pivot_indices().data());
         TEST_ASSERT(piv_addr % alignof(std::size_t) == 0);
 
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
         // 2. Overflow checks on SoaBatchView, SoaLuWorkspace::required_bytes, matvec, matvec_transposed, transpose_*
         const std::size_t huge_b = std::numeric_limits<std::size_t>::max() / 2 + 1;
         std::vector<double> small_vec(4, 1.0);
@@ -2918,6 +2923,7 @@ void test_issue_36_37_43_regressions() {
             threw_ts2a = true;
         }
         TEST_ASSERT(threw_ts2a);
+#endif
 
         // 3. In-place transpose_aos_to_soa and transpose_soa_to_aos (src == dst, tuple_size > 1)
         const std::size_t num_tuples = 5, tuple_size = 3;
@@ -3249,6 +3255,7 @@ void test_sparse_validation_and_safety() {
 void test_issues_39_40_44() {
     using namespace keisan;
 
+#if !defined(KEISAN_STRICT_ZERO_MALLOC)
     // Issue #39: assign_parallel into empty and growing std::vector without pointer UB
     {
         std::vector<double> src_small{1.0, 2.0, 3.0, 4.0, 5.0};
@@ -3284,6 +3291,7 @@ void test_issues_39_40_44() {
         TEST_ASSERT(dst_reserved.size() == large_n);
         TEST_ASSERT(approx_eq(dst_reserved[5], src_large[5] * 3.0, 1e-12));
     }
+#endif
 
     // Issue #40: assign_strided_impl exact overlap & tight buffer (no past-the-end pointer UB)
     {
@@ -3404,7 +3412,7 @@ void test_issue_52_mdspan_regressions() {
         TEST_ASSERT(t_zy.mapping().stride(2) == 1);
     }
 
-#if !defined(KEISAN_NO_CHECKS)
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     // 2. MatrixView(mdspan) must reject overlapping outer stride (stride(0) < extent(1)) when rows > 1
     {
         std::array<double, 16> buf{};
@@ -3629,7 +3637,7 @@ void test_issue_48_regressions() {
 
     // 1. scatter_add with signed negative index must throw std::out_of_range (under !KEISAN_NO_CHECKS)
     //    instead of wrapping max_idx + 1 to 0 and bypassing overlap detection.
-#if !defined(KEISAN_NO_CHECKS)
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     {
         double buf[4] = {1.0, 2.0, 3.0, 4.0};
         const int neg_idx[2] = {-1, 0};
@@ -3643,6 +3651,7 @@ void test_issue_48_regressions() {
     }
 #endif
 
+#if !defined(KEISAN_NO_EXCEPTIONS)
     // 2. contract_axis_rectangular: od * in_axis_dim overflow must throw std::length_error
     {
         const double dummy_mat[1] = {1.0};
@@ -3679,6 +3688,7 @@ void test_issue_48_regressions() {
         }
         TEST_ASSERT(threw);
     }
+#endif
 
     // 4. contract_axis_rectangular with in_axis_dim == 0 must return cleanly without SIGFPE
     {

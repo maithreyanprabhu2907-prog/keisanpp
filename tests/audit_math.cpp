@@ -661,6 +661,18 @@ void audit_primitives() {
 }
 
 int main() {
+#if defined(_OPENMP)
+    // Warm up OpenMP runtime thread pool before ZeroMallocGuard checks.
+    {
+        int omp_warm = 0;
+        #pragma omp parallel reduction(+:omp_warm)
+        {
+            omp_warm += 1;
+        }
+        volatile int omp_sink = omp_warm;
+        (void)omp_sink;
+    }
+#endif
     std::cout << "======================================================" << std::endl;
     std::cout << "Starting Mathematical & Numerical Rigorous Audit Tests" << std::endl;
     std::cout << "======================================================" << std::endl;
