@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Mandatory pre-push CI gate for keisan++
+# Runs local CI verification (GCC Release, Differential Oracle, Eigen 5.0.0 suite,
+# ASan+UBSan+LSan + fuzz_replay, and full 18-target macro-matrix).
+# If any check errors out, aborts git push with [AGENT_ACTION_REQUIRED].
+
+GIT_DIR="$(git rev-parse --git-dir)"
+CACHE_DIR="${GIT_DIR}/keisan-prepush-cache"
+PRECOMMIT_CACHE="${GIT_DIR}/keisan-precommit-cache"
+REPORT_FILE="${GIT_DIR}/keisan-prepush-last-report.md"
+LOG_FILE="${CACHE_DIR}/last_prepush.log"
+
+mkdir -p "${CACHE_DIR}"
+
+write_push_failure() {
+    local gate_name="$1"
+    local repro_cmd="$2"
+    local summary_tail
+    summary_tail="$(tail -n 60 "${LOG_FILE}" 2>/dev/null || true)"
+
+    cat > "${REPORT_FILE}" <<EOF
+# keisan++ Pre-Push CI Failure
+
+- **Timestamp:** $(date -Iseconds)
+- **Failed Gate:** ${gate_name}
+- **Reproduction Command:** \`${repro_cmd}\`
+
+## Diagnostic Output (tail)
+
+\`\`\`text
+${summary_tail}
+\`\`\`
+EOF
+
+    {
+        echo ""
+        echo "========================================================================"
+        echo "[AGENT_ACTION_REQUIRED] Pre-push CI gate FAILED: ${gate_name}"
+        echo "Push ABORTED. Report written to: ${REPORT_FILE}"
+        echo "Reproduce with: ${repro_cmd}"
+        echo "------------------------------------------------------------------------"
+        echo "${summary_tail}"
+        echo "========================================================================"
+        echo ""
+    } >&2
+    exit 1
+}
+
+GEN_ARGS=()
+if command -v ninja >/dev/null 2>&1; then
+    GEN_ARGS=(-G Ninja)
+fi
+
+CXX_CLANG="g++"
+if command -v clang++ >/dev/null 2>&1; then
+    CXX_CLANG="clang++"
+fi
+
+# 1. GCC Release (-O3 -Werror) + CTest (including fuzz_replay_*)
+GCC_REL_DIR="${CACHE_DIR}/gcc-release"
+REPRO_GCC_REL="cmake -B ${GCC_REL_DIR} -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${GCC_REL_DIR} && ctest --test-dir ${GCC_REL_DIR} --output-on-failure"
+if [[ ! -f "${GCC_REL_DIR}/CMakeCache.txt" ]]; then
+    cmake -B "${GCC_REL_DIR}" "${GEN_ARGS[@]}" \
+        -DCMAKE_CXX_COMPILER=g++ \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF \
+        -DKEISAN_ENABLE_AVX2=ON > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 1: GCC Release Configure" "${REPRO_GCC_REL}"
+fi
+cmake --build "${GCC_REL_DIR}" > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 1: GCC Release Build" "${REPRO_GCC_REL}"
+ctest --test-dir "${GCC_REL_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 1: GCC Release Tests" "${REPRO_GCC_REL}"
+
+# 2. Differential Optimization Oracle (-O0 vs -O3 vs -O3 no-alias)
+DIFF_O0="${CACHE_DIR}/diff-o0"
+DIFF_NOALIAS="${CACHE_DIR}/diff-o3-noalias"
+ORACLE_FILE="${CACHE_DIR}/oracle-o0.bin"
+REPRO_DIFF="cmake -B ${DIFF_O0} -DCMAKE_CXX_COMPILER=${CXX_CLANG} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O0' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF && cmake --build ${DIFF_O0} --target property_test && ${DIFF_O0}/property_test --dump-oracle ${ORACLE_FILE} && ${GCC_REL_DIR}/property_test --compare-oracle ${ORACLE_FILE}"
+
+if [[ ! -f "${DIFF_O0}/CMakeCache.txt" ]]; then
+    cmake -B "${DIFF_O0}" "${GEN_ARGS[@]}" \
+        -DCMAKE_CXX_COMPILER="${CXX_CLANG}" \
+        -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_CXX_FLAGS="-O0" \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 2: Differential -O0 Configure" "${REPRO_DIFF}"
+fi
+cmake --build "${DIFF_O0}" --target property_test > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O0 Build" "${REPRO_DIFF}"
+"${DIFF_O0}/property_test" --dump-oracle "${ORACLE_FILE}" > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O0 Oracle Dump" "${REPRO_DIFF}"
+"${GCC_REL_DIR}/property_test" --compare-oracle "${ORACLE_FILE}" > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O3 vs -O0 Compare" "${REPRO_DIFF}"
+
+if [[ ! -f "${DIFF_NOALIAS}/CMakeCache.txt" ]]; then
+    cmake -B "${DIFF_NOALIAS}" "${GEN_ARGS[@]}" \
+        -DCMAKE_CXX_COMPILER="${CXX_CLANG}" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_FLAGS="-O3 -fno-strict-aliasing -DKEISAN_RESTRICT= -DKEISAN_PRAGMA_SIMD=" \
+        -DKEISAN_ENABLE_AVX2=ON \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 2: Differential -O3 no-alias Configure" "${REPRO_DIFF}"
+fi
+cmake --build "${DIFF_NOALIAS}" --target property_test > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O3 no-alias Build" "${REPRO_DIFF}"
+"${DIFF_NOALIAS}/property_test" --compare-oracle "${ORACLE_FILE}" > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O3 no-alias Compare" "${REPRO_DIFF}"
+
+# 3. Eigen 5.0.0 Comparison Suite (tools/)
+EIGEN_DIR="${CACHE_DIR}/eigen5"
+REPRO_EIGEN="cmake -B ${EIGEN_DIR} -S tools -DCMAKE_BUILD_TYPE=Release && cmake --build ${EIGEN_DIR} && ctest --test-dir ${EIGEN_DIR} --output-on-failure"
+if [[ ! -f "${EIGEN_DIR}/CMakeCache.txt" ]]; then
+    cmake -B "${EIGEN_DIR}" -S tools "${GEN_ARGS[@]}" -DCMAKE_BUILD_TYPE=Release > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 3: Eigen 5.0.0 Configure" "${REPRO_EIGEN}"
+fi
+cmake --build "${EIGEN_DIR}" > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 3: Eigen 5.0.0 Build" "${REPRO_EIGEN}"
+ctest --test-dir "${EIGEN_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 3: Eigen 5.0.0 Tests" "${REPRO_EIGEN}"
+
+# 4. ASan + UBSan + LSan + pointer-compare + fuzz_replay (from pre-commit cache)
+ASAN_DIR="${PRECOMMIT_CACHE}/asan-ubsan"
+if [[ -f "${ASAN_DIR}/CMakeCache.txt" ]]; then
+    cmake --build "${ASAN_DIR}" > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 4: ASan+UBSan+LSan Build" "cmake --build ${ASAN_DIR}"
+    ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=1 ctest --test-dir "${ASAN_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 4: ASan+UBSan+LSan Tests" "ctest --test-dir ${ASAN_DIR} --output-on-failure"
+fi
+
+# 5. Full 18-target Macro-Matrix
+MATRIX_DIR="${PRECOMMIT_CACHE}/macro-matrix"
+if [[ -f "${MATRIX_DIR}/CMakeCache.txt" ]]; then
+    cmake --build "${MATRIX_DIR}" > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 5: Macro-Matrix Build" "cmake --build ${MATRIX_DIR}"
+    ctest --test-dir "${MATRIX_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 5: Macro-Matrix Tests" "ctest --test-dir ${MATRIX_DIR} --output-on-failure"
+fi
+
+rm -f "${REPORT_FILE}"
+echo "[pre-push] All local CI checks passed."
+exit 0

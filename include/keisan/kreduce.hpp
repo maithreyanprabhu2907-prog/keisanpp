@@ -1055,7 +1055,10 @@ namespace keisan {
         for (std::size_t i = 1; i < n; ++i) {
             value_type val = static_cast<value_type>(op[i]);
             if constexpr (std::is_floating_point_v<value_type>) {
-                if (std::isnan(val) || val < res) { res = val; }
+                bool is_nan = false;
+                if (std::is_constant_evaluated()) { is_nan = (val != val); }
+                else { is_nan = std::isnan(val); }
+                if (is_nan || val < res) { res = val; }
             } else {
                 if (val < res) { res = val; }
             }
@@ -1121,7 +1124,10 @@ namespace keisan {
         for (std::size_t i = 1; i < n; ++i) {
             value_type val = static_cast<value_type>(op[i]);
             if constexpr (std::is_floating_point_v<value_type>) {
-                if (std::isnan(val) || val > res) { res = val; }
+                bool is_nan = false;
+                if (std::is_constant_evaluated()) { is_nan = (val != val); }
+                else { is_nan = std::isnan(val); }
+                if (is_nan || val > res) { res = val; }
             } else {
                 if (val > res) { res = val; }
             }
