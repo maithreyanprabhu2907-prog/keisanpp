@@ -4,8 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -27,6 +29,15 @@ constexpr std::uint64_t kMasterSeed = 0x5EED1234CAFEBEEFULL;
 constexpr std::array<std::size_t, 8> kPrimeOddLengths = {0, 1, 3, 7, 13, 31, 127, 1021};
 constexpr std::array<std::size_t, 8> kUniversalLengths = {1, 3, 7, 13, 31, 63, 127, 257};
 constexpr std::array<std::size_t, 3> kNonUnitStrides = {2, 3, 5};
+
+inline std::string format_oracle_label(const char* fmt, ...) {
+    char buf[128];
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+    return std::string(buf);
+}
 
 template<typename T>
 bool approx_or_special_eq(T actual, T expected, T rel_tol, T abs_tol) {
@@ -349,9 +360,9 @@ void test_vector_expressions(std::mt19937_64& rng, OracleManager& oracle) {
                 TEST_ASSERT(approx_or_special_eq(out_par[i], ref[i], rel_tol, abs_tol));
             }
             if (trial == 0 && n > 0) {
-                oracle.record<T>("vec_expr_assign_" + std::to_string(n), std::span<const T>(out.data(), n), rel_tol, abs_tol);
-                oracle.record<T>("vec_expr_stream_" + std::to_string(n), std::span<const T>(out_stream.data(), n), rel_tol, abs_tol);
-                oracle.record<T>("vec_expr_par_" + std::to_string(n), std::span<const T>(out_par.data(), n), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("vec_expr_assign_%zu", n), std::span<const T>(out.data(), n), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("vec_expr_stream_%zu", n), std::span<const T>(out_stream.data(), n), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("vec_expr_par_%zu", n), std::span<const T>(out_par.data(), n), rel_tol, abs_tol);
             }
 
             // Element-wise math & compound ops
@@ -496,7 +507,7 @@ void test_reductions_nan_inf_denormal(std::mt19937_64& rng, OracleManager& oracl
             TEST_ASSERT(approx_or_special_eq(l2_fast, l2_repr, rel_tol, abs_tol));
             red_vals = {s_fast, s_repr, d_fast, d_repr, l2_fast, l2_repr, l1_fast, l1_repr, linf, rmin, rmax};
         }
-        oracle.record<T>("reduce_finite_" + std::to_string(n), std::span<const T>(red_vals), rel_tol, abs_tol);
+        oracle.record<T>(format_oracle_label("reduce_finite_%zu", n), std::span<const T>(red_vals), rel_tol, abs_tol);
 
         // Denormal values: norm_l2 scaling must prevent underflow to 0
         fill_denormal(rng, x);
@@ -651,7 +662,7 @@ void test_tensor_contractions(std::mt19937_64& rng, OracleManager& oracle) {
             }
             if (total > 0) {
                 oracle.record<T>(
-                    "contract_axis_" + std::to_string(static_cast<std::size_t>(AxisDir)) + "_" + std::to_string(total),
+                    format_oracle_label("contract_axis_%zu_%zu", static_cast<std::size_t>(AxisDir), total),
                     std::span<const T>(out_t), rel_tol, abs_tol);
             }
         };
@@ -690,7 +701,7 @@ void test_tensor_contractions(std::mt19937_64& rng, OracleManager& oracle) {
             TEST_ASSERT(approx_or_special_eq(y[r], ref[r], rel_tol, abs_tol));
         }
         if (rows > 0) {
-            oracle.record<T>("matvec_" + std::to_string(rows) + "x" + std::to_string(cols), std::span<const T>(y), rel_tol, abs_tol);
+            oracle.record<T>(format_oracle_label("matvec_%zux%zu", rows, cols), std::span<const T>(y), rel_tol, abs_tol);
         }
     }
 }
@@ -772,7 +783,7 @@ void test_batched_soa_for_n(std::mt19937_64& rng, OracleManager& oracle) {
         if (B > 0) {
             for (std::size_t r = 0; r < N; ++r) {
                 oracle.record<T>(
-                    "batched_soa_n" + std::to_string(N) + "_B" + std::to_string(B) + "_r" + std::to_string(r),
+                    format_oracle_label("batched_soa_n%zu_B%zu_r%zu", N, B, r),
                     std::span<const T>(sol_storage[r].data(), B), tol, tol);
             }
         }
@@ -866,9 +877,9 @@ void test_sparse_krylov(std::mt19937_64& rng, OracleManager& oracle) {
         TEST_ASSERT(cg_res.converged);
         TEST_ASSERT(gmres_res.converged);
         if (n > 0) {
-            oracle.record<T>("krylov_spmv_" + std::to_string(n), std::span<const T>(y_spmv), tol, tol);
-            oracle.record<T>("krylov_cg_" + std::to_string(n), std::span<const T>(x_cg), tol, tol);
-            oracle.record<T>("krylov_gmres_" + std::to_string(n), std::span<const T>(x_gmres), tol, tol);
+            oracle.record<T>(format_oracle_label("krylov_spmv_%zu", n), std::span<const T>(y_spmv), tol, tol);
+            oracle.record<T>(format_oracle_label("krylov_cg_%zu", n), std::span<const T>(x_cg), tol, tol);
+            oracle.record<T>(format_oracle_label("krylov_gmres_%zu", n), std::span<const T>(x_gmres), tol, tol);
         }
 
         // Verify NaN and Inf propagation in b
@@ -1006,7 +1017,7 @@ void test_inplace_vs_out_of_place(std::mt19937_64& rng, OracleManager& oracle) {
                 TEST_ASSERT(approx_or_special_eq(ip_stream_strided[i], out_stream_strided[i], rel_tol, abs_tol));
             }
             if (stride == 3) {
-                oracle.record<T>("inplace_strided_assign_n" + std::to_string(n), std::span<const T>(out_par_strided), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("inplace_strided_assign_n%zu", n), std::span<const T>(out_par_strided), rel_tol, abs_tol);
             }
         }
     }
@@ -1039,7 +1050,7 @@ void test_inplace_vs_out_of_place(std::mt19937_64& rng, OracleManager& oracle) {
                 TEST_ASSERT(buf_raw[i] == out_oop[i]);
             }
             if (stride == 3) {
-                oracle.record<T>("inplace_gather_n" + std::to_string(n), std::span<const T>(out_oop), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("inplace_gather_n%zu", n), std::span<const T>(out_oop), rel_tol, abs_tol);
             }
         }
     }
@@ -1103,7 +1114,7 @@ void test_inplace_vs_out_of_place(std::mt19937_64& rng, OracleManager& oracle) {
                 TEST_ASSERT(approx_or_special_eq(buf_shift[1 + i], dst_shift_oop[i], rel_tol, abs_tol));
             }
             if (stride == 3) {
-                oracle.record<T>("inplace_scatter_add_n" + std::to_string(n), std::span<const T>(dst_shift_oop), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("inplace_scatter_add_n%zu", n), std::span<const T>(dst_shift_oop), rel_tol, abs_tol);
             }
         }
     }
@@ -1146,7 +1157,7 @@ void test_inplace_vs_out_of_place(std::mt19937_64& rng, OracleManager& oracle) {
                 }
                 if (B == 7) {
                     oracle.record<T>(
-                        "inplace_contract_batched_a" + std::to_string(static_cast<std::size_t>(AxisDir)) + "_" + std::to_string(total),
+                        format_oracle_label("inplace_contract_batched_a%zu_%zu", static_cast<std::size_t>(AxisDir), total),
                         std::span<const T>(out_oop), rel_tol, abs_tol);
                 }
             };
@@ -1198,7 +1209,7 @@ void test_inplace_vs_out_of_place(std::mt19937_64& rng, OracleManager& oracle) {
                 TEST_ASSERT(soa_shift[1 + i] == aos_init[i]);
             }
             if (tuple_size == 3) {
-                oracle.record<T>("inplace_transpose_soa_n" + std::to_string(num_tuples), std::span<const T>(soa_oop), rel_tol, abs_tol);
+                oracle.record<T>(format_oracle_label("inplace_transpose_soa_n%zu", num_tuples), std::span<const T>(soa_oop), rel_tol, abs_tol);
             }
         }
     }

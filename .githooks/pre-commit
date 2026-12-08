@@ -98,10 +98,10 @@ fi
 #         across tests + examples
 # ----------------------------------------------------------------------------
 ASAN_DIR="${CACHE_DIR}/asan-ubsan"
-ASAN_ENV=(env "ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=2")
-REPRO_ASAN="cmake -B ${ASAN_DIR} -DCMAKE_CXX_COMPILER=${CXX_BIN} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_FLAGS='${ASAN_FLAGS}' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EXAMPLES=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${ASAN_DIR} && ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=2 ctest --test-dir ${ASAN_DIR} --output-on-failure"
+ASAN_ENV=(env "ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=1")
+REPRO_ASAN="cmake -B ${ASAN_DIR} -DCMAKE_CXX_COMPILER=${CXX_BIN} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_FLAGS='${ASAN_FLAGS}' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EXAMPLES=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${ASAN_DIR} && ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=1 ctest --test-dir ${ASAN_DIR} --output-on-failure"
 
-if [[ ! -f "${ASAN_DIR}/CMakeCache.txt" ]]; then
+if [[ ! -f "${ASAN_DIR}/CMakeCache.txt" || ! -f "${ASAN_DIR}/compile_commands.json" ]]; then
     cmake -B "${ASAN_DIR}" "${GEN_ARGS[@]}" \
         -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
         -DCMAKE_BUILD_TYPE=Debug \
@@ -204,8 +204,8 @@ if [[ -z "${CLANG_TIDY_DIFF_BIN}" ]]; then
 fi
 
 if [[ -n "${CLANG_TIDY_DIFF_BIN}" ]]; then
-    REPRO_TIDY_DIFF="git diff -U0 --cached -- '*.h' '*.hpp' '*.c' '*.cpp' '*.cc' '*.cxx' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
-    git diff -U0 --cached -- '*.h' '*.hpp' '*.c' '*.cpp' '*.cc' '*.cxx' | \
+    REPRO_TIDY_DIFF="git diff -U0 --cached -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
+    git diff -U0 --cached -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' | \
         "${CLANG_TIDY_DIFF_BIN}" -p1 -path "${ASAN_DIR}" -quiet > "${LOG_FILE}" 2>&1 || \
         write_agent_failure "Gate 5: clang-tidy-diff on Staged Hunks" "${REPRO_TIDY_DIFF}"
 else

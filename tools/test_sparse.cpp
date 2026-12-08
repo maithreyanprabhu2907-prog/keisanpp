@@ -579,8 +579,10 @@ void test_csr_edge_cases_and_spmv_overloads() {
         keisan::spmv(m00, std::span<const T>(empty_v), std::span<T>(empty_v));
         keisan::spmv(m05, std::span<const T>(x5), std::span<T>(empty_v));
         keisan::spmv(m50, std::span<const T>(empty_v), std::span<T>(y5));
-        // spmv on 5x0 returns early because matrix.empty() is true; y5 untouched
-        KEISAN_REQUIRE(y5[0] == T{42});
+        // spmv on 5x0 (rows > 0 && cols == 0) zeroes y5
+        for (std::size_t i = 0; i < y5.size(); ++i) {
+            KEISAN_REQUIRE(y5[i] == T{0});
+        }
     }
 
     // 2. Rectangular matrix with all-zero rows + raw pointer CsrMatrixView + mutable values()
