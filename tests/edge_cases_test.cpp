@@ -21,6 +21,13 @@
 #include <omp.h>
 #endif
 
+#if !defined(NDEBUG) && defined(__unix__)
+#include <csignal>
+#include <cstdio>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace {
 
 template <typename T, typename U>
@@ -2621,6 +2628,129 @@ void test_zero_extent_view_slicing() {
     }
 }
 
+void test_issue_41_and_45_regressions() {
+    using namespace keisan;
+
+    // Issue #45: 1-row MatrixView with row_stride == 0 must allow col(c) iteration
+    {
+        std::array<double, 3> row_buf{10.0, 20.0, 30.0};
+        MatrixView<double> mv(row_buf.data(), 1, 3, 0);
+        TEST_ASSERT(mv.row_stride() >= 1);
+        for (std::size_t c = 0; c < mv.cols(); ++c) {
+            auto col_span = mv.col(c);
+            TEST_ASSERT(col_span.size() == 1);
+            TEST_ASSERT(col_span.stride() > 0);
+            double sum = 0.0;
+            for (double v : col_span) {
+                sum += v;
+            }
+            TEST_ASSERT(approx_eq(sum, row_buf[c]));
+        }
+    }
+
+    // Issue #45: 1-row TensorView3D (ny == 1) with stride_y == 0 and valid stride_z >= nx
+    {
+        std::array<double, 8> buf{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0};
+        TensorView3D<double> tv(buf.data(), 4, 1, 2, 0, 4);
+        TEST_ASSERT(tv.stride_y() >= 1);
+        auto py = tv.pencil_y(2, 1);
+        TEST_ASSERT(py.size() == 1);
+        TEST_ASSERT(py.stride() > 0);
+        TEST_ASSERT(approx_eq(py[0], 7.0));
+        auto sz = tv.slice_z(1);
+        TEST_ASSERT(approx_eq(sz(0, 3), 8.0));
+        auto sz_col = sz.col(3);
+        TEST_ASSERT(sz_col.size() == 1 && approx_eq(sz_col[0], 8.0));
+    }
+
+#if !defined(NDEBUG) && defined(__unix__)
+    // Issue #45: TensorView3D must reject overlapping stride_z < nx when ny == 1, nz > 1
+    {
+        auto expect_abort = [](auto&& fn) {
+            std::fflush(nullptr);
+            pid_t pid = ::fork();
+            TEST_ASSERT(pid >= 0);
+            if (pid == 0) {
+                fn();
+                ::_exit(0);
+            }
+            int status = 0;
+            TEST_ASSERT(::waitpid(pid, &status, 0) == pid);
+            TEST_ASSERT(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+        };
+
+        std::array<double, 8> buf{};
+        expect_abort([&] {
+            TensorView3D<double> bad(buf.data(), 4, 1, 2, 0, 2);
+            (void)bad;
+        });
+        expect_abort([&] {
+            TensorView3D<double> bad(buf.data(), 4, 1, 2, 2, 2);
+            (void)bad;
+        });
+    }
+#endif
+
+#if !defined(KEISAN_NO_CHECKS)
+    // Issue #41: cross-aliased contract_axis_batched must validate dimensions
+    {
+        std::vector<double> op_buf(3 * 3, 1.0);
+        std::vector<double> shared_buf(64, 1.0);
+        MatrixView<const double> op(op_buf.data(), 3, 3);
+
+        // Batch element 0: valid 3x3x3
+        // Batch element 1: mismatched 3x4x3 in vs 3x3x3 out, cross-aliased with out[0]
+        std::array<TensorView3D<const double>, 2> ins{
+            TensorView3D<const double>(shared_buf.data(), 3, 3, 3),
+            TensorView3D<const double>(shared_buf.data(), 3, 4, 3)
+        };
+        std::array<TensorView3D<double>, 2> outs{
+            TensorView3D<double>(shared_buf.data(), 3, 3, 3),
+            TensorView3D<double>(shared_buf.data() + 27, 3, 3, 3)
+        };
+
+        bool threw = false;
+        try {
+            contract_axis_batched<Axis::X>(op, std::span<const TensorView3D<const double>>(ins), std::span<TensorView3D<double>>(outs));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // Issue #41: contract_axis with empty vs non-empty views must throw invalid_argument
+    {
+        std::vector<double> op_buf(4 * 4, 1.0);
+        std::vector<double> out_buf(4 * 4 * 4, 0.0);
+        MatrixView<const double> op(op_buf.data(), 4, 4);
+
+        TensorView3D<const double> empty_in(nullptr, 0, 4, 4);
+        TensorView3D<double> nonempty_out(out_buf.data(), 4, 4, 4);
+
+        bool threw_in_empty = false;
+        try {
+            contract_axis<Axis::Y>(op, empty_in, nonempty_out);
+        } catch (const std::invalid_argument&) {
+            threw_in_empty = true;
+        }
+        TEST_ASSERT(threw_in_empty);
+
+        TensorView3D<const double> nonempty_in(out_buf.data(), 4, 4, 4);
+        TensorView3D<double> empty_out(nullptr, 0, 4, 4);
+        bool threw_out_empty = false;
+        try {
+            contract_axis<Axis::Y>(op, nonempty_in, empty_out);
+        } catch (const std::invalid_argument&) {
+            threw_out_empty = true;
+        }
+        TEST_ASSERT(threw_out_empty);
+
+        // Matching empty views along Y should succeed cleanly
+        contract_axis<Axis::Y>(op, empty_in, empty_out);
+    }
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -2661,6 +2791,7 @@ int main() {
     test_matvec_fixed_extent_span();
     test_parallel_compensated_policy();
     test_zero_extent_view_slicing();
+    test_issue_41_and_45_regressions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
