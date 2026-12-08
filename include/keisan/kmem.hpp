@@ -9,6 +9,7 @@
 
 #include "ksimd.hpp"
 
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <iterator>
@@ -48,6 +49,10 @@ namespace keisan {
 
     template<typename T, std::size_t Alignment = 64>
     struct aligned_allocator {
+        static_assert(std::has_single_bit(Alignment),
+                      "keisan: aligned_allocator Alignment must be a power of two");
+        static_assert(Alignment >= alignof(T),
+                      "keisan: aligned_allocator Alignment must be >= alignof(T)");
         using value_type = T;
         static constexpr std::size_t alignment = Alignment;
 
@@ -197,6 +202,9 @@ namespace keisan {
         explicit WorkspaceArena(std::size_t capacity_bytes = 1024 * 1024)
             : capacity_(capacity_bytes), offset_(0) {
             buffer_ = static_cast<char*>(detail::aligned_alloc_helper(64, capacity_bytes));
+            if (!buffer_) {
+                capacity_ = 0;
+            }
         }
 
         ~WorkspaceArena() {
@@ -233,6 +241,9 @@ namespace keisan {
             constexpr std::size_t alignment = 64;
             static_assert(alignof(T) <= alignment, "keisan: WorkspaceArena does not support over-aligned types (> 64 bytes)");
             static_assert(std::is_trivially_destructible_v<T>, "keisan: WorkspaceArena only supports trivially destructible types");
+            if (count == 0) {
+                return {};
+            }
             if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) [[unlikely]] {
                 KEISAN_THROW_OR_ABORT(std::length_error, "keisan: WorkspaceArena allocation size overflow");
                 return {};
