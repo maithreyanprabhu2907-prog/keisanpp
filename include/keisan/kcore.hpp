@@ -413,9 +413,11 @@ namespace keisan {
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr auto operator()(const T &x) const noexcept {
                 if constexpr (is_complex_v<T> || Scalar<T>) {
                     return conj_helper(x);
-                } else {
+                } else if constexpr (requires { typename T::value_type; } && is_complex_v<typename T::value_type>) {
                     using simd::conj;
                     return conj(x);
+                } else {
+                    return x;
                 }
             }
         };
@@ -1809,6 +1811,40 @@ namespace keisan {
             assign_fixed_extent<N>(dst.data(), N, src, arena);
         }
 
+        template<bool RestrictDst, typename T, typename StorageT>
+        KEISAN_HOST_DEVICE_INLINE void assign_strided_direct_impl(
+            std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> base,
+            std::size_t n, std::size_t stride, const StorageT& storage) {
+            if constexpr (simd::is_supported_v<T>) {
+                using V = simd::SimdVec<T>;
+                if constexpr (can_eval_simd_v<StorageT, V>) {
+                    constexpr std::size_t W = V::width;
+                    alignas(alignof(V)) T buf[W];
+                    std::size_t i = 0;
+                    for (; i + W <= n; i += W) {
+                        storage.template eval_simd<V>(i).storea(buf);
+                        for (std::size_t k = 0; k < W; ++k) {
+                            base[(i + k) * stride] = buf[k];
+                        }
+                    }
+                    for (; i < n; ++i) {
+                        base[i * stride] = static_cast<T>(storage[i]);
+                    }
+                    return;
+                }
+            }
+            std::size_t i = 0;
+            for (; i + 4 <= n; i += 4) {
+                base[i * stride] = static_cast<T>(storage[i + 0]);
+                base[(i + 1) * stride] = static_cast<T>(storage[i + 1]);
+                base[(i + 2) * stride] = static_cast<T>(storage[i + 2]);
+                base[(i + 3) * stride] = static_cast<T>(storage[i + 3]);
+            }
+            for (; i < n; ++i) {
+                base[i * stride] = static_cast<T>(storage[i]);
+            }
+        }
+
         template<typename T, VectorOperand Src, typename Scratch>
             requires (!std::is_const_v<T>)
         KEISAN_HOST_DEVICE_INLINE void assign_strided_impl(StridedSpan<T> dst, const Src& src, Scratch&& scratch) {
@@ -1820,11 +1856,11 @@ namespace keisan {
                 return;
             }
             decltype(auto) storage = as_operand_ref(src);
-            using StorageT = std::remove_cvref_t<decltype(storage)>;
             const char* dst_begin = reinterpret_cast<const char*>(dst.data());
             const std::size_t span_elems = (dst.stride() == 0) ? 1 : ((n - 1) * dst.stride() + 1);
             const char* dst_end = dst_begin + span_elems * sizeof(T);
-            if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T), dst.stride())) {
+            const OverlapKind overlap = classify_overlap(storage, dst_begin, dst_end, sizeof(T), dst.stride());
+            if (overlap == OverlapKind::Partial) {
                 with_overlap_scratch<T, 1024>(
                     n, std::forward<Scratch>(scratch),
                     "keisan: StridedSpan assignment overlap exceeds stack buffer",
@@ -1839,39 +1875,10 @@ namespace keisan {
                 );
                 return;
             }
-            T* KEISAN_RESTRICT p = dst.data();
-            const std::size_t stride = dst.stride();
-            if constexpr (simd::is_supported_v<T>) {
-                using V = simd::SimdVec<T>;
-                if constexpr (can_eval_simd_v<StorageT, V>) {
-                    constexpr std::size_t W = V::width;
-                    alignas(alignof(V)) T buf[W];
-                    std::size_t i = 0;
-                    for (; i + W <= n; i += W) {
-                        storage.template eval_simd<V>(i).storea(buf);
-                        for (std::size_t k = 0; k < W; ++k) {
-                            p[k * stride] = buf[k];
-                        }
-                        p += W * stride;
-                    }
-                    for (; i < n; ++i) {
-                        *p = static_cast<T>(storage[i]);
-                        p += stride;
-                    }
-                    return;
-                }
-            }
-            std::size_t i = 0;
-            for (; i + 4 <= n; i += 4) {
-                p[0] = static_cast<T>(storage[i + 0]);
-                p[stride] = static_cast<T>(storage[i + 1]);
-                p[2 * stride] = static_cast<T>(storage[i + 2]);
-                p[3 * stride] = static_cast<T>(storage[i + 3]);
-                p += 4 * stride;
-            }
-            for (; i < n; ++i) {
-                *p = static_cast<T>(storage[i]);
-                p += stride;
+            if (overlap == OverlapKind::None) {
+                assign_strided_direct_impl<true, T>(dst.data(), n, dst.stride(), storage);
+            } else {
+                assign_strided_direct_impl<false, T>(dst.data(), n, dst.stride(), storage);
             }
         }
 

@@ -2621,6 +2621,120 @@ void test_zero_extent_view_slicing() {
     }
 }
 
+void test_issues_39_40_44() {
+    using namespace keisan;
+
+    // Issue #39: assign_parallel into empty and growing std::vector without pointer UB
+    {
+        std::vector<double> src_small{1.0, 2.0, 3.0, 4.0, 5.0};
+        std::vector<double> dst_empty_small;
+        assign_parallel(dst_empty_small, 2.0 * src_small + 1.0);
+        TEST_ASSERT(dst_empty_small.size() == src_small.size());
+        for (std::size_t i = 0; i < src_small.size(); ++i) {
+            TEST_ASSERT(approx_eq(dst_empty_small[i], 2.0 * src_small[i] + 1.0, 1e-12));
+        }
+
+        constexpr std::size_t large_n = 131072;
+        std::vector<double> src_large(large_n);
+        for (std::size_t i = 0; i < large_n; ++i) {
+            src_large[i] = static_cast<double>(i % 17) * 0.5;
+        }
+
+        std::vector<double> dst_empty_large;
+        assign_parallel(dst_empty_large, 2.0 * src_large + 3.0);
+        TEST_ASSERT(dst_empty_large.size() == large_n);
+        TEST_ASSERT(approx_eq(dst_empty_large[0], 3.0, 1e-12));
+        TEST_ASSERT(approx_eq(dst_empty_large[large_n - 1], 2.0 * src_large[large_n - 1] + 3.0, 1e-12));
+
+        std::vector<double> dst_grow(10, 1.0);
+        dst_grow.shrink_to_fit();
+        assign_parallel(dst_grow, src_large + 1.0);
+        TEST_ASSERT(dst_grow.size() == large_n);
+        TEST_ASSERT(approx_eq(dst_grow[0], 1.0, 1e-12));
+        TEST_ASSERT(approx_eq(dst_grow[large_n - 1], src_large[large_n - 1] + 1.0, 1e-12));
+
+        std::vector<double> dst_reserved;
+        dst_reserved.reserve(10);
+        assign_parallel(dst_reserved, src_large * 3.0);
+        TEST_ASSERT(dst_reserved.size() == large_n);
+        TEST_ASSERT(approx_eq(dst_reserved[5], src_large[5] * 3.0, 1e-12));
+    }
+
+    // Issue #40: assign_strided_impl exact overlap & tight buffer (no past-the-end pointer UB)
+    {
+        constexpr std::size_t stride = 3;
+        const std::size_t lengths[] = {1, 3, 4, 5, 7, 8, 9, 12, 16, 17};
+        for (const std::size_t n : lengths) {
+            const std::size_t buf_len = (n - 1) * stride + 1;
+            std::vector<double> buf(buf_len, -999.0);
+            for (std::size_t i = 0; i < n; ++i) {
+                buf[i * stride] = static_cast<double>(i + 1);
+            }
+            StridedSpan<double> s(buf.data(), n, stride);
+
+            // Exact overlap: s = s * 2.0 (must not violate KEISAN_RESTRICT)
+            assign(s, s * 2.0);
+            for (std::size_t i = 0; i < n; ++i) {
+                TEST_ASSERT(approx_eq(buf[i * stride], 2.0 * static_cast<double>(i + 1), 1e-12));
+            }
+
+            // Disjoint tight buffer: s = a + b
+            std::vector<double> a(n), b(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                a[i] = static_cast<double>(i) * 1.5;
+                b[i] = 10.0;
+            }
+            assign(s, a + b);
+            for (std::size_t i = 0; i < n; ++i) {
+                TEST_ASSERT(approx_eq(buf[i * stride], a[i] + b[i], 1e-12));
+            }
+        }
+    }
+
+    // Issue #44 (1): OpConj on real SIMD-eligible vectors
+    {
+        std::vector<float> vf{1.0f, -2.5f, 3.25f, 4.0f, -5.0f, 6.0f, 7.0f, 8.0f, 9.0f};
+        auto cf = keisan::conj(vf).eval();
+        TEST_ASSERT(cf.size() == vf.size());
+        for (std::size_t i = 0; i < vf.size(); ++i) {
+            TEST_ASSERT(cf[i] == vf[i]);
+        }
+
+        std::vector<double> vd{1.0, -2.5, 3.25, 4.0, -5.0};
+        auto cd = keisan::conj(vd).eval();
+        TEST_ASSERT(cd.size() == vd.size());
+        for (std::size_t i = 0; i < vd.size(); ++i) {
+            TEST_ASSERT(cd[i] == vd[i]);
+        }
+    }
+
+    // Issue #44 (2): norm_l2_parallel<double> on large complex<float> without float overflow
+    {
+        constexpr std::size_t large_n = 131072;
+        std::vector<std::complex<float>> vc(large_n, std::complex<float>(0.0f, 0.0f));
+        vc[0] = std::complex<float>(3e38f, 3e38f);
+        vc[large_n - 1] = std::complex<float>(3e38f, 3e38f);
+        const double expected = keisan::norm_l2<double>(vc);
+        const double actual = keisan::norm_l2_parallel<double>(vc);
+        TEST_ASSERT(std::isfinite(expected));
+        TEST_ASSERT(std::isfinite(actual));
+        TEST_ASSERT(approx_eq(actual, expected, expected * 1e-6));
+    }
+
+    // Issue #44 (3): constexpr NeumaierAcc::add overflow/inf returns +Inf, not NaN
+    {
+        constexpr auto inf_sum = []() {
+            std::array<double, 2> arr{std::numeric_limits<double>::infinity(), 1.0};
+            return keisan::sum_compensated(arr);
+        }();
+        static_assert(inf_sum == std::numeric_limits<double>::infinity());
+        TEST_ASSERT(inf_sum == std::numeric_limits<double>::infinity());
+
+        std::array<double, 2> runtime_overflow{1e308, 1e308};
+        TEST_ASSERT(keisan::sum_compensated(runtime_overflow) == std::numeric_limits<double>::infinity());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2661,6 +2775,7 @@ int main() {
     test_matvec_fixed_extent_span();
     test_parallel_compensated_policy();
     test_zero_extent_view_slicing();
+    test_issues_39_40_44();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
