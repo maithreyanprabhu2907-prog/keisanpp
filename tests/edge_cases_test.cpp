@@ -2941,6 +2941,312 @@ void test_issue_36_37_43_regressions() {
     }
 }
 
+void test_sparse_validation_and_safety() {
+    using namespace keisan;
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    // Issue #38: CsrMatrixView & CsrMatrix validation
+    {
+        // Negative row_ptr[rows] in pointer and span constructors
+        std::array<int, 2> neg_rp{0, -1};
+        bool threw = false;
+        try {
+            CsrMatrixView<const double, int> v(1, 1, neg_rp.data(), nullptr, nullptr);
+            (void)v;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            std::array<int, 1> ci{0};
+            std::array<double, 1> vals{1.0};
+            CsrMatrixView<const double, int> v(
+                1, 1,
+                std::span<const int>(neg_rp),
+                std::span<const int>(ci),
+                std::span<const double>(vals)
+            );
+            (void)v;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Non-monotonic row_ptr
+        std::array<int, 3> nonmono_rp{0, 2, 1};
+        std::array<int, 2> ci2{0, 0};
+        std::array<double, 2> vals2{1.0, 2.0};
+        threw = false;
+        try {
+            CsrMatrixView<const double, int> v(2, 2, nonmono_rp.data(), ci2.data(), vals2.data());
+            (void)v;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Negative and out-of-range col_idx in CsrMatrixView
+        std::array<int, 2> ok_rp{0, 1};
+        std::array<int, 1> neg_ci{-1};
+        std::array<double, 1> ok_vals{1.0};
+        threw = false;
+        try {
+            CsrMatrixView<const double, int> v(1, 2, ok_rp.data(), neg_ci.data(), ok_vals.data());
+            (void)v;
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        std::array<int, 1> oob_ci{2};
+        threw = false;
+        try {
+            CsrMatrixView<const double, int> v(1, 2, ok_rp.data(), oob_ci.data(), ok_vals.data());
+            (void)v;
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // CsrMatrix constructor validation
+        threw = false;
+        try {
+            CsrMatrix<double, int> m(2, 2, {0, 2, 1}, {0}, {1.0});
+            (void)m;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            CsrMatrix<double, int> m(1, 2, {0, 1}, {-1}, {1.0});
+            (void)m;
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // Issue #38: spmv, JacobiPreconditioner::setup, BlockJacobiPreconditioner::setup
+    // reject mutated/invalid row_ptr or col_idx
+    {
+        std::array<int, 3> rp{0, 1, 2};
+        std::array<int, 2> ci{0, 1};
+        std::array<double, 2> vals{2.0, 3.0};
+        CsrMatrixView<double, int> view(2, 2, rp.data(), ci.data(), vals.data());
+
+        // Mutate col_idx to negative after view construction
+        ci[1] = -1;
+        std::array<double, 2> x{1.0, 1.0};
+        std::array<double, 2> y{0.0, 0.0};
+
+        bool threw = false;
+        try {
+            spmv(CsrMatrixView<const double, int>(view), std::span<const double>(x), std::span<double>(y));
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            JacobiPreconditioner<double, int> jac(view);
+            (void)jac;
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            BlockJacobiPreconditioner<double, int> bjac(view, 2);
+            (void)bjac;
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // Issue #38: Ilu0Preconditioner::analyze exception safety
+    {
+        CsrMatrix<double, int> good(2, 2, {0, 1, 2}, {0, 1}, {2.0, 3.0});
+        Ilu0Preconditioner<double, int> ilu;
+        ilu.analyze(good);
+        ilu.factorize(good);
+
+        std::array<int, 3> rp{0, 1, 2};
+        std::array<int, 2> ci{0, 1};
+        std::array<double, 2> vals{2.0, 3.0};
+        CsrMatrixView<double, int> bad_view(2, 2, rp.data(), ci.data(), vals.data());
+        ci[1] = 5; // out-of-range after construction
+
+        bool analyze_threw = false;
+        try {
+            ilu.analyze(bad_view);
+        } catch (const std::out_of_range&) {
+            analyze_threw = true;
+        }
+        TEST_ASSERT(analyze_threw);
+
+        bool factorize_threw = false;
+        try {
+            ilu.factorize(good);
+        } catch (const std::logic_error&) {
+            factorize_threw = true;
+        }
+        TEST_ASSERT(factorize_threw);
+    }
+
+    // Issue #42: Preconditioner apply() exact in-place vs partial overlap
+    {
+        CsrMatrix<double> A(4, 4, {0, 1, 2, 3, 4}, {0, 1, 2, 3}, {2.0, 4.0, 5.0, 10.0});
+        JacobiPreconditioner<double> jac(A);
+        BlockJacobiPreconditioner<double> bjac1(A, 1);
+        BlockJacobiPreconditioner<double> bjac2(A, 2);
+        Ilu0Preconditioner<double> ilu(A);
+
+        // Exact in-place should succeed for Jacobi, BlockJacobi(bs=1), and Ilu0
+        std::vector<double> v_jac{2.0, 8.0, 10.0, 20.0};
+        jac.apply(std::span<double>(v_jac), std::span<double>(v_jac));
+        TEST_ASSERT(approx_eq(v_jac[0], 1.0) && approx_eq(v_jac[1], 2.0) &&
+                    approx_eq(v_jac[2], 2.0) && approx_eq(v_jac[3], 2.0));
+
+        std::vector<double> v_bjac1{2.0, 8.0, 10.0, 20.0};
+        bjac1.apply(std::span<double>(v_bjac1), std::span<double>(v_bjac1));
+        TEST_ASSERT(approx_eq(v_bjac1[0], 1.0) && approx_eq(v_bjac1[1], 2.0) &&
+                    approx_eq(v_bjac1[2], 2.0) && approx_eq(v_bjac1[3], 2.0));
+
+        std::vector<double> v_ilu{2.0, 8.0, 10.0, 20.0};
+        ilu.apply(std::span<double>(v_ilu), std::span<double>(v_ilu));
+        TEST_ASSERT(approx_eq(v_ilu[0], 1.0) && approx_eq(v_ilu[1], 2.0) &&
+                    approx_eq(v_ilu[2], 2.0) && approx_eq(v_ilu[3], 2.0));
+
+        // BlockJacobi(bs=2) exact in-place must throw
+        std::vector<double> v_bjac2{2.0, 8.0, 10.0, 20.0};
+        bool threw = false;
+        try {
+            bjac2.apply(std::span<double>(v_bjac2), std::span<double>(v_bjac2));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Partial overlap must throw for all three preconditioners
+        std::vector<double> buf(5, 1.0);
+        auto in_ov = std::span<const double>(buf.data(), 4);
+        auto out_ov = std::span<double>(buf.data() + 1, 4);
+
+        threw = false;
+        try { jac.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try { bjac1.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try { bjac2.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try { ilu.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
+        TEST_ASSERT(threw);
+    }
+
+    // Issue #42: CsrMatrix::from_dense & Ilu0Preconditioner narrow IndexT overflow
+    {
+        // cols > uint8_t max
+        std::vector<double> wide_row(260, 0.0);
+        bool threw = false;
+        try {
+            auto m = CsrMatrix<double, std::uint8_t>::from_dense(wide_row.data(), 1, 260);
+            (void)m;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // nnz > uint8_t max
+        std::vector<double> dense_20x20(400, 1.0);
+        threw = false;
+        try {
+            auto m = CsrMatrix<double, std::uint8_t>::from_dense(dense_20x20.data(), 20, 20);
+            (void)m;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Ilu0Preconditioner sentinel collision: 16x16 dense has 256 nonzeros >= kInvalidIndex (255)
+        aligned_vector<std::uint8_t> rp(17);
+        aligned_vector<std::uint8_t> ci;
+        aligned_vector<double> vals;
+        for (std::size_t r = 0; r < 16; ++r) {
+            rp[r] = static_cast<std::uint8_t>(r * 16);
+            for (std::size_t c = 0; c < 16; ++c) {
+                if (r == 15 && c == 15) continue; // 255 entries total == kInvalidIndex
+                ci.push_back(static_cast<std::uint8_t>(c));
+                vals.push_back(r == c ? 20.0 : 0.1);
+            }
+        }
+        rp[16] = 255;
+        CsrMatrix<double, std::uint8_t> big_u8(16, 16, std::move(rp), std::move(ci), std::move(vals));
+        Ilu0Preconditioner<double, std::uint8_t> ilu_u8;
+        threw = false;
+        try {
+            ilu_u8.analyze(big_u8);
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // Issue #42: gmres_scratch_size overflow guard
+    {
+        bool threw = false;
+        try {
+            auto sz = gmres_scratch_size(std::numeric_limits<std::size_t>::max() / 2, 10);
+            (void)sz;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            auto sz = gmres_preconditioned_scratch_size(std::numeric_limits<std::size_t>::max(), 1);
+            (void)sz;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+#endif
+
+    // Issue #42: gmres_solve with max_iters == 0 reports true initial residual norm
+    {
+        CsrMatrix<double> A(2, 2, {0, 1, 2}, {0, 1}, {2.0, 3.0});
+        std::vector<double> b{3.0, 4.0};
+        std::vector<double> x{0.0, 0.0};
+        std::vector<double> scratch(gmres_scratch_size(2, 2), 0.0);
+        auto res = gmres_solve(
+            A,
+            std::span<const double>(b),
+            std::span<double>(x),
+            std::span<double>(scratch),
+            2, 1e-10, 0
+        );
+        TEST_ASSERT(!res.converged);
+        TEST_ASSERT(res.iterations == 0);
+        TEST_ASSERT(res.status == KrylovStatus::max_iterations);
+        TEST_ASSERT(approx_eq(res.residual_norm, 5.0));
+    }
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -2983,6 +3289,7 @@ int main() {
     test_zero_extent_view_slicing();
     test_issue_41_and_45_regressions();
     test_issue_36_37_43_regressions();
+    test_sparse_validation_and_safety();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;

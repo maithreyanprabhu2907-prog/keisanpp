@@ -28,6 +28,69 @@
 
 namespace keisan {
 
+    namespace detail {
+
+        [[nodiscard]] constexpr std::size_t checked_add_size(std::size_t a, std::size_t b, const char* msg) {
+            if (a > std::numeric_limits<std::size_t>::max() - b) {
+                KEISAN_THROW_OR_ABORT(std::length_error, msg);
+            }
+            return a + b;
+        }
+
+        [[nodiscard]] constexpr std::size_t checked_mul_size(std::size_t a, std::size_t b, const char* msg) {
+            if (a != 0 && b > std::numeric_limits<std::size_t>::max() / a) {
+                KEISAN_THROW_OR_ABORT(std::length_error, msg);
+            }
+            return a * b;
+        }
+
+        template<typename IndexT>
+        KEISAN_HOST_DEVICE constexpr std::size_t validate_csr_row_ptr(std::size_t rows, const IndexT* row_ptr) {
+            if (rows == 0) {
+                return 0;
+            }
+            if (row_ptr == nullptr) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CSR null row_ptr for non-empty matrix");
+            }
+            if (row_ptr[0] != IndexT{0}) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CSR row_ptr[0] must be 0");
+            }
+            for (std::size_t r = 0; r < rows; ++r) {
+                if (row_ptr[r + 1] < row_ptr[r]) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CSR row_ptr must be non-decreasing");
+                }
+            }
+            return static_cast<std::size_t>(row_ptr[rows]);
+        }
+
+        template<typename IndexT>
+        KEISAN_HOST_DEVICE constexpr void validate_csr_col_idx(std::size_t nnz, std::size_t cols, const IndexT* col_idx) {
+            if (nnz == 0) {
+                return;
+            }
+            if (col_idx == nullptr) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CSR null col_idx for nnz > 0");
+            }
+            for (std::size_t k = 0; k < nnz; ++k) {
+                if (col_idx[k] < IndexT{0} || static_cast<std::size_t>(col_idx[k]) >= cols) {
+                    KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: CSR col_idx out of range");
+                }
+            }
+        }
+
+        template<typename IndexT>
+        KEISAN_HOST_DEVICE constexpr void validate_csr_structure(
+            std::size_t rows,
+            std::size_t cols,
+            const IndexT* row_ptr,
+            const IndexT* col_idx
+        ) {
+            const std::size_t nnz = validate_csr_row_ptr(rows, row_ptr);
+            validate_csr_col_idx(nnz, cols, col_idx);
+        }
+
+    } // namespace detail
+
     // ============================================================================
     // CsrMatrixView<T, IndexT> (Non-owning, TriviallyCopyable)
     // ============================================================================
@@ -58,15 +121,11 @@ namespace keisan {
               values_(values) {
 #if !defined(KEISAN_NO_CHECKS)
             if (rows_ > 0) {
-                if (row_ptr_ == nullptr) {
-                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView null row_ptr for non-empty matrix");
-                }
-                if (row_ptr_[0] != IndexT{0}) {
-                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView row_ptr[0] must be 0");
-                }
-                if (row_ptr_[rows_] > IndexT{0} && (col_idx_ == nullptr || values_ == nullptr)) {
+                const std::size_t num_nz = detail::validate_csr_row_ptr(rows_, row_ptr_);
+                if (num_nz > 0 && (col_idx_ == nullptr || values_ == nullptr)) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView null col_idx or values for nnz > 0");
                 }
+                detail::validate_csr_col_idx(num_nz, cols_, col_idx_);
             }
 #endif
         }
@@ -88,13 +147,11 @@ namespace keisan {
                 if (row_ptr.size() <= rows_) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView row_ptr span smaller than rows + 1");
                 }
-                if (row_ptr_[0] != IndexT{0}) {
-                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView row_ptr[0] must be 0");
-                }
-                const std::size_t num_nz = nnz();
+                const std::size_t num_nz = detail::validate_csr_row_ptr(rows_, row_ptr_);
                 if (col_idx.size() < num_nz || values.size() < num_nz) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrixView col_idx or values span smaller than nnz");
                 }
+                detail::validate_csr_col_idx(num_nz, cols_, col_idx_);
             }
 #endif
         }
@@ -172,13 +229,11 @@ namespace keisan {
                 if (row_ptr_.size() != rows_ + 1) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix row_ptr.size() must equal rows + 1");
                 }
-                if (row_ptr_[0] != IndexT{0}) {
-                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix row_ptr[0] must be 0");
-                }
-                const std::size_t num_nz = static_cast<std::size_t>(row_ptr_.back());
+                const std::size_t num_nz = detail::validate_csr_row_ptr(rows_, row_ptr_.data());
                 if (col_idx_.size() != num_nz || values_.size() != num_nz) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix col_idx/values size mismatch with row_ptr.back()");
                 }
+                detail::validate_csr_col_idx(num_nz, cols_, col_idx_.data());
             }
 #endif
         }
@@ -200,6 +255,11 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix::from_dense null pointer");
             }
 
+            constexpr std::size_t kMaxIndex = static_cast<std::size_t>(std::numeric_limits<IndexT>::max());
+            if (cols - 1 > kMaxIndex) {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: CsrMatrix::from_dense cols exceeds IndexT capacity");
+            }
+
             std::size_t count = 0;
             for (std::size_t r = 0; r < rows; ++r) {
                 row_ptr[r] = static_cast<IndexT>(count);
@@ -210,6 +270,9 @@ namespace keisan {
                         ? (val != T{0})
                         : (std::abs(val) > drop_tol);
                     if (keep) {
+                        if (count >= kMaxIndex) {
+                            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: CsrMatrix::from_dense nnz exceeds IndexT capacity");
+                        }
                         col_idx.push_back(static_cast<IndexT>(c));
                         values.push_back(val);
                         ++count;
@@ -277,6 +340,7 @@ namespace keisan {
         VecOutT* KEISAN_RESTRICT y = output_vec.data();
 
 #if !defined(KEISAN_NO_CHECKS)
+        detail::validate_csr_structure(rows, matrix.cols(), row_ptr, col_idx);
         if (detail::memory_ranges_overlap(x, matrix.cols() * sizeof(VecInT), y, rows * sizeof(VecOutT))) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv input_vec and output_vec must not alias");
         }
@@ -348,6 +412,9 @@ namespace keisan {
         void setup(CsrMatrixView<MatT, IndexT> A) {
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: JacobiPreconditioner requires a square matrix");
             const std::size_t n = A.rows();
+#if !defined(KEISAN_NO_CHECKS)
+            detail::validate_csr_structure(n, A.cols(), A.row_ptr(), A.col_idx());
+#endif
             inv_diag_.assign(n, T{1});
             if (n == 0) return;
 
@@ -403,21 +470,44 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(out.size(), n, "keisan: JacobiPreconditioner::apply output size mismatch");
             if (n == 0) return;
 
-            const T* KEISAN_RESTRICT d = inv_diag_.data();
-            const VecInT* KEISAN_RESTRICT x = in.data();
-            VecOutT* KEISAN_RESTRICT y = out.data();
-
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-            #pragma omp parallel for schedule(static) if(n >= 131072)
-            for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
-                y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
-            }
-#else
-            KEISAN_PRAGMA_SIMD
-            for (std::size_t i = 0; i < n; ++i) {
-                y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+            const bool exact_inplace =
+                (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
+                && (sizeof(VecInT) == sizeof(VecOutT));
+#if !defined(KEISAN_NO_CHECKS)
+            if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n * sizeof(VecInT), out.data(), n * sizeof(VecOutT))) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: JacobiPreconditioner::apply input and output must not partially overlap");
             }
 #endif
+
+            const T* KEISAN_RESTRICT d = inv_diag_.data();
+            if (exact_inplace) {
+                const VecInT* x = in.data();
+                VecOutT* y = out.data();
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+                #pragma omp parallel for schedule(static) if(n >= 131072)
+                for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
+                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+                }
+#else
+                for (std::size_t i = 0; i < n; ++i) {
+                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+                }
+#endif
+            } else {
+                const VecInT* KEISAN_RESTRICT x = in.data();
+                VecOutT* KEISAN_RESTRICT y = out.data();
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+                #pragma omp parallel for schedule(static) if(n >= 131072)
+                for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
+                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+                }
+#else
+                KEISAN_PRAGMA_SIMD
+                for (std::size_t i = 0; i < n; ++i) {
+                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+                }
+#endif
+            }
         }
 
         template<typename VecInT, typename VecOutT>
@@ -472,8 +562,16 @@ namespace keisan {
             n_ = n;
             block_size_ = block_size;
             num_blocks_ = n / block_size;
-            inv_blocks_.assign(num_blocks_ * block_size * block_size, T{0});
-            if (n == 0) return;
+            if (n == 0) {
+                inv_blocks_.clear();
+                return;
+            }
+#if !defined(KEISAN_NO_CHECKS)
+            detail::validate_csr_structure(n, A.cols(), A.row_ptr(), A.col_idx());
+#endif
+            const std::size_t bs_sq = detail::checked_mul_size(block_size, block_size, "keisan: BlockJacobiPreconditioner block_size overflow");
+            const std::size_t total_inv = detail::checked_mul_size(num_blocks_, bs_sq, "keisan: BlockJacobiPreconditioner storage size overflow");
+            inv_blocks_.assign(total_inv, T{0});
 
             const IndexT* KEISAN_RESTRICT row_ptr = A.row_ptr();
             const IndexT* KEISAN_RESTRICT col_idx = A.col_idx();
@@ -564,16 +662,37 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: BlockJacobiPreconditioner::apply output size mismatch");
             if (n_ == 0) return;
 
-            const VecInT* KEISAN_RESTRICT x = in.data();
-            VecOutT* KEISAN_RESTRICT y = out.data();
             const T* KEISAN_RESTRICT blks = inv_blocks_.data();
             const std::size_t bs = block_size_;
+            const bool exact_inplace = (bs == 1)
+                && (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
+                && (sizeof(VecInT) == sizeof(VecOutT));
 
 #if !defined(KEISAN_NO_CHECKS)
-            if (bs > 1 && detail::memory_ranges_overlap(x, n_ * sizeof(VecInT), y, n_ * sizeof(VecOutT))) {
+            if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n_ * sizeof(VecInT), out.data(), n_ * sizeof(VecOutT))) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: BlockJacobiPreconditioner::apply input and output must not alias");
             }
 #endif
+
+            if (exact_inplace) {
+                const VecInT* x = in.data();
+                VecOutT* y = out.data();
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+                #pragma omp parallel for schedule(static) if(num_blocks_ >= 1024)
+                for (std::ptrdiff_t b_signed = 0; b_signed < static_cast<std::ptrdiff_t>(num_blocks_); ++b_signed) {
+                    const std::size_t b = static_cast<std::size_t>(b_signed);
+                    y[b] = static_cast<VecOutT>(blks[b]) * static_cast<VecOutT>(x[b]);
+                }
+#else
+                for (std::size_t b = 0; b < num_blocks_; ++b) {
+                    y[b] = static_cast<VecOutT>(blks[b]) * static_cast<VecOutT>(x[b]);
+                }
+#endif
+                return;
+            }
+
+            const VecInT* KEISAN_RESTRICT x = in.data();
+            VecOutT* KEISAN_RESTRICT y = out.data();
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
             #pragma omp parallel for schedule(static) if(num_blocks_ >= 1024)
@@ -651,6 +770,7 @@ namespace keisan {
         template<typename MatT>
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void analyze(CsrMatrixView<MatT, IndexT> A) {
+            analyzed_ = false;
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: Ilu0Preconditioner requires a square matrix");
             const std::size_t n = A.rows();
             n_ = n;
@@ -668,27 +788,46 @@ namespace keisan {
 
             const IndexT* a_row_ptr = A.row_ptr();
             const IndexT* a_col_idx = A.col_idx();
+            const std::size_t validated_nnz = detail::validate_csr_row_ptr(n, a_row_ptr);
+            if (validated_nnz != expected_a_nnz_) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner row_ptr[rows] mismatch with nnz");
+            }
+            if (expected_a_nnz_ > 0 && a_col_idx == nullptr) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner null col_idx for nnz > 0");
+            }
+
+            constexpr std::size_t kMaxValidPos = static_cast<std::size_t>(kInvalidIndex);
             col_idx_.reserve(expected_a_nnz_ + n);
 
             for (std::size_t r = 0; r < n; ++r) {
                 const std::size_t r_start = static_cast<std::size_t>(a_row_ptr[r]);
                 const std::size_t r_end = static_cast<std::size_t>(a_row_ptr[r + 1]);
                 const std::size_t lu_row_start = col_idx_.size();
+                if (lu_row_start >= kMaxValidPos) {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: Ilu0Preconditioner IndexT capacity exceeded");
+                }
                 row_ptr_[r] = static_cast<IndexT>(lu_row_start);
 
                 bool has_diag = false;
                 for (std::size_t k = r_start; k < r_end; ++k) {
-                    const std::size_t c = static_cast<std::size_t>(a_col_idx[k]);
-                    if (c >= n) {
+                    const IndexT raw_c = a_col_idx[k];
+                    if (raw_c < IndexT{0} || static_cast<std::size_t>(raw_c) >= n) {
                         KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: Ilu0Preconditioner column index out of range");
                     }
+                    const std::size_t c = static_cast<std::size_t>(raw_c);
                     if (col_marker_[c] == kInvalidIndex) {
                         col_marker_[c] = IndexT{1};
+                        if (col_idx_.size() >= kMaxValidPos) {
+                            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: Ilu0Preconditioner IndexT capacity exceeded");
+                        }
                         col_idx_.push_back(static_cast<IndexT>(c));
                         if (c == r) has_diag = true;
                     }
                 }
                 if (!has_diag) {
+                    if (col_idx_.size() >= kMaxValidPos) {
+                        KEISAN_THROW_OR_ABORT(std::length_error, "keisan: Ilu0Preconditioner IndexT capacity exceeded");
+                    }
                     col_idx_.push_back(static_cast<IndexT>(r));
                 }
 
@@ -825,6 +964,15 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: Ilu0Preconditioner::apply output size mismatch");
             if (n_ == 0) return;
 
+#if !defined(KEISAN_NO_CHECKS)
+            const bool exact_inplace =
+                (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
+                && (sizeof(VecInT) == sizeof(VecOutT));
+            if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n_ * sizeof(VecInT), out.data(), n_ * sizeof(VecOutT))) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::apply input and output must not partially overlap");
+            }
+#endif
+
             const VecInT* x = in.data();
             VecOutT* y = out.data();
             const IndexT* KEISAN_RESTRICT rptr = row_ptr_.data();
@@ -911,12 +1059,25 @@ namespace keisan {
         return 4 * n;
     }
 
-    [[nodiscard]] constexpr std::size_t gmres_scratch_size(std::size_t n, std::size_t restart = 30) noexcept {
-        return (restart + 1) * n + (restart + 1) * restart + 4 * restart + 1;
+    [[nodiscard]] constexpr std::size_t gmres_scratch_size(std::size_t n, std::size_t restart = 30) {
+        const std::size_t rp1 = detail::checked_add_size(restart, 1, "keisan: gmres_scratch_size overflow");
+        const std::size_t v_size = detail::checked_mul_size(rp1, n, "keisan: gmres_scratch_size overflow");
+        const std::size_t h_size = detail::checked_mul_size(rp1, restart, "keisan: gmres_scratch_size overflow");
+        const std::size_t aux_base = detail::checked_mul_size(4, restart, "keisan: gmres_scratch_size overflow");
+        const std::size_t aux_size = detail::checked_add_size(aux_base, 1, "keisan: gmres_scratch_size overflow");
+        return detail::checked_add_size(
+            detail::checked_add_size(v_size, h_size, "keisan: gmres_scratch_size overflow"),
+            aux_size,
+            "keisan: gmres_scratch_size overflow"
+        );
     }
 
-    [[nodiscard]] constexpr std::size_t gmres_preconditioned_scratch_size(std::size_t n, std::size_t restart = 30) noexcept {
-        return gmres_scratch_size(n, restart) + n;
+    [[nodiscard]] constexpr std::size_t gmres_preconditioned_scratch_size(std::size_t n, std::size_t restart = 30) {
+        return detail::checked_add_size(
+            gmres_scratch_size(n, restart),
+            n,
+            "keisan: gmres_preconditioned_scratch_size overflow"
+        );
     }
 
     [[nodiscard]] constexpr std::size_t bicgstab_scratch_size(std::size_t n) noexcept {
@@ -1498,30 +1659,46 @@ namespace keisan {
                 return H[col * ldH + row];
             };
 
+            // Compute initial residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
+            std::span<VecT> v0_init = V_col(0);
+            std::span<VecT> tmp_init = V_col(1);
+            spmv(A, x, tmp_init);
+            assign_into(v0_init.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(tmp_init.data(), n));
+
+            RealT beta = norm_l2(v0_init);
+            RealT res_norm = beta;
+            if (!std::isfinite(beta)) {
+                return KrylovResult<RealT>{false, 0, res_norm, false, KrylovStatus::non_finite};
+            }
+            detail::StagnationTracker<RealT> stagnation(res_norm, 10, false);
+            if constexpr (HasObserver) {
+                observer(std::size_t{0}, res_norm);
+            }
+            if (res_norm <= tol_abs) {
+                return KrylovResult<RealT>{true, 0, res_norm, false, KrylovStatus::converged};
+            }
+            if (max_iters == 0) {
+                return KrylovResult<RealT>{false, 0, res_norm, false, KrylovStatus::max_iterations};
+            }
+
             std::size_t total_iters = 0;
-            RealT res_norm = RealT{0};
-            detail::StagnationTracker<RealT> stagnation(RealT{0}, 10, false);
 
             while (total_iters < max_iters) {
-                // Compute initial residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
                 std::span<VecT> v0 = V_col(0);
-                std::span<VecT> tmp = V_col(1);
-                spmv(A, x, tmp);
-                assign_into(v0.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(tmp.data(), n));
+                if (total_iters > 0) {
+                    // Recompute residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
+                    std::span<VecT> tmp = V_col(1);
+                    spmv(A, x, tmp);
+                    assign_into(v0.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(tmp.data(), n));
 
-                RealT beta = norm_l2(v0);
-                res_norm = beta;
-                if (!std::isfinite(beta)) {
-                    return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
-                }
-                if (total_iters == 0) {
-                    stagnation.reset(res_norm);
-                    if constexpr (HasObserver) {
-                        observer(std::size_t{0}, res_norm);
+                    beta = norm_l2(v0);
+                    res_norm = beta;
+                    if (!std::isfinite(beta)) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
                     }
-                }
-                if (res_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, total_iters, res_norm, false, KrylovStatus::converged};
+                    if (res_norm <= tol_abs) {
+                        return KrylovResult<RealT>{true, total_iters, res_norm, false, KrylovStatus::converged};
+                    }
                 }
 
                 assign_into(v0.data(), n, static_cast<VecT>(RealT{1} / beta) * std::span<const VecT>(v0.data(), n));
