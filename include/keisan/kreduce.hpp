@@ -71,7 +71,14 @@ namespace keisan {
         template<typename ResType, typename Val, typename T>
         KEISAN_HOST_DEVICE_INLINE ResType abs_as_res(const T& x) noexcept {
             if constexpr (is_complex_v<Val>) {
-                return static_cast<ResType>(std::abs(static_cast<Val>(x)));
+                if constexpr (std::is_floating_point_v<ResType>) {
+                    const auto cx = static_cast<Val>(x);
+                    return std::abs(std::complex<ResType>(
+                        static_cast<ResType>(cx.real()),
+                        static_cast<ResType>(cx.imag())));
+                } else {
+                    return static_cast<ResType>(std::abs(static_cast<Val>(x)));
+                }
             } else {
                 return static_cast<ResType>(std::abs(static_cast<ResType>(x)));
             }
@@ -913,8 +920,8 @@ namespace keisan {
             ResType scale{0};
             for (std::size_t i = 0; i < n; ++i) {
                 const auto v = op_ref[i];
-                const ResType ar = static_cast<ResType>(std::abs(v.real()));
-                const ResType ai = static_cast<ResType>(std::abs(v.imag()));
+                const ResType ar = static_cast<ResType>(std::abs(static_cast<ResType>(v.real())));
+                const ResType ai = static_cast<ResType>(std::abs(static_cast<ResType>(v.imag())));
                 const ResType m = ar > ai ? ar : ai;
                 if (std::isnan(m) || m > scale) { scale = m; }
             }
@@ -1155,8 +1162,11 @@ namespace keisan {
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
     namespace detail {
-        template<typename T, typename Storage>
-        KEISAN_NOINLINE inline void assign_par_omp_impl(T* KEISAN_RESTRICT p, std::size_t n, const Storage& storage) {
+        template<bool RestrictDst, typename T, typename Storage>
+        KEISAN_NOINLINE inline void assign_par_omp_impl(
+            std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> p,
+            std::size_t n,
+            const Storage& storage) {
             #pragma omp parallel
             {
                 const int tid = omp_get_thread_num();
@@ -1237,25 +1247,35 @@ namespace keisan {
             return;
         }
         decltype(auto) storage = detail::as_operand_ref(src);
+        detail::OverlapKind overlap = detail::OverlapKind::None;
         if (!dst.empty()) {
             const char* dst_begin = reinterpret_cast<const char*>(dst.data());
             const char* dst_end = dst_begin + dst.size() * sizeof(T);
-            if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+            overlap = detail::classify_overlap(storage, dst_begin, dst_end, sizeof(T));
+            if (overlap == detail::OverlapKind::Partial) {
                 assign(dst, src);
                 return;
             }
         }
+        const T* old_ptr = dst.data();
         dst.resize(n);
+        if (dst.data() != old_ptr) {
+            overlap = detail::OverlapKind::None;
+        }
         if (n < 131072) {
             assign(dst, src);
             return;
         }
 
-        T* KEISAN_RESTRICT p = dst.data();
+        T* p = dst.data();
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
         if (n <= static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-            detail::assign_par_omp_impl(p, n, storage);
+            if (overlap == detail::OverlapKind::None) {
+                detail::assign_par_omp_impl<true, T>(p, n, storage);
+            } else {
+                detail::assign_par_omp_impl<false, T>(p, n, storage);
+            }
             return;
         }
 #endif
@@ -1271,7 +1291,8 @@ namespace keisan {
         decltype(auto) storage = detail::as_operand_ref(src);
         const char* dst_begin = reinterpret_cast<const char*>(dst.data());
         const char* dst_end = dst_begin + n * sizeof(T);
-        if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+        const detail::OverlapKind overlap = detail::classify_overlap(storage, dst_begin, dst_end, sizeof(T));
+        if (overlap == detail::OverlapKind::Partial) {
             assign(dst, src);
             return;
         }
@@ -1280,11 +1301,15 @@ namespace keisan {
             return;
         }
 
-        T* KEISAN_RESTRICT p = dst.data();
+        T* p = dst.data();
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
         if (n <= static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-            detail::assign_par_omp_impl(p, n, storage);
+            if (overlap == detail::OverlapKind::None) {
+                detail::assign_par_omp_impl<true, T>(p, n, storage);
+            } else {
+                detail::assign_par_omp_impl<false, T>(p, n, storage);
+            }
             return;
         }
 #endif

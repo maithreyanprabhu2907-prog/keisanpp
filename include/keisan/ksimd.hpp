@@ -111,9 +111,10 @@
 #endif
 
 #if defined(__SYCL_DEVICE_ONLY__)
-#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { assert(false && (msg)); } while (false)
-#define KEISAN_THROW_BAD_ALLOC(msg) do { assert(false && (msg)); } while (false)
-#define KEISAN_DEVICE_ASSERT(cond, msg) assert((cond) && (msg))
+#define KEISAN_SYCL_TRAP() do { if (!std::is_constant_evaluated()) { __builtin_trap(); } } while (false)
+#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
+#define KEISAN_THROW_BAD_ALLOC(msg) do { assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
+#define KEISAN_DEVICE_ASSERT(cond, msg) do { if (!(cond)) [[unlikely]] { assert(false && (msg)); KEISAN_SYCL_TRAP(); } } while (false)
 #elif defined(KEISAN_NO_EXCEPTIONS)
 #define KEISAN_THROW_OR_ABORT(exc_type, msg) do { assert(false && (msg)); std::abort(); } while (false)
 #define KEISAN_THROW_BAD_ALLOC(msg) do { assert(false && (msg)); std::abort(); } while (false)
@@ -256,7 +257,12 @@ namespace keisan::simd {
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> abs(const SimdVec<T>& a) noexcept {
-        return select(a < SimdVec<T>(T{0}), -a, a);
+        using std::abs;
+        if constexpr (requires(const typename SimdVec<T>::raw_type& x) { abs(x); }) {
+            return SimdVec<T>(abs(a.v_));
+        } else {
+            return select(a == SimdVec<T>(T{0}), SimdVec<T>(T{0}), select(a < SimdVec<T>(T{0}), -a, a));
+        }
     }
 
     template<typename T>
@@ -270,11 +276,18 @@ namespace keisan::simd {
         }
     }
 
+    namespace detail_std_simd {
+        using std::sqrt;
+        template<typename X>
+        concept has_adl_sqrt = requires(const X& x) { sqrt(x); };
+    }
+
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>) &&
-                 requires(const typename SimdVec<T>::raw_type& x) { std::sqrt(x); }
+                 detail_std_simd::has_adl_sqrt<typename SimdVec<T>::raw_type>
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> sqrt(const SimdVec<T>& a) noexcept {
-        return SimdVec<T>(std::sqrt(a.v_));
+        using std::sqrt;
+        return SimdVec<T>(sqrt(a.v_));
     }
 
     template<typename T>
@@ -1350,7 +1363,7 @@ namespace keisan::simd {
 
     template<typename T>
     [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> abs(const SimdVec<T>& a) noexcept {
-        return SimdVec<T>(a.v_ < T{0} ? -a.v_ : a.v_);
+        return SimdVec<T>(a.v_ == T{0} ? T{0} : (a.v_ < T{0} ? -a.v_ : a.v_));
     }
 
     template<typename T>

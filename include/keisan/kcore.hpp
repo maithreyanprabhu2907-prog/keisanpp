@@ -188,15 +188,17 @@ namespace keisan::simd {
         using V = SimdVec<T>;
         const V ar = abs(a.re_);
         const V ai = abs(a.im_);
+        const V inf_v(std::numeric_limits<T>::infinity());
+        const auto is_inf = (ar == inf_v) || (ai == inf_v);
         const V m = max(ar, ai);
         const V mn = min(ar, ai);
-        const auto is_zero = (m == V(T{0}));
-        const auto is_inf = (m == V(std::numeric_limits<T>::infinity()));
+        const auto is_zero = (ar == V(T{0})) && (ai == V(T{0}));
         const auto special = is_zero || is_inf;
         const V safe_m = select(special, V(T{1}), m);
         const V r = mn / safe_m;
         const V hyp = m * sqrt(V(T{1}) + r * r);
-        return select(special, m, hyp);
+        const V special_val = select(is_inf, inf_v, V(T{0}));
+        return select(special, special_val, hyp);
     }
 
     template<typename T>
@@ -435,6 +437,8 @@ namespace keisan {
                     return x < static_cast<T>(0)
                         ? static_cast<T>(U{0} - static_cast<U>(x))
                         : x;
+                } else if constexpr (std::is_unsigned_v<T>) {
+                    return x;
                 } else {
                     using simd::abs;
                     using std::abs;
@@ -747,7 +751,8 @@ namespace keisan {
         using operand_storage_t = typename OperandStorage<T>::type;
 
         template<typename T>
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr auto make_operand(T&& x) noexcept {
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr auto make_operand(T&& x)
+            noexcept(std::is_nothrow_constructible_v<operand_storage_t<T>, T&&>) {
             return operand_storage_t<T>(std::forward<T>(x));
         }
 
@@ -2460,8 +2465,11 @@ namespace keisan {
     // ============================================================================
 
     namespace detail {
-        template<typename T, VectorOperand Src>
-        inline void assign_stream_ptr(T* KEISAN_RESTRICT p, std::size_t n, const Src& src) {
+        template<bool RestrictDst, typename T, VectorOperand Src>
+        inline void assign_stream_ptr(
+            std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> p,
+            std::size_t n,
+            const Src& src) {
             decltype(auto) storage = detail::as_operand_ref(src);
             using StorageT = std::remove_cvref_t<decltype(storage)>;
 
@@ -2475,7 +2483,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
-                    const double* KEISAN_RESTRICT sp = storage.data();
+                    std::conditional_t<RestrictDst, const double* KEISAN_RESTRICT, const double*> sp = storage.data();
                     for (; i + 8 <= n; i += 8) {
                         _mm512_stream_pd(p + i, _mm512_loadu_pd(sp + i));
                     }
@@ -2529,7 +2537,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
-                    const double* KEISAN_RESTRICT sp = storage.data();
+                    std::conditional_t<RestrictDst, const double* KEISAN_RESTRICT, const double*> sp = storage.data();
                     for (; i + 4 <= n; i += 4) {
                         _mm256_stream_pd(p + i, _mm256_loadu_pd(sp + i));
                     }
@@ -2575,7 +2583,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, double>) {
-                    const double* KEISAN_RESTRICT sp = storage.data();
+                    std::conditional_t<RestrictDst, const double* KEISAN_RESTRICT, const double*> sp = storage.data();
                     for (; i + 2 <= n; i += 2) {
                         _mm_stream_pd(p + i, _mm_loadu_pd(sp + i));
                     }
@@ -2603,7 +2611,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
-                    const float* KEISAN_RESTRICT sp = storage.data();
+                    std::conditional_t<RestrictDst, const float* KEISAN_RESTRICT, const float*> sp = storage.data();
                     for (; i + 16 <= n; i += 16) {
                         _mm512_stream_ps(p + i, _mm512_loadu_ps(sp + i));
                     }
@@ -2673,7 +2681,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
-                    const float* KEISAN_RESTRICT sp = storage.data();
+                    std::conditional_t<RestrictDst, const float* KEISAN_RESTRICT, const float*> sp = storage.data();
                     for (; i + 8 <= n; i += 8) {
                         _mm256_stream_ps(p + i, _mm256_loadu_ps(sp + i));
                     }
@@ -2727,7 +2735,7 @@ namespace keisan {
                 }
                 if constexpr (!detail::is_strided_span_v<StorageT> && requires { { storage.data() }; } &&
                               std::is_same_v<std::remove_const_t<typename StorageT::value_type>, float>) {
-                    const float* KEISAN_RESTRICT sp = storage.data();
+                    std::conditional_t<RestrictDst, const float* KEISAN_RESTRICT, const float*> sp = storage.data();
                     for (; i + 4 <= n; i += 4) {
                         _mm_stream_ps(p + i, _mm_loadu_ps(sp + i));
                     }
@@ -2779,14 +2787,26 @@ namespace keisan {
             return;
         }
         decltype(auto) storage = detail::as_operand_ref(src);
-        const char* dst_begin = reinterpret_cast<const char*>(dst.data());
-        const char* dst_end = dst_begin + (dst.size() > n ? dst.size() : n) * sizeof(T);
-        if (detail::has_partial_overlap(storage, dst_begin, dst_end, 0)) {
-            assign(dst, src);
-            return;
+        detail::OverlapKind overlap = detail::OverlapKind::None;
+        if (!dst.empty()) {
+            const char* dst_begin = reinterpret_cast<const char*>(dst.data());
+            const char* dst_end = dst_begin + (dst.size() > n ? dst.size() : n) * sizeof(T);
+            overlap = detail::classify_overlap(storage, dst_begin, dst_end, sizeof(T));
+            if (overlap == detail::OverlapKind::Partial) {
+                assign(dst, src);
+                return;
+            }
         }
+        const T* old_ptr = dst.data();
         dst.resize(n);
-        detail::assign_stream_ptr(dst.data(), n, src);
+        if (dst.data() != old_ptr) {
+            overlap = detail::OverlapKind::None;
+        }
+        if (overlap == detail::OverlapKind::None) {
+            detail::assign_stream_ptr<true, T>(dst.data(), n, src);
+        } else {
+            detail::assign_stream_ptr<false, T>(dst.data(), n, src);
+        }
     }
 
     template<typename T, std::size_t Extent, VectorOperand Src>
@@ -2798,11 +2818,16 @@ namespace keisan {
         decltype(auto) storage = detail::as_operand_ref(src);
         const char* dst_begin = reinterpret_cast<const char*>(dst.data());
         const char* dst_end = dst_begin + n * sizeof(T);
-        if (detail::has_partial_overlap(storage, dst_begin, dst_end, 0)) {
+        const detail::OverlapKind overlap = detail::classify_overlap(storage, dst_begin, dst_end, sizeof(T));
+        if (overlap == detail::OverlapKind::Partial) {
             assign(dst, src);
             return;
         }
-        detail::assign_stream_ptr(dst.data(), n, src);
+        if (overlap == detail::OverlapKind::None) {
+            detail::assign_stream_ptr<true, T>(dst.data(), n, src);
+        } else {
+            detail::assign_stream_ptr<false, T>(dst.data(), n, src);
+        }
     }
 
     // ============================================================================
