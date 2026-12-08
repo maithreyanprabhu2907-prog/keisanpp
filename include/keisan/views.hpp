@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -1082,11 +1083,12 @@ namespace keisan {
 
             if (!cross_aliased) {
                 // O(batch_size) bounding check before any O(batch_size^2) cross-batch check
-                const std::less<const char*> lt{};
-                const char* min_in = nullptr;
-                const char* max_in = nullptr;
-                const char* min_out = nullptr;
-                const char* max_out = nullptr;
+                bool has_in = false;
+                bool has_out = false;
+                std::uintptr_t min_in = 0;
+                std::uintptr_t max_in = 0;
+                std::uintptr_t min_out = 0;
+                std::uintptr_t max_out = 0;
                 for (std::size_t b = 0; b < batch_size; ++b) {
                     if (!in_tensors[b].empty()) {
                         std::size_t in_bytes = 0;
@@ -1094,21 +1096,33 @@ namespace keisan {
                             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched input byte span overflow");
                             return;
                         }
-                        const char* p0 = reinterpret_cast<const char*>(in_tensors[b].data());
-                        const char* p1 = p0 + in_bytes;
-                        if (!min_in || lt(p0, min_in)) min_in = p0;
-                        if (!max_in || lt(max_in, p1)) max_in = p1;
+                        const auto p0 = reinterpret_cast<std::uintptr_t>(in_tensors[b].data());
+                        const auto p1 = p0 + static_cast<std::uintptr_t>(in_bytes);
+                        if (!has_in) {
+                            min_in = p0;
+                            max_in = p1;
+                            has_in = true;
+                        } else {
+                            if (p0 < min_in) min_in = p0;
+                            if (max_in < p1) max_in = p1;
+                        }
                     }
                     if (!out_tensors[b].empty()) {
                         std::size_t out_bytes = 0;
                         (void)tensor_view_3d_byte_span(out_tensors[b], out_bytes);
-                        const char* p0 = reinterpret_cast<const char*>(out_tensors[b].data());
-                        const char* p1 = p0 + out_bytes;
-                        if (!min_out || lt(p0, min_out)) min_out = p0;
-                        if (!max_out || lt(max_out, p1)) max_out = p1;
+                        const auto p0 = reinterpret_cast<std::uintptr_t>(out_tensors[b].data());
+                        const auto p1 = p0 + static_cast<std::uintptr_t>(out_bytes);
+                        if (!has_out) {
+                            min_out = p0;
+                            max_out = p1;
+                            has_out = true;
+                        } else {
+                            if (p0 < min_out) min_out = p0;
+                            if (max_out < p1) max_out = p1;
+                        }
                     }
                 }
-                if (min_in && min_out && lt(min_in, max_out) && lt(min_out, max_in)) {
+                if (has_in && has_out && detail::addr_ranges_overlap(min_in, max_in, min_out, max_out)) {
                     for (std::size_t b = 0; b < batch_size && !cross_aliased; ++b) {
                         if (out_tensors[b].empty()) continue;
                         std::size_t out_bytes = 0;
