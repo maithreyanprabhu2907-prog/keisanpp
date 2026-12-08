@@ -256,3 +256,381 @@ jobs:
       - name: Run All Tests
         if: "!contains(matrix.cxx_flags, 'KEISAN_STRICT_ZERO_MALLOC')"
         run: ctest --test-dir build -C Release --output-on-failure
+
+  differential-oracle:
+    name: "Tier 2: Differential Optimization Oracle (-O0 vs -O3 vs -O3 no-alias)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and OpenMP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
+
+      - name: Build -O0 Reference Oracle
+        run: |
+          cmake -B build-o0 -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-O0" \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-o0 --target property_test
+          ./build-o0/property_test --dump-oracle oracle-o0.bin
+
+      - name: Compare -O3 Against -O0 Oracle
+        run: |
+          cmake -B build-o3 -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-O3" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-o3 --target property_test
+          ./build-o3/property_test --compare-oracle oracle-o0.bin
+
+      - name: Compare -O3 -fno-strict-aliasing (No Restrict/SIMD Pragmas) Against -O0 Oracle
+        run: |
+          cmake -B build-o3-noalias -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-O3 -fno-strict-aliasing -DKEISAN_RESTRICT= -DKEISAN_PRAGMA_SIMD=" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-o3-noalias --target property_test
+          ./build-o3-noalias/property_test --compare-oracle oracle-o0.bin
+
+  simd-vs-scalar:
+    name: "Tier 2: SIMD vs Scalar (NO_INTRINSICS vs AVX2 vs AVX-512F via QEMU)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang, OpenMP, and QEMU User
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev qemu-user
+
+      - name: Build Scalar Baseline (KEISAN_NO_INTRINSICS)
+        run: |
+          cmake -B build-scalar -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-O3 -DKEISAN_NO_INTRINSICS" \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-scalar --target property_test
+          ./build-scalar/property_test --dump-oracle oracle-scalar.bin
+
+      - name: Compare AVX2 Against Scalar Oracle
+        run: |
+          cmake -B build-avx2 -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-avx2 --target property_test
+          ./build-avx2/property_test --compare-oracle oracle-scalar.bin
+
+      - name: Compare AVX-512F Under QEMU (Skylake-Server) Against Scalar Oracle
+        run: |
+          cmake -B build-avx512 -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_ENABLE_AVX512=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-avx512
+          qemu-x86_64 -cpu Skylake-Server ./build-avx512/property_test --compare-oracle oracle-scalar.bin
+          qemu-x86_64 -cpu Skylake-Server ./build-avx512/vector_math_test
+          qemu-x86_64 -cpu Skylake-Server ./build-avx512/edge_cases_test
+
+  eigen3-compare:
+    name: "Tier 2: Eigen3 Comparison Suite (tools/)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Eigen3 and OpenMP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libeigen3-dev libomp-dev
+
+      - name: Configure, Build, and Run Eigen3 Comparison Suite
+        run: |
+          cmake -B build-tools -S tools -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-tools
+          ctest --test-dir build-tools --output-on-failure
+
+  libcxx-hardening:
+    name: "Tier 2: libc++ Extensive Hardening"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and libc++
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libc++-dev libc++abi-dev libomp-dev
+
+      - name: Configure, Build, and Test with libc++ Extensive Hardening
+        run: |
+          cmake -B build-libcxx -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-stdlib=libc++ -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE" \
+            -DCMAKE_EXE_LINKER_FLAGS="-stdlib=libc++ -lc++abi" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-libcxx
+          ctest --test-dir build-libcxx --output-on-failure
+
+  msan:
+    name: "Tier 2: MemorySanitizer (MSan + track-origins=2)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and libc++
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libc++-dev libc++abi-dev
+
+      - name: Configure, Build, and Test with MSan
+        run: |
+          cmake -B build-msan -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=memory -fsanitize-memory-track-origins=2 -stdlib=libc++ -O1 -g -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=memory -stdlib=libc++ -lc++abi" \
+            -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-msan
+          ctest --test-dir build-msan --output-on-failure
+
+  tysan:
+    name: "Tier 2: TypeSanitizer (TSan/TBAA Aliasing)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and OpenMP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
+
+      - name: Configure, Build, and Test with TypeSanitizer
+        run: |
+          cmake -B build-tysan -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=type -O1 -g -fno-omit-frame-pointer" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-tysan
+          ctest --test-dir build-tysan --output-on-failure
+
+  static-analysis:
+    name: "Tier 2: Static Analysis (scan-build SARIF, clang-tidy, GCC -fanalyzer)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang Static Analyzer, clang-tidy, and GCC
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang clang-tools clang-tidy g++ libomp-dev
+
+      - name: Run scan-build (SARIF)
+        run: |
+          scan-build cmake -B build-scan -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          scan-build --sarif -o scan-build-sarif cmake --build build-scan
+
+      - name: Upload scan-build SARIF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scan-build-sarif
+          path: scan-build-sarif/
+          if-no-files-found: ignore
+
+      - name: Run Full clang-tidy Across Tests
+        run: |
+          cmake -B build-tidy -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          clang-tidy -p build-tidy tests/vector_math_test.cpp tests/audit_math.cpp tests/edge_cases_test.cpp tests/property_test.cpp
+
+      - name: Run GCC -fanalyzer (Non-blocking)
+        continue-on-error: true
+        run: |
+          cmake -B build-fanalyzer -S . \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fanalyzer" \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-fanalyzer
+
+  coverage:
+    name: "Tier 2: llvm-cov Branch Coverage"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang, LLVM Coverage Tools, and OpenMP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libomp-dev
+
+      - name: Build and Run Tests with Coverage Instrumentation
+        run: |
+          cmake -B build-cov -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-cov
+          LLVM_PROFILE_FILE="build-cov/keisan-%p.profraw" ctest --test-dir build-cov --output-on-failure
+
+      - name: Generate Branch Coverage Report and Enforce Threshold Gate
+        run: |
+          llvm-profdata merge -sparse build-cov/keisan-*.profraw -o build-cov/keisan.profdata
+          OBJECTS=()
+          for bin in vector_math_test audit_math edge_cases_test no_intrinsics_test property_test; do
+            OBJECTS+=(-object "build-cov/${bin}")
+          done
+          llvm-cov report "${OBJECTS[@]}" -instr-profile=build-cov/keisan.profdata --show-branches=count include/keisan/
+          llvm-cov export "${OBJECTS[@]}" -instr-profile=build-cov/keisan.profdata --summary-only include/keisan/ > build-cov/coverage-summary.json
+          python3 - <<'PY'
+          import json, sys
+          with open("build-cov/coverage-summary.json") as f:
+              data = json.load(f)
+          totals = data["data"][0]["totals"]
+          branch_pct = totals["branches"]["percent"]
+          line_pct = totals["lines"]["percent"]
+          print(f"Line coverage: {line_pct:.2f}%, Branch coverage: {branch_pct:.2f}%")
+          if branch_pct < 50.0:
+              print(f"ERROR: Branch coverage {branch_pct:.2f}% is below 50.0% threshold", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+  clang-tsan-archer:
+    name: "Tier 2: Clang TSan + LLVM libomp (OMPT/Archer)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and LLVM libomp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
+
+      - name: Build Unit Tests and Examples with Clang TSan
+        run: |
+          cmake -B build-tsan -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -O1 -g" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_EXAMPLES=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF
+          cmake --build build-tsan
+
+      - name: Run Unit Tests and Examples Under TSan + Archer
+        env:
+          TSAN_OPTIONS: "ignore_noninstrumented_modules=1"
+          ARCHER_OPTIONS: "flush_shadow=1"
+          OMP_NUM_THREADS: "4"
+        run: |
+          ctest --test-dir build-tsan --output-on-failure
+          for ex in 01_fused_expressions 02_zero_malloc_rk 03_sum_factorization 04_batched_imex 05_repro_openmp; do
+            ./build-tsan/${ex}
+          done
+
+  fuzz-replay:
+    name: "Tier 2: libFuzzer Corpus Replay"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and OpenMP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
+
+      - name: Build and Replay Fuzz Corpora
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:detect_invalid_pointer_pairs=2"
+        run: |
+          cmake -B build-fuzz-replay -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_FUZZ_REPLAY=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-fuzz-replay
+          ctest --test-dir build-fuzz-replay -R '^fuzz_replay_' --output-on-failure

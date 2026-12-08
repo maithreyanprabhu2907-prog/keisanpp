@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Deterministic Tier 1 pre-commit gate for keisan++
+# Gates:
+#   1. Conflict markers in staged files
+#   2. ASan + UBSan + LSan (+ Clang implicit-conversion, bounds, local-bounds, nullability) across tests + examples
+#   3. Clang TSan across unit tests + examples (with ARCHER_OPTIONS=flush_shadow=1)
+#   4. Deterministic fuzz corpus replay (fuzz_replay_* via KEISAN_BUILD_FUZZ_REPLAY=ON)
+#   5. clang-tidy-diff on staged hunks (if installed)
+#   6. Full macro-matrix (KEISAN_BUILD_MACRO_MATRIX_TESTS=ON, all 18 targets)
+# Emits structured [AGENT_ACTION_REQUIRED] diagnostics and ${REPORT_FILE} on failure.
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+GIT_DIR="$(git rev-parse --git-dir)"
+CACHE_DIR="${GIT_DIR}/keisan-precommit-cache"
+REPORT_FILE="${GIT_DIR}/keisan-precommit-last-report.md"
+LOG_FILE="${CACHE_DIR}/last_gate.log"
+
+mkdir -p "${CACHE_DIR}"
+
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [[ -z "${STAGED_FILES}" ]]; then
+    exit 0
+fi
+
+write_agent_failure() {
+    local gate_name="$1"
+    local repro_cmd="$2"
+    local summary_tail
+    summary_tail="$(tail -n 60 "${LOG_FILE}" 2>/dev/null || true)"
+
+    cat > "${REPORT_FILE}" <<EOF
+# keisan++ Pre-Commit Gate Failure
+
+- **Timestamp:** $(date -Iseconds)
+- **Failed Gate:** ${gate_name}
+- **Reproduction Command:** \`${repro_cmd}\`
+- **Staged Files:**
+$(printf '%s\n' "${STAGED_FILES}" | sed 's/^/  - /')
+
+## Diagnostic Output (tail)
+
+\`\`\`text
+${summary_tail}
+\`\`\`
+EOF
+
+    {
+        echo ""
+        echo "========================================================================"
+        echo "[AGENT_ACTION_REQUIRED] Pre-commit gate FAILED: ${gate_name}"
+        echo "Report written to: ${REPORT_FILE}"
+        echo "Reproduce with:    ${repro_cmd}"
+        echo "Action: Fix the reported issue, stage your changes, and re-run git commit."
+        echo "        Do NOT bypass this gate with --no-verify."
+        echo "------------------------------------------------------------------------"
+        echo "${summary_tail}"
+        echo "========================================================================"
+        echo ""
+    } >&2
+    exit 1
+}
+
+# ----------------------------------------------------------------------------
+# Gate 1: Conflict markers in any staged file
+# ----------------------------------------------------------------------------
+: > "${LOG_FILE}"
+while IFS= read -r file; do
+    [[ -f "${REPO_ROOT}/${file}" ]] || continue
+    if grep -nE '^(<<<<<<< |=======$|>>>>>>> )' "${REPO_ROOT}/${file}" >> "${LOG_FILE}" 2>&1; then
+        echo "Conflict marker detected in staged file: ${file}" >> "${LOG_FILE}"
+        write_agent_failure "Gate 1: Static Hygiene (Merge Conflict Markers)" "grep -nE '^(<<<<<<< |=======\$|>>>>>>> )' ${file}"
+    fi
+done <<< "${STAGED_FILES}"
+
+# Skip C++/CMake gates when only docs or non-C++ files are staged
+CPP_STAGED="$(printf '%s\n' "${STAGED_FILES}" | grep -E '\.(h|hpp|c|cpp|cc|cxx)$|CMakeLists\.txt$|\.cmake$' || true)"
+if [[ -z "${CPP_STAGED}" ]]; then
+    exit 0
+fi
+
+# Prefer Ninja when available for fast incremental builds
+GEN_ARGS=()
+if command -v ninja >/dev/null 2>&1; then
+    GEN_ARGS=(-G Ninja)
+fi
+
+CXX_BIN="g++"
+ASAN_FLAGS="-fsanitize=address,pointer-compare,pointer-subtract,undefined -D_GLIBCXX_ASSERTIONS -fno-omit-frame-pointer"
+if command -v clang++ >/dev/null 2>&1; then
+    CXX_BIN="clang++"
+    ASAN_FLAGS="-fsanitize=address,pointer-compare,pointer-subtract,undefined,implicit-conversion,bounds,local-bounds,nullability -D_GLIBCXX_ASSERTIONS -fno-omit-frame-pointer"
+fi
+
+# ----------------------------------------------------------------------------
+# Gate 2: ASan + UBSan + LSan (+ Clang implicit-conversion/bounds/nullability)
+#         across tests + examples
+# ----------------------------------------------------------------------------
+ASAN_DIR="${CACHE_DIR}/asan-ubsan"
+ASAN_ENV=(env "ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=2")
+REPRO_ASAN="cmake -B ${ASAN_DIR} -DCMAKE_CXX_COMPILER=${CXX_BIN} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_FLAGS='${ASAN_FLAGS}' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EXAMPLES=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${ASAN_DIR} && ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=2 ctest --test-dir ${ASAN_DIR} --output-on-failure"
+
+if [[ ! -f "${ASAN_DIR}/CMakeCache.txt" ]]; then
+    cmake -B "${ASAN_DIR}" "${GEN_ARGS[@]}" \
+        -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
+        -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+        -DCMAKE_CXX_FLAGS="${ASAN_FLAGS}" \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_EXAMPLES=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF \
+        -DKEISAN_ENABLE_AVX2=ON > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 2: ASan+UBSan+LSan Configure" "${REPRO_ASAN}"
+fi
+
+cmake --build "${ASAN_DIR}" > "${LOG_FILE}" 2>&1 || \
+    write_agent_failure "Gate 2: ASan+UBSan+LSan Build" "${REPRO_ASAN}"
+
+"${ASAN_ENV[@]}" ctest --test-dir "${ASAN_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    write_agent_failure "Gate 2: ASan+UBSan+LSan Tests" "${REPRO_ASAN}"
+
+for ex in 01_fused_expressions 02_zero_malloc_rk 03_sum_factorization 04_batched_imex 05_repro_openmp; do
+    if [[ -x "${ASAN_DIR}/${ex}" ]]; then
+        "${ASAN_ENV[@]}" "${ASAN_DIR}/${ex}" >> "${LOG_FILE}" 2>&1 || \
+            write_agent_failure "Gate 2: ASan+UBSan+LSan Example (${ex})" "${REPRO_ASAN}"
+    fi
+done
+
+# ----------------------------------------------------------------------------
+# Gate 3: Clang TSan across BOTH unit tests and examples
+# ----------------------------------------------------------------------------
+if command -v clang++ >/dev/null 2>&1; then
+    TSAN_DIR="${CACHE_DIR}/clang-tsan"
+    TSAN_ENV=(env "TSAN_OPTIONS=ignore_noninstrumented_modules=1" "ARCHER_OPTIONS=flush_shadow=1")
+    REPRO_TSAN="cmake -B ${TSAN_DIR} -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-fsanitize=thread -O1 -g' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EXAMPLES=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${TSAN_DIR} && TSAN_OPTIONS=ignore_noninstrumented_modules=1 ARCHER_OPTIONS=flush_shadow=1 ctest --test-dir ${TSAN_DIR} --output-on-failure"
+
+    if [[ ! -f "${TSAN_DIR}/CMakeCache.txt" ]]; then
+        cmake -B "${TSAN_DIR}" "${GEN_ARGS[@]}" \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -O1 -g" \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_EXAMPLES=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_ENABLE_AVX2=ON > "${LOG_FILE}" 2>&1 || \
+            write_agent_failure "Gate 3: Clang TSan Configure" "${REPRO_TSAN}"
+    fi
+
+    cmake --build "${TSAN_DIR}" > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 3: Clang TSan Build" "${REPRO_TSAN}"
+
+    "${TSAN_ENV[@]}" ctest --test-dir "${TSAN_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 3: Clang TSan Unit Tests" "${REPRO_TSAN}"
+
+    for ex in 01_fused_expressions 02_zero_malloc_rk 03_sum_factorization 04_batched_imex 05_repro_openmp; do
+        if [[ -x "${TSAN_DIR}/${ex}" ]]; then
+            "${TSAN_ENV[@]}" "${TSAN_DIR}/${ex}" >> "${LOG_FILE}" 2>&1 || \
+                write_agent_failure "Gate 3: Clang TSan Example (${ex})" "${REPRO_TSAN}"
+        fi
+    done
+fi
+
+# ----------------------------------------------------------------------------
+# Gate 4: Deterministic fuzz corpus replay (fuzz_replay_* via CTest)
+# ----------------------------------------------------------------------------
+FUZZ_REPLAY_DIR="${CACHE_DIR}/fuzz-replay"
+REPRO_FUZZ="cmake -B ${FUZZ_REPLAY_DIR} -DCMAKE_CXX_COMPILER=${CXX_BIN} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_FUZZ_REPLAY=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${FUZZ_REPLAY_DIR} && ctest --test-dir ${FUZZ_REPLAY_DIR} -R '^fuzz_replay_' --output-on-failure"
+
+if [[ ! -f "${FUZZ_REPLAY_DIR}/CMakeCache.txt" ]]; then
+    cmake -B "${FUZZ_REPLAY_DIR}" "${GEN_ARGS[@]}" \
+        -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
+        -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_FUZZ_REPLAY=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF \
+        -DKEISAN_ENABLE_AVX2=ON > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 4: Fuzz Corpus Replay Configure" "${REPRO_FUZZ}"
+fi
+
+if ctest --test-dir "${FUZZ_REPLAY_DIR}" -N -R '^fuzz_replay_' 2>/dev/null | grep -q 'fuzz_replay_'; then
+    cmake --build "${FUZZ_REPLAY_DIR}" > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 4: Fuzz Corpus Replay Build" "${REPRO_FUZZ}"
+
+    "${ASAN_ENV[@]}" ctest --test-dir "${FUZZ_REPLAY_DIR}" -R '^fuzz_replay_' --output-on-failure > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 4: Fuzz Corpus Replay Tests" "${REPRO_FUZZ}"
+else
+    echo "[pre-commit] Note: no fuzz_replay_* targets registered; skipping Gate 4."
+fi
+
+# ----------------------------------------------------------------------------
+# Gate 5: clang-tidy-diff on staged hunks (if installed)
+# ----------------------------------------------------------------------------
+CLANG_TIDY_DIFF_BIN=""
+for candidate in clang-tidy-diff clang-tidy-diff.py /usr/share/clang/clang-tidy-diff.py; do
+    if command -v "${candidate}" >/dev/null 2>&1 || [[ -x "${candidate}" ]]; then
+        CLANG_TIDY_DIFF_BIN="${candidate}"
+        break
+    fi
+done
+if [[ -z "${CLANG_TIDY_DIFF_BIN}" ]]; then
+    CLANG_TIDY_DIFF_BIN="$(compgen -c clang-tidy-diff- 2>/dev/null | sort -V | tail -n 1 || true)"
+fi
+
+if [[ -n "${CLANG_TIDY_DIFF_BIN}" ]]; then
+    REPRO_TIDY_DIFF="git diff -U0 --cached -- '*.h' '*.hpp' '*.c' '*.cpp' '*.cc' '*.cxx' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
+    git diff -U0 --cached -- '*.h' '*.hpp' '*.c' '*.cpp' '*.cc' '*.cxx' | \
+        "${CLANG_TIDY_DIFF_BIN}" -p1 -path "${ASAN_DIR}" -quiet > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 5: clang-tidy-diff on Staged Hunks" "${REPRO_TIDY_DIFF}"
+else
+    echo "[pre-commit] Note: clang-tidy-diff not installed; skipping Gate 5."
+fi
+
+# ----------------------------------------------------------------------------
+# Gate 6: Full Macro-Matrix (KEISAN_BUILD_MACRO_MATRIX_TESTS=ON, all 18 targets)
+# ----------------------------------------------------------------------------
+MATRIX_DIR="${CACHE_DIR}/macro-matrix"
+REPRO_MATRIX="cmake -B ${MATRIX_DIR} -DCMAKE_CXX_COMPILER=${CXX_BIN} -DCMAKE_BUILD_TYPE=Debug -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${MATRIX_DIR} && ctest --test-dir ${MATRIX_DIR} --output-on-failure"
+
+if [[ ! -f "${MATRIX_DIR}/CMakeCache.txt" ]]; then
+    cmake -B "${MATRIX_DIR}" "${GEN_ARGS[@]}" \
+        -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
+        -DCMAKE_BUILD_TYPE=Debug \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF \
+        -DKEISAN_ENABLE_AVX2=ON > "${LOG_FILE}" 2>&1 || \
+        write_agent_failure "Gate 6: Macro-Matrix Configure" "${REPRO_MATRIX}"
+fi
+
+cmake --build "${MATRIX_DIR}" > "${LOG_FILE}" 2>&1 || \
+    write_agent_failure "Gate 6: Macro-Matrix Build" "${REPRO_MATRIX}"
+
+ctest --test-dir "${MATRIX_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    write_agent_failure "Gate 6: Macro-Matrix Tests" "${REPRO_MATRIX}"
+
+rm -f "${REPORT_FILE}"
+exit 0
