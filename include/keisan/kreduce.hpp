@@ -200,6 +200,43 @@ namespace keisan {
         };
 
         template<typename OpT, typename Val, typename ResType>
+        struct MaxAbsCompTransform {
+            const OpT& op;
+            static constexpr bool has_simd =
+                !is_complex_v<Val> &&
+                std::is_same_v<typename real_of<Val>::type, ResType> &&
+                std::is_floating_point_v<ResType> &&
+                can_all_eval_simd<Val, OpT>();
+            using simd_vec = simd::SimdVec<ResType>;
+            KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
+                if constexpr (is_complex_v<Val>) {
+                    const auto v = op[i];
+                    const ResType ar = static_cast<ResType>(std::abs(v.real()));
+                    const ResType ai = static_cast<ResType>(std::abs(v.imag()));
+                    return (std::isnan(ar) || ar > ai) ? ar : ai;
+                } else {
+                    return abs_as_res<ResType, Val>(op[i]);
+                }
+            }
+            template<std::size_t Align>
+            [[nodiscard]] KEISAN_HOST_DEVICE_INLINE bool is_aligned() const noexcept {
+                if constexpr (has_simd) {
+                    return op.template is_aligned<Align>();
+                } else {
+                    return false;
+                }
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
+                return simd::abs(op.template eval_simd<V>(i));
+            }
+            template<typename V>
+            KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
+                return simd::abs(op.template eval_simd_aligned<V>(i));
+            }
+        };
+
+        template<typename OpT, typename Val, typename ResType>
         struct Mag2Transform {
             const OpT& op;
             static constexpr bool has_simd =
@@ -414,8 +451,15 @@ namespace keisan {
             constexpr void add(ResType x) noexcept {
                 if constexpr (std::is_floating_point_v<ResType>) {
                     const ResType t = sum + x;
-                    bool finite_t = true;
-                    if (!std::is_constant_evaluated()) {
+                    bool finite_t = false;
+                    if (std::is_constant_evaluated()) {
+                        if constexpr (std::numeric_limits<ResType>::has_infinity) {
+                            finite_t = (t > -std::numeric_limits<ResType>::infinity()) &&
+                                       (t < std::numeric_limits<ResType>::infinity());
+                        } else {
+                            finite_t = (t == t);
+                        }
+                    } else {
                         finite_t = std::isfinite(t);
                     }
                     if (finite_t) {
@@ -1193,11 +1237,13 @@ namespace keisan {
             return;
         }
         decltype(auto) storage = detail::as_operand_ref(src);
-        const char* dst_begin = reinterpret_cast<const char*>(dst.data());
-        const char* dst_end = dst_begin + (dst.size() > n ? dst.size() : n) * sizeof(T);
-        if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
-            assign(dst, src);
-            return;
+        if (!dst.empty()) {
+            const char* dst_begin = reinterpret_cast<const char*>(dst.data());
+            const char* dst_end = dst_begin + dst.size() * sizeof(T);
+            if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+                assign(dst, src);
+                return;
+            }
         }
         dst.resize(n);
         if (n < 131072) {
@@ -1312,7 +1358,10 @@ namespace keisan {
         using RealVal = typename real_of<Val>::type;
         using DefaultT = std::conditional_t<std::is_floating_point_v<RealVal>, RealVal, double>;
         using ResType = detail::select_acc_t<AccT, DefaultT>;
-        const ResType scale = static_cast<ResType>(norm_inf_parallel(expr));
+        const ResType scale = detail::reduce_engine<ResType, detail::ReduceMaxNan<ResType>>(
+            n,
+            detail::MaxAbsCompTransform<OpT, Val, ResType>{op},
+            detail::ReduceExecMode::PARALLEL);
         if (scale == ResType{0} || !std::isfinite(scale)) {
             return scale;
         }
