@@ -479,34 +479,10 @@ namespace keisan {
             }
 #endif
 
-            const T* KEISAN_RESTRICT d = inv_diag_.data();
             if (exact_inplace) {
-                const VecInT* x = in.data();
-                VecOutT* y = out.data();
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-                #pragma omp parallel for schedule(static) if(n >= 131072)
-                for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
-                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
-                }
-#else
-                for (std::size_t i = 0; i < n; ++i) {
-                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
-                }
-#endif
+                apply_impl<false, VecInT, VecOutT>(n, inv_diag_.data(), in.data(), out.data());
             } else {
-                const VecInT* KEISAN_RESTRICT x = in.data();
-                VecOutT* KEISAN_RESTRICT y = out.data();
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-                #pragma omp parallel for schedule(static) if(n >= 131072)
-                for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
-                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
-                }
-#else
-                KEISAN_PRAGMA_SIMD
-                for (std::size_t i = 0; i < n; ++i) {
-                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
-                }
-#endif
+                apply_impl<true, VecInT, VecOutT>(n, inv_diag_.data(), in.data(), out.data());
             }
         }
 
@@ -523,6 +499,31 @@ namespace keisan {
         }
 
     private:
+        template<bool Restrict, typename VecInT, typename VecOutT>
+        static void apply_impl(
+            std::size_t n,
+            const T* KEISAN_RESTRICT d,
+            std::conditional_t<Restrict, const VecInT* KEISAN_RESTRICT, const VecInT*> x,
+            std::conditional_t<Restrict, VecOutT* KEISAN_RESTRICT, VecOutT*> y
+        ) noexcept {
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            #pragma omp parallel for schedule(static) if(n >= 131072)
+            for (std::ptrdiff_t i = 0; i < static_cast<std::ptrdiff_t>(n); ++i) {
+                y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+            }
+#else
+            if constexpr (Restrict) {
+                KEISAN_PRAGMA_SIMD
+                for (std::size_t i = 0; i < n; ++i) {
+                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+                }
+            } else {
+                for (std::size_t i = 0; i < n; ++i) {
+                    y[i] = static_cast<VecOutT>(d[i]) * static_cast<VecOutT>(x[i]);
+                }
+            }
+#endif
+        }
         aligned_vector<T> inv_diag_;
     };
 
@@ -662,7 +663,6 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: BlockJacobiPreconditioner::apply output size mismatch");
             if (n_ == 0) return;
 
-            const T* KEISAN_RESTRICT blks = inv_blocks_.data();
             const std::size_t bs = block_size_;
             const bool exact_inplace = (bs == 1)
                 && (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
@@ -675,54 +675,10 @@ namespace keisan {
 #endif
 
             if (exact_inplace) {
-                const VecInT* x = in.data();
-                VecOutT* y = out.data();
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-                #pragma omp parallel for schedule(static) if(num_blocks_ >= 1024)
-                for (std::ptrdiff_t b_signed = 0; b_signed < static_cast<std::ptrdiff_t>(num_blocks_); ++b_signed) {
-                    const std::size_t b = static_cast<std::size_t>(b_signed);
-                    y[b] = static_cast<VecOutT>(blks[b]) * static_cast<VecOutT>(x[b]);
-                }
-#else
-                for (std::size_t b = 0; b < num_blocks_; ++b) {
-                    y[b] = static_cast<VecOutT>(blks[b]) * static_cast<VecOutT>(x[b]);
-                }
-#endif
-                return;
+                apply_impl<false, VecInT, VecOutT>(in.data(), out.data());
+            } else {
+                apply_impl<true, VecInT, VecOutT>(in.data(), out.data());
             }
-
-            const VecInT* KEISAN_RESTRICT x = in.data();
-            VecOutT* KEISAN_RESTRICT y = out.data();
-
-#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-            #pragma omp parallel for schedule(static) if(num_blocks_ >= 1024)
-            for (std::ptrdiff_t b_signed = 0; b_signed < static_cast<std::ptrdiff_t>(num_blocks_); ++b_signed) {
-                const std::size_t b = static_cast<std::size_t>(b_signed);
-                const std::size_t base = b * bs;
-                const T* KEISAN_RESTRICT blk = blks + b * bs * bs;
-                for (std::size_t r = 0; r < bs; ++r) {
-                    VecOutT sum{0};
-                    const T* KEISAN_RESTRICT row = blk + r * bs;
-                    for (std::size_t c = 0; c < bs; ++c) {
-                        sum += static_cast<VecOutT>(row[c]) * static_cast<VecOutT>(x[base + c]);
-                    }
-                    y[base + r] = sum;
-                }
-            }
-#else
-            for (std::size_t b = 0; b < num_blocks_; ++b) {
-                const std::size_t base = b * bs;
-                const T* KEISAN_RESTRICT blk = blks + b * bs * bs;
-                for (std::size_t r = 0; r < bs; ++r) {
-                    VecOutT sum{0};
-                    const T* KEISAN_RESTRICT row = blk + r * bs;
-                    for (std::size_t c = 0; c < bs; ++c) {
-                        sum += static_cast<VecOutT>(row[c]) * static_cast<VecOutT>(x[base + c]);
-                    }
-                    y[base + r] = sum;
-                }
-            }
-#endif
         }
 
         template<typename VecInT, typename VecOutT>
@@ -740,6 +696,42 @@ namespace keisan {
         }
 
     private:
+        template<bool Restrict, typename VecInT, typename VecOutT>
+        void apply_impl(
+            std::conditional_t<Restrict, const VecInT* KEISAN_RESTRICT, const VecInT*> x,
+            std::conditional_t<Restrict, VecOutT* KEISAN_RESTRICT, VecOutT*> y
+        ) const noexcept {
+            const T* KEISAN_RESTRICT blks = inv_blocks_.data();
+            const std::size_t bs = block_size_;
+            auto apply_block = [&](std::size_t b) noexcept {
+                if constexpr (!Restrict) {
+                    // exact_inplace only happens when block_size_ == 1
+                    y[b] = static_cast<VecOutT>(blks[b]) * static_cast<VecOutT>(x[b]);
+                } else {
+                    const std::size_t base = b * bs;
+                    const T* KEISAN_RESTRICT blk = blks + b * bs * bs;
+                    for (std::size_t r = 0; r < bs; ++r) {
+                        VecOutT sum{0};
+                        const T* KEISAN_RESTRICT row = blk + r * bs;
+                        for (std::size_t c = 0; c < bs; ++c) {
+                            sum += static_cast<VecOutT>(row[c]) * static_cast<VecOutT>(x[base + c]);
+                        }
+                        y[base + r] = sum;
+                    }
+                }
+            };
+
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            #pragma omp parallel for schedule(static) if(num_blocks_ >= 1024)
+            for (std::ptrdiff_t b_signed = 0; b_signed < static_cast<std::ptrdiff_t>(num_blocks_); ++b_signed) {
+                apply_block(static_cast<std::size_t>(b_signed));
+            }
+#else
+            for (std::size_t b = 0; b < num_blocks_; ++b) {
+                apply_block(b);
+            }
+#endif
+        }
         std::size_t n_ = 0;
         std::size_t block_size_ = 0;
         std::size_t num_blocks_ = 0;
@@ -1659,24 +1651,39 @@ namespace keisan {
                 return H[col * ldH + row];
             };
 
-            // Compute initial residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
-            std::span<VecT> v0_init = V_col(0);
-            std::span<VecT> tmp_init = V_col(1);
-            spmv(A, x, tmp_init);
-            assign_into(v0_init.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(tmp_init.data(), n));
+            RealT beta = RealT{0};
+            RealT res_norm = RealT{0};
 
-            RealT beta = norm_l2(v0_init);
-            RealT res_norm = beta;
-            if (!std::isfinite(beta)) {
-                return KrylovResult<RealT>{false, 0, res_norm, false, KrylovStatus::non_finite};
+            // Recompute residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
+            auto recompute_residual = [&](std::size_t iters, bool notify_observer, KrylovResult<RealT>& result) -> bool {
+                std::span<VecT> v0 = V_col(0);
+                std::span<VecT> tmp = V_col(1);
+                spmv(A, x, tmp);
+                assign_into(v0.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(tmp.data(), n));
+
+                beta = norm_l2(v0);
+                res_norm = beta;
+                if (!std::isfinite(beta)) {
+                    result = KrylovResult<RealT>{false, iters, res_norm, false, KrylovStatus::non_finite};
+                    return true;
+                }
+                if constexpr (HasObserver) {
+                    if (notify_observer) {
+                        observer(std::size_t{0}, res_norm);
+                    }
+                }
+                if (res_norm <= tol_abs) {
+                    result = KrylovResult<RealT>{true, iters, res_norm, false, KrylovStatus::converged};
+                    return true;
+                }
+                return false;
+            };
+
+            KrylovResult<RealT> early_result{};
+            if (recompute_residual(0, true, early_result)) {
+                return early_result;
             }
             detail::StagnationTracker<RealT> stagnation(res_norm, 10, false);
-            if constexpr (HasObserver) {
-                observer(std::size_t{0}, res_norm);
-            }
-            if (res_norm <= tol_abs) {
-                return KrylovResult<RealT>{true, 0, res_norm, false, KrylovStatus::converged};
-            }
             if (max_iters == 0) {
                 return KrylovResult<RealT>{false, 0, res_norm, false, KrylovStatus::max_iterations};
             }
@@ -1685,20 +1692,8 @@ namespace keisan {
 
             while (total_iters < max_iters) {
                 std::span<VecT> v0 = V_col(0);
-                if (total_iters > 0) {
-                    // Recompute residual r0 = b - A * x into V_col(0) (use V_col(1) temporarily for A*x)
-                    std::span<VecT> tmp = V_col(1);
-                    spmv(A, x, tmp);
-                    assign_into(v0.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(tmp.data(), n));
-
-                    beta = norm_l2(v0);
-                    res_norm = beta;
-                    if (!std::isfinite(beta)) {
-                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
-                    }
-                    if (res_norm <= tol_abs) {
-                        return KrylovResult<RealT>{true, total_iters, res_norm, false, KrylovStatus::converged};
-                    }
+                if (total_iters > 0 && recompute_residual(total_iters, false, early_result)) {
+                    return early_result;
                 }
 
                 assign_into(v0.data(), n, static_cast<VecT>(RealT{1} / beta) * std::span<const VecT>(v0.data(), n));

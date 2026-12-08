@@ -39,6 +39,16 @@
 
 namespace keisan {
 
+    namespace detail {
+        [[nodiscard]] constexpr std::size_t normalize_unit_stride(
+            std::size_t dim,
+            std::size_t stride,
+            std::size_t min_non_zero_stride
+        ) noexcept {
+            return (dim <= 1 && stride == 0) ? (std::max<std::size_t>)(1, min_non_zero_stride) : stride;
+        }
+    } // namespace detail
+
     // ============================================================================
     // MatrixView<T, Rows, Cols>
     // ============================================================================
@@ -97,7 +107,7 @@ namespace keisan {
             : data_(data),
               rows_(rows),
               cols_(cols),
-              row_stride_((rows <= 1 && row_stride == 0) ? (std::max<std::size_t>)(1, cols) : row_stride) {
+              row_stride_(detail::normalize_unit_stride(rows, row_stride, cols)) {
             assert((rows == 0 || cols == 0 || data != nullptr) &&
                    "keisan: MatrixView null data pointer for non-empty dimensions");
             assert((rows <= 1 || row_stride_ >= cols) &&
@@ -150,7 +160,7 @@ namespace keisan {
             : data_(m.data_handle()),
               rows_(m.extent(0)),
               cols_(m.extent(1)),
-              row_stride_((m.extent(0) <= 1 && m.stride(0) == 0) ? (std::max<std::size_t>)(1, m.extent(1)) : m.stride(0)) {
+              row_stride_(detail::normalize_unit_stride(m.extent(0), m.stride(0), m.extent(1))) {
             assert((Rows == std::dynamic_extent || rows_ == Rows) &&
                    "keisan: MatrixView mdspan rows must match static Rows");
             assert((Cols == std::dynamic_extent || cols_ == Cols) &&
@@ -331,8 +341,8 @@ namespace keisan {
               nx_(nx),
               ny_(ny),
               nz_(nz),
-              stride_y_((ny <= 1 && stride_y == 0) ? (std::max<std::size_t>)(1, nx) : stride_y),
-              stride_z_((nz <= 1 && stride_z == 0) ? (std::max<std::size_t>)(1, (std::max)(nx, ny * stride_y_)) : stride_z) {
+              stride_y_(detail::normalize_unit_stride(ny, stride_y, nx)),
+              stride_z_(detail::normalize_unit_stride(nz, stride_z, (std::max)(nx, ny * stride_y_))) {
             assert((nx == 0 || ny == 0 || nz == 0 || data != nullptr) &&
                    "keisan: TensorView3D null data pointer for non-empty dimensions");
             assert((ny <= 1 || stride_y_ >= nx) &&
@@ -400,8 +410,8 @@ namespace keisan {
               nx_(m.extent(2)),
               ny_(m.extent(1)),
               nz_(m.extent(0)),
-              stride_y_((m.extent(1) <= 1 && m.stride(1) == 0) ? (std::max<std::size_t>)(1, m.extent(2)) : m.stride(1)),
-              stride_z_((m.extent(0) <= 1 && m.stride(0) == 0) ? (std::max<std::size_t>)(1, (std::max)(m.extent(2), m.extent(1) * stride_y_)) : m.stride(0)) {
+              stride_y_(detail::normalize_unit_stride(m.extent(1), m.stride(1), m.extent(2))),
+              stride_z_(detail::normalize_unit_stride(m.extent(0), m.stride(0), (std::max)(m.extent(2), m.extent(1) * stride_y_))) {
             assert((Nz == std::dynamic_extent || nz_ == Nz) &&
                    "keisan: TensorView3D mdspan nz must match static Nz");
             assert((Ny == std::dynamic_extent || ny_ == Ny) &&
