@@ -3802,6 +3802,135 @@ void test_issues_46_49_50_53() {
         TEST_ASSERT(std::isfinite(l1_big) && l1_big > 4e38);
     }
 }
+
+void test_issue_55_regressions() {
+    using namespace keisan;
+    std::cout << "[TEST] Issue #55 regressions (std::span gather/scatter_add index bounds)...\n";
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+    // 1. std::span gather with negative signed index
+    {
+        std::array<double, 4> src = {10.0, 20.0, 30.0, 40.0};
+        std::array<double, 2> dst = {-1.0, -1.0};
+        std::array<int, 2> idx = {0, -1};
+        bool threw = false;
+        try {
+            gather(std::span<double>(dst), std::span<const double>(src), std::span<const int>(idx));
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+        TEST_ASSERT(dst[0] == -1.0 && dst[1] == -1.0);
+    }
+
+    // 2. std::span gather with out-of-range index (>= src.size()) for signed and unsigned
+    {
+        std::array<double, 4> src = {10.0, 20.0, 30.0, 40.0};
+        std::array<double, 2> dst = {-1.0, -1.0};
+        std::array<int, 2> s_idx = {1, 4};
+        bool threw_signed = false;
+        try {
+            gather(std::span<double>(dst), std::span<const double>(src), std::span<const int>(s_idx));
+        } catch (const std::out_of_range&) {
+            threw_signed = true;
+        }
+        TEST_ASSERT(threw_signed);
+        TEST_ASSERT(dst[0] == -1.0 && dst[1] == -1.0);
+
+        std::array<std::size_t, 2> u_idx = {1, 4};
+        bool threw_unsigned = false;
+        try {
+            gather(std::span<double>(dst), std::span<const double>(src), std::span<const std::size_t>(u_idx));
+        } catch (const std::out_of_range&) {
+            threw_unsigned = true;
+        }
+        TEST_ASSERT(threw_unsigned);
+        TEST_ASSERT(dst[0] == -1.0 && dst[1] == -1.0);
+    }
+
+    // 3. std::span gather with aliased dst == src and out-of-range index
+    {
+        std::array<double, 4> buf = {10.0, 20.0, 30.0, 40.0};
+        std::array<std::size_t, 4> idx = {0, 1, 2, 4};
+        bool threw = false;
+        try {
+            gather(std::span<double>(buf), std::span<const double>(buf), std::span<const std::size_t>(idx));
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+        TEST_ASSERT(buf[0] == 10.0 && buf[3] == 40.0);
+    }
+
+    // 4. std::span gather with empty src and non-empty dst/indices
+    {
+        std::span<const double> empty_src{};
+        std::array<double, 1> dst = {-1.0};
+        std::array<std::size_t, 1> idx = {0};
+        bool threw = false;
+        try {
+            gather(std::span<double>(dst), empty_src, std::span<const std::size_t>(idx));
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // 5. std::span scatter_add with negative signed index
+    {
+        std::array<double, 4> dst = {1.0, 2.0, 3.0, 4.0};
+        std::array<double, 2> src = {10.0, 20.0};
+        std::array<int, 2> idx = {0, -1};
+        bool threw = false;
+        try {
+            scatter_add(std::span<double>(dst), std::span<const double>(src), std::span<const int>(idx));
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+        TEST_ASSERT(dst[0] == 1.0 && dst[1] == 2.0);
+    }
+
+    // 6. std::span scatter_add with out-of-range index (>= dst.size()) for signed and unsigned
+    {
+        std::array<double, 4> dst = {1.0, 2.0, 3.0, 4.0};
+        std::array<double, 2> src = {10.0, 20.0};
+        std::array<int, 2> s_idx = {0, 4};
+        bool threw_signed = false;
+        try {
+            scatter_add(std::span<double>(dst), std::span<const double>(src), std::span<const int>(s_idx));
+        } catch (const std::out_of_range&) {
+            threw_signed = true;
+        }
+        TEST_ASSERT(threw_signed);
+        TEST_ASSERT(dst[0] == 1.0 && dst[1] == 2.0);
+
+        std::array<std::size_t, 2> u_idx = {0, 4};
+        bool threw_unsigned = false;
+        try {
+            scatter_add(std::span<double>(dst), std::span<const double>(src), std::span<const std::size_t>(u_idx));
+        } catch (const std::out_of_range&) {
+            threw_unsigned = true;
+        }
+        TEST_ASSERT(threw_unsigned);
+        TEST_ASSERT(dst[0] == 1.0 && dst[1] == 2.0);
+    }
+
+    // 7. std::span scatter_add with empty dst and non-empty src/indices
+    {
+        std::span<double> empty_dst{};
+        std::array<double, 1> src = {10.0};
+        std::array<std::size_t, 1> idx = {0};
+        bool threw = false;
+        try {
+            scatter_add(empty_dst, std::span<const double>(src), std::span<const std::size_t>(idx));
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+#endif
+}
 } // namespace
 
 int main() {
@@ -3850,6 +3979,7 @@ int main() {
     test_issues_47_51();
     test_issue_48_regressions();
     test_issues_46_49_50_53();
+    test_issue_55_regressions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
