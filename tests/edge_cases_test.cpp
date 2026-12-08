@@ -3359,6 +3359,117 @@ void test_issues_39_40_44() {
         TEST_ASSERT(keisan::sum_compensated(runtime_overflow) == std::numeric_limits<double>::infinity());
     }
 }
+
+void test_issues_46_49_50_53() {
+    using namespace keisan;
+
+    // Issue #46: assign_parallel with exact self-overlap (vector, span, complex)
+    {
+        constexpr std::size_t n = 131072 + 17;
+        std::vector<double> v(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            v[i] = static_cast<double>(i) * 0.5 - 3.0;
+        }
+        assign_parallel(v, v * 2.0 + 1.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double expected = (static_cast<double>(i) * 0.5 - 3.0) * 2.0 + 1.0;
+            TEST_ASSERT(v[i] == expected);
+        }
+
+        std::vector<double> vs(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            vs[i] = static_cast<double>(i) - 10.0;
+        }
+        std::span<double> sp(vs);
+        assign_parallel(sp, sp * 2.0 + 1.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double expected = (static_cast<double>(i) - 10.0) * 2.0 + 1.0;
+            TEST_ASSERT(vs[i] == expected);
+        }
+
+        std::vector<std::complex<double>> vc(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            vc[i] = std::complex<double>(static_cast<double>(i), -static_cast<double>(i) * 0.25);
+        }
+        assign_parallel(vc, vc * 2.0 + std::complex<double>(1.0, -0.5));
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::complex<double> orig(static_cast<double>(i), -static_cast<double>(i) * 0.25);
+            const std::complex<double> expected = orig * 2.0 + std::complex<double>(1.0, -0.5);
+            TEST_ASSERT(vc[i] == expected);
+        }
+    }
+
+    // Issue #49: conditional noexcept on detail::make_operand
+    {
+        static_assert(noexcept(detail::make_operand(std::declval<const std::vector<double>&>())));
+        static_assert(noexcept(detail::make_operand(std::declval<double>())));
+        auto owned_expr = std::vector<float>{1.0f, 2.0f} + std::vector<double>{3.0, 4.0};
+        static_assert(!noexcept(detail::make_operand(owned_expr)));
+        static_assert(noexcept(detail::make_operand(std::move(owned_expr))));
+
+        std::vector<float> f{1.0f, -2.0f, 3.0f};
+        std::vector<double> d{0.5, 1.5, -0.5};
+        std::vector<double> res = ((std::move(f) + d) * 2.0).eval();
+        TEST_ASSERT(res.size() == 3);
+        TEST_ASSERT(approx_eq(res[0], 3.0, 1e-12));
+        TEST_ASSERT(approx_eq(res[1], -1.0, 1e-12));
+        TEST_ASSERT(approx_eq(res[2], 5.0, 1e-12));
+    }
+
+    // Issue #50: OpAbs on unsigned integers, complex (+inf, NaN) SIMD abs, assign_stream self-overlap
+    {
+        std::vector<unsigned int> uvec{0u, 1u, 42u, std::numeric_limits<unsigned int>::max()};
+        std::vector<unsigned int> uout = keisan::abs(uvec).eval();
+        TEST_ASSERT(uout == uvec);
+
+        std::vector<std::size_t> svec{std::size_t{0}, std::size_t{7}, std::numeric_limits<std::size_t>::max()};
+        std::vector<std::size_t> sout = keisan::abs(svec).eval();
+        TEST_ASSERT(sout == svec);
+
+        const double inf = std::numeric_limits<double>::infinity();
+        const double qnan = std::numeric_limits<double>::quiet_NaN();
+        std::vector<std::complex<double>> cvec(16, std::complex<double>(inf, qnan));
+        std::vector<double> cabs = keisan::abs(cvec).eval();
+        for (double val : cabs) {
+            TEST_ASSERT(std::isinf(val) && val > 0.0);
+        }
+
+        std::vector<double> sdst(64);
+        for (std::size_t i = 0; i < sdst.size(); ++i) {
+            sdst[i] = static_cast<double>(i) + 1.0;
+        }
+        assign_stream(sdst, sdst * 2.0);
+        for (std::size_t i = 0; i < sdst.size(); ++i) {
+            TEST_ASSERT(sdst[i] == (static_cast<double>(i) + 1.0) * 2.0);
+        }
+        std::span<double> sspan(sdst);
+        assign_stream(sspan, sspan + 3.0);
+        for (std::size_t i = 0; i < sdst.size(); ++i) {
+            TEST_ASSERT(sdst[i] == (static_cast<double>(i) + 1.0) * 2.0 + 3.0);
+        }
+    }
+
+    // Issue #53: simd::abs(-0.0), norm_l2(complex<int> INT_MIN), norm_l1<double>(complex<float> large)
+    {
+        const auto abs_neg_zero_d = simd::abs(simd::SimdVec<double>(-0.0));
+        double dbuf[simd::SimdVec<double>::width];
+        abs_neg_zero_d.storeu(dbuf);
+        TEST_ASSERT(dbuf[0] == 0.0 && !std::signbit(dbuf[0]));
+
+        const auto abs_neg_zero_f = simd::abs(simd::SimdVec<float>(-0.0f));
+        float fbuf[simd::SimdVec<float>::width];
+        abs_neg_zero_f.storeu(fbuf);
+        TEST_ASSERT(fbuf[0] == 0.0f && !std::signbit(fbuf[0]));
+
+        std::vector<std::complex<int>> c_int_min{{std::numeric_limits<int>::min(), 0}};
+        const double l2_int_min = norm_l2(c_int_min);
+        TEST_ASSERT(approx_eq(l2_int_min, 2147483648.0, 1.0));
+
+        std::vector<std::complex<float>> c_big{{3e38f, 3e38f}};
+        const double l1_big = norm_l1<double>(c_big);
+        TEST_ASSERT(std::isfinite(l1_big) && l1_big > 4e38);
+    }
+}
 } // namespace
 
 int main() {
@@ -3403,6 +3514,7 @@ int main() {
     test_issue_36_37_43_regressions();
     test_sparse_validation_and_safety();
     test_issues_39_40_44();
+    test_issues_46_49_50_53();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
