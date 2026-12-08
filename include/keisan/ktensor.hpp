@@ -560,12 +560,51 @@ namespace keisan {
         gather(dst, src, indices, count, std::span<T>{});
     }
 
+    namespace detail {
+        template<typename IndexT>
+        KEISAN_HOST_DEVICE inline bool validate_index_bounds(
+            const IndexT* indices,
+            std::size_t count,
+            std::size_t target_size,
+            const char* neg_msg,
+            const char* oob_msg
+        ) {
+#if !defined(KEISAN_NO_CHECKS)
+            for (std::size_t i = 0; i < count; ++i) {
+                if constexpr (std::is_signed_v<IndexT>) {
+                    if (indices[i] < 0) [[unlikely]] {
+                        KEISAN_THROW_OR_ABORT(std::out_of_range, neg_msg);
+                        return false;
+                    }
+                }
+                if (static_cast<std::size_t>(indices[i]) >= target_size) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::out_of_range, oob_msg);
+                    return false;
+                }
+            }
+#else
+            (void)indices;
+            (void)count;
+            (void)target_size;
+            (void)neg_msg;
+            (void)oob_msg;
+#endif
+            return true;
+        }
+    } // namespace detail
+
     template<typename T, std::size_t DstExt, typename SrcT, std::size_t SrcExt, typename IndexT, std::size_t IdxExt>
     KEISAN_HOST_DEVICE inline void gather(std::span<T, DstExt> dst, std::span<SrcT, SrcExt> src, std::span<IndexT, IdxExt> indices, std::span<T> scratch = {}) {
         static_assert(std::is_convertible_v<SrcT, T>, "keisan: source element type must be convertible to destination type in gather");
         KEISAN_CHECK_SIZE_EQ(dst.size(), indices.size(), "keisan: size mismatch in gather");
         const std::size_t count = indices.size();
         if (count == 0) return;
+        if (!detail::validate_index_bounds(
+                indices.data(), count, src.size(),
+                "keisan: negative index in gather",
+                "keisan: index out of range in gather")) {
+            return;
+        }
         const bool aliased = detail::memory_ranges_overlap(dst.data(), dst.size_bytes(), src.data(), src.size_bytes()) ||
                              detail::memory_ranges_overlap(dst.data(), dst.size_bytes(), indices.data(), indices.size_bytes());
         if (aliased) {
@@ -675,6 +714,12 @@ namespace keisan {
         KEISAN_CHECK_SIZE_EQ(indices.size(), src.size(), "keisan: size mismatch in scatter_add");
         const std::size_t count = src.size();
         if (count == 0) return;
+        if (!detail::validate_index_bounds(
+                indices.data(), count, dst.size(),
+                "keisan: negative index in scatter_add",
+                "keisan: index out of range in scatter_add")) {
+            return;
+        }
         const std::size_t dst_bytes = dst.size() * sizeof(T);
         const bool src_overlaps = detail::memory_ranges_overlap(dst.data(), dst_bytes, src.data(), count * sizeof(SrcT));
         const bool idx_overlaps = detail::memory_ranges_overlap(dst.data(), dst_bytes, indices.data(), count * sizeof(IndexT));
