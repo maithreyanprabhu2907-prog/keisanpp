@@ -2621,6 +2621,196 @@ void test_zero_extent_view_slicing() {
     }
 }
 
+void test_issue_36_37_43_regressions() {
+    using namespace keisan;
+
+    // Issue #36: contract_axis_batched WorkspaceArena scope, zero-alloc disjoint, widening in-place, overflow
+    {
+        constexpr std::size_t nx = 4, ny = 4, nz = 4, B = 32; // elem = 64, total_out = 2048 (> 1024)
+        std::vector<double> op(nx * nx, 0.25);
+        std::vector<double> in(B * nx * ny * nz, 1.0);
+        std::vector<double> out(B * nx * ny * nz, 0.0);
+        std::vector<double> ref(B * nx * ny * nz, 0.0);
+        contract_axis_batched<Axis::X>(op.data(), in.data(), ref.data(), nx, ny, nz, B);
+
+        // 1. Disjoint WorkspaceArena call must allocate 0 arena bytes
+        WorkspaceArena arena(B * nx * ny * nz * sizeof(double) + 4096);
+        const std::size_t before = arena.allocated_bytes();
+        contract_axis_batched<Axis::X>(op.data(), in.data(), out.data(), nx, ny, nz, B, arena);
+        TEST_ASSERT(arena.allocated_bytes() == before);
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            TEST_ASSERT(approx_eq(out[i], ref[i]));
+        }
+
+        // 2. Repeated aliased WorkspaceArena calls exceeding total arena capacity must restore offset
+        std::vector<double> aliased_buf = in;
+        for (int iter = 0; iter < 10; ++iter) {
+            const std::size_t iter_before = arena.allocated_bytes();
+            contract_axis_batched<Axis::X>(op.data(), aliased_buf.data(), aliased_buf.data(), nx, ny, nz, B, arena);
+            TEST_ASSERT(arena.allocated_bytes() == iter_before);
+        }
+
+        // 3. Widening in-place contraction: float input -> double output in shared byte buffer
+        constexpr std::size_t w_nx = 2, w_ny = 2, w_nz = 2, w_B = 4;
+        std::vector<double> w_op(w_nx * w_nx, 1.5);
+        std::vector<float> w_in_ref(w_B * w_nx * w_ny * w_nz);
+        for (std::size_t i = 0; i < w_in_ref.size(); ++i) {
+            w_in_ref[i] = static_cast<float>(i + 1) * 0.5f;
+        }
+        std::vector<double> w_ref(w_B * w_nx * w_ny * w_nz, 0.0);
+        contract_axis_batched<Axis::X>(w_op.data(), w_in_ref.data(), w_ref.data(), w_nx, w_ny, w_nz, w_B);
+
+        std::vector<double> shared_buf(w_B * w_nx * w_ny * w_nz, 0.0);
+        float* shared_in = reinterpret_cast<float*>(shared_buf.data());
+        for (std::size_t i = 0; i < w_in_ref.size(); ++i) {
+            shared_in[i] = w_in_ref[i];
+        }
+        contract_axis_batched<Axis::X>(w_op.data(), shared_in, shared_buf.data(), w_nx, w_ny, w_nz, w_B);
+        for (std::size_t i = 0; i < w_ref.size(); ++i) {
+            TEST_ASSERT(approx_eq(shared_buf[i], w_ref[i]));
+        }
+
+        // 4. Overflow rejection in WorkspaceArena overload
+        bool threw_overflow = false;
+        try {
+            const std::size_t huge = std::numeric_limits<std::size_t>::max() / 2 + 1;
+            contract_axis_batched<Axis::X>(op.data(), in.data(), out.data(), huge, 2, 2, 1, arena);
+        } catch (const std::length_error&) {
+            threw_overflow = true;
+        }
+        TEST_ASSERT(threw_overflow);
+    }
+
+    // Issue #37: partial overlap in raw-pointer gather, and dst/indices overlap in scatter_add
+    {
+        // 1. Raw-pointer gather with dst = buf + 1, src = buf
+        std::vector<double> buf = {10.0, 20.0, 30.0, 40.0, 50.0, 60.0};
+        const std::vector<double> orig = buf;
+        const std::vector<std::size_t> idx = {0, 1, 2, 3, 4};
+        std::vector<double> ref(5, 0.0);
+        gather(ref.data(), orig.data(), idx.data(), 5);
+        gather(buf.data() + 1, buf.data(), idx.data(), 5);
+        for (std::size_t i = 0; i < 5; ++i) {
+            TEST_ASSERT(approx_eq(buf[i + 1], ref[i]));
+        }
+
+        // 2. Raw-pointer scatter_add where dst and indices share the same buffer
+        std::vector<std::size_t> dst_idx_raw = {2, 0, 3, 1};
+        const std::vector<std::size_t> src_raw = {10, 20, 30, 40};
+        std::vector<std::size_t> expected_raw = dst_idx_raw;
+        for (std::size_t i = 0; i < 4; ++i) {
+            expected_raw[dst_idx_raw[i]] += src_raw[i];
+        }
+        scatter_add(dst_idx_raw.data(), src_raw.data(), dst_idx_raw.data(), 4);
+        for (std::size_t i = 0; i < 4; ++i) {
+            TEST_ASSERT(dst_idx_raw[i] == expected_raw[i]);
+        }
+
+        // 3. std::span scatter_add where dst and indices share the same buffer
+        std::vector<std::size_t> dst_idx_span = {3, 2, 1, 0};
+        const std::vector<std::size_t> src_span = {5, 6, 7, 8};
+        std::vector<std::size_t> expected_span = dst_idx_span;
+        for (std::size_t i = 0; i < 4; ++i) {
+            expected_span[dst_idx_span[i]] += src_span[i];
+        }
+        scatter_add(std::span<std::size_t>(dst_idx_span),
+                    std::span<const std::size_t>(src_span),
+                    std::span<const std::size_t>(dst_idx_span));
+        for (std::size_t i = 0; i < 4; ++i) {
+            TEST_ASSERT(dst_idx_span[i] == expected_span[i]);
+        }
+    }
+
+    // Issue #43: SoaLuWorkspace pivot alignment, size_t overflow checks, and in-place transpose
+    {
+        // 1. SoaLuWorkspace<2, float, std::size_t> on a 4-byte-aligned (non-8-byte-aligned) span
+        using Ws = SoaLuWorkspace<2, float, std::size_t>;
+        const std::size_t req = Ws::required_bytes(4);
+        std::vector<std::size_t> backing((req + sizeof(float) + sizeof(std::size_t) - 1) / sizeof(std::size_t), 0);
+        std::span<std::byte> arena_4b(reinterpret_cast<std::byte*>(backing.data()) + sizeof(float), req);
+        Ws ws(arena_4b, 4);
+        const auto piv_addr = reinterpret_cast<std::uintptr_t>(ws.pivot_indices().data());
+        TEST_ASSERT(piv_addr % alignof(std::size_t) == 0);
+
+        // 2. Overflow checks on SoaBatchView, SoaLuWorkspace::required_bytes, matvec, matvec_transposed, transpose_*
+        const std::size_t huge_b = std::numeric_limits<std::size_t>::max() / 2 + 1;
+        std::vector<double> small_vec(4, 1.0);
+        std::vector<float> small_f(4, 1.0f);
+
+        bool threw_soa = false;
+        try {
+            SoaBatchView<float, 4> bv(std::span<float>(small_f), huge_b);
+            (void)bv;
+        } catch (const std::exception&) {
+            threw_soa = true;
+        }
+        TEST_ASSERT(threw_soa);
+
+        bool threw_req = false;
+        try {
+            const std::size_t r = Ws::required_bytes(huge_b);
+            (void)r;
+        } catch (const std::exception&) {
+            threw_req = true;
+        }
+        TEST_ASSERT(threw_req);
+
+        bool threw_mv = false;
+        try {
+            matvec(std::span<const double>(small_vec), std::span<const double>(small_vec),
+                   std::span<double>(small_vec), huge_b, 4);
+        } catch (const std::exception&) {
+            threw_mv = true;
+        }
+        TEST_ASSERT(threw_mv);
+
+        bool threw_mvt = false;
+        try {
+            matvec_transposed(std::span<const double>(small_vec), std::span<const double>(small_vec),
+                              std::span<double>(small_vec), huge_b, 4);
+        } catch (const std::exception&) {
+            threw_mvt = true;
+        }
+        TEST_ASSERT(threw_mvt);
+
+        bool threw_ta2s = false;
+        try {
+            transpose_aos_to_soa(std::span<const double>(small_vec), std::span<double>(small_vec), huge_b, 4);
+        } catch (const std::exception&) {
+            threw_ta2s = true;
+        }
+        TEST_ASSERT(threw_ta2s);
+
+        bool threw_ts2a = false;
+        try {
+            transpose_soa_to_aos(std::span<const double>(small_vec), std::span<double>(small_vec), huge_b, 4);
+        } catch (const std::exception&) {
+            threw_ts2a = true;
+        }
+        TEST_ASSERT(threw_ts2a);
+
+        // 3. In-place transpose_aos_to_soa and transpose_soa_to_aos (src == dst, tuple_size > 1)
+        const std::size_t num_tuples = 5, tuple_size = 3;
+        std::vector<double> aos_orig(num_tuples * tuple_size);
+        for (std::size_t i = 0; i < aos_orig.size(); ++i) {
+            aos_orig[i] = static_cast<double>(i + 1);
+        }
+        std::vector<double> soa_ref(num_tuples * tuple_size, 0.0);
+        transpose_aos_to_soa(aos_orig.data(), soa_ref.data(), num_tuples, tuple_size);
+
+        std::vector<double> inplace_buf = aos_orig;
+        transpose_aos_to_soa(inplace_buf.data(), inplace_buf.data(), num_tuples, tuple_size);
+        for (std::size_t i = 0; i < soa_ref.size(); ++i) {
+            TEST_ASSERT(approx_eq(inplace_buf[i], soa_ref[i]));
+        }
+
+        transpose_soa_to_aos(std::span<const double>(inplace_buf), std::span<double>(inplace_buf), num_tuples, tuple_size);
+        for (std::size_t i = 0; i < aos_orig.size(); ++i) {
+            TEST_ASSERT(approx_eq(inplace_buf[i], aos_orig[i]));
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -2661,6 +2851,7 @@ int main() {
     test_matvec_fixed_extent_span();
     test_parallel_compensated_policy();
     test_zero_extent_view_slicing();
+    test_issue_36_37_43_regressions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;

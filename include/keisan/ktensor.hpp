@@ -300,6 +300,10 @@ namespace keisan {
         std::span<VecOutT> scratch = {}
     ) {
         if (matrix_rows == 0 || matrix_cols == 0) return;
+        if (matrix_rows > std::numeric_limits<std::size_t>::max() / matrix_cols) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: matvec dimensions overflow");
+            return;
+        }
         if (matrix.size() < matrix_rows * matrix_cols || input_vec.size() < matrix_cols || output_vec.size() < matrix_rows) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: matvec span size too small");
             return;
@@ -369,6 +373,10 @@ namespace keisan {
         std::span<VecOutT> scratch = {}
     ) {
         if (matrix_rows == 0 || matrix_cols == 0) return;
+        if (matrix_rows > std::numeric_limits<std::size_t>::max() / matrix_cols) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: matvec_transposed dimensions overflow");
+            return;
+        }
         if (matrix.size() < matrix_rows * matrix_cols || input_vec.size() < matrix_rows || output_vec.size() < matrix_cols) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: matvec_transposed span size too small");
             return;
@@ -514,7 +522,12 @@ namespace keisan {
     template<typename T, typename IndexT>
     KEISAN_HOST_DEVICE inline void gather(T* dst, const T* src, const IndexT* indices, std::size_t count, std::span<T> scratch) {
         if (count == 0) return;
-        const bool aliased = (dst == src) ||
+        std::size_t max_src_idx = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t idx = static_cast<std::size_t>(indices[i]);
+            if (idx > max_src_idx) max_src_idx = idx;
+        }
+        const bool aliased = detail::memory_ranges_overlap(dst, count * sizeof(T), src, (max_src_idx + 1) * sizeof(T)) ||
                              detail::memory_ranges_overlap(dst, count * sizeof(T), indices, count * sizeof(IndexT));
         if (aliased) {
             detail::with_overlap_scratch<T, 1024>(
@@ -581,6 +594,59 @@ namespace keisan {
         }
     }
 
+    namespace detail {
+        template<typename T, typename SrcT, typename IndexT>
+        KEISAN_HOST_DEVICE inline void scatter_add_impl(
+            T* dst,
+            const SrcT* src,
+            const IndexT* indices,
+            std::size_t count,
+            bool src_overlaps,
+            bool idx_overlaps,
+            std::span<T> scratch
+        ) {
+            if (idx_overlaps) {
+                detail::with_overlap_scratch<IndexT, 1024>(
+                    count, std::span<IndexT>{}, "scatter_add",
+                    [&](IndexT* idx_tmp) {
+                        for (std::size_t i = 0; i < count; ++i) idx_tmp[i] = indices[i];
+                    },
+                    [&](const IndexT* idx_tmp) {
+                        if (src_overlaps) {
+                            detail::with_overlap_scratch<T, 1024>(
+                                count, scratch, "scatter_add",
+                                [&](T* tmp) {
+                                    for (std::size_t i = 0; i < count; ++i) tmp[i] = static_cast<T>(src[i]);
+                                },
+                                [&](const T* tmp) {
+                                    for (std::size_t i = 0; i < count; ++i) dst[idx_tmp[i]] += tmp[i];
+                                }
+                            );
+                        } else {
+                            for (std::size_t i = 0; i < count; ++i) dst[idx_tmp[i]] += static_cast<T>(src[i]);
+                        }
+                    }
+                );
+                return;
+            }
+            if (src_overlaps) {
+                detail::with_overlap_scratch<T, 1024>(
+                    count, scratch, "scatter_add",
+                    [&](T* tmp) {
+                        for (std::size_t i = 0; i < count; ++i) tmp[i] = static_cast<T>(src[i]);
+                    },
+                    [&](const T* tmp) {
+                        for (std::size_t i = 0; i < count; ++i) dst[indices[i]] += tmp[i];
+                    }
+                );
+                return;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                dst[indices[i]] += static_cast<T>(src[i]);
+            }
+        }
+    } // namespace detail
+
     template<typename T, typename IndexT>
     KEISAN_HOST_DEVICE inline void scatter_add(
         T* dst, const T* src, const IndexT* indices, std::size_t count,
@@ -592,21 +658,10 @@ namespace keisan {
             const std::size_t idx = static_cast<std::size_t>(indices[i]);
             if (idx > max_idx) max_idx = idx;
         }
-        if (detail::memory_ranges_overlap(dst, (max_idx + 1) * sizeof(T), src, count * sizeof(T))) {
-            detail::with_overlap_scratch<T, 1024>(
-                count, scratch, "scatter_add",
-                [&](T* tmp) {
-                    for (std::size_t i = 0; i < count; ++i) tmp[i] = src[i];
-                },
-                [&](const T* tmp) {
-                    for (std::size_t i = 0; i < count; ++i) dst[indices[i]] += tmp[i];
-                }
-            );
-            return;
-        }
-        for (std::size_t i = 0; i < count; ++i) {
-            dst[indices[i]] += src[i];
-        }
+        const std::size_t dst_bytes = (max_idx + 1) * sizeof(T);
+        const bool src_overlaps = detail::memory_ranges_overlap(dst, dst_bytes, src, count * sizeof(T));
+        const bool idx_overlaps = detail::memory_ranges_overlap(dst, dst_bytes, indices, count * sizeof(IndexT));
+        detail::scatter_add_impl(dst, src, indices, count, src_overlaps, idx_overlaps, scratch);
     }
 
     template<typename T, std::size_t DstExt, typename SrcT, std::size_t SrcExt, typename IndexT, std::size_t IdxExt>
@@ -618,21 +673,10 @@ namespace keisan {
         KEISAN_CHECK_SIZE_EQ(indices.size(), src.size(), "keisan: size mismatch in scatter_add");
         const std::size_t count = src.size();
         if (count == 0) return;
-        if (detail::memory_ranges_overlap(dst.data(), dst.size() * sizeof(T), src.data(), count * sizeof(SrcT))) {
-            detail::with_overlap_scratch<T, 1024>(
-                count, scratch, "scatter_add",
-                [&](T* tmp) {
-                    for (std::size_t i = 0; i < count; ++i) tmp[i] = static_cast<T>(src[i]);
-                },
-                [&](const T* tmp) {
-                    for (std::size_t i = 0; i < count; ++i) dst[indices[i]] += tmp[i];
-                }
-            );
-            return;
-        }
-        for (std::size_t i = 0; i < count; ++i) {
-            dst[indices[i]] += static_cast<T>(src[i]);
-        }
+        const std::size_t dst_bytes = dst.size() * sizeof(T);
+        const bool src_overlaps = detail::memory_ranges_overlap(dst.data(), dst_bytes, src.data(), count * sizeof(SrcT));
+        const bool idx_overlaps = detail::memory_ranges_overlap(dst.data(), dst_bytes, indices.data(), count * sizeof(IndexT));
+        detail::scatter_add_impl(dst.data(), src.data(), indices.data(), count, src_overlaps, idx_overlaps, scratch);
     }
 
     // ============================================================================
@@ -672,8 +716,15 @@ namespace keisan {
         constexpr SoaBatchView(std::span<T> buffer, std::size_t batch_size)
             : data_(buffer.data()), batch_size_(batch_size), stride_(batch_size) {
 #if !defined(KEISAN_NO_CHECKS)
-            if (batch_size > 0 && Components > 0 && buffer.size() < Components * batch_size) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaBatchView buffer smaller than Components * batch_size");
+            if (batch_size > 0 && Components > 0) {
+                if (batch_size > std::numeric_limits<std::size_t>::max() / Components) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaBatchView batch_size overflow");
+                    return;
+                }
+                if (buffer.size() < Components * batch_size) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaBatchView buffer smaller than Components * batch_size");
+                    return;
+                }
             }
 #endif
         }
@@ -722,14 +773,36 @@ namespace keisan {
             return pivot_components * batch_size;
         }
 
-        [[nodiscard]] static constexpr std::size_t required_bytes(std::size_t batch_size) noexcept {
-            const std::size_t lu_bytes = required_lu_elements(batch_size) * sizeof(T);
+        [[nodiscard]] static constexpr std::size_t required_bytes(std::size_t batch_size) {
+            if (batch_size > std::numeric_limits<std::size_t>::max() / lu_components) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaLuWorkspace required_bytes LU element count overflow");
+            }
+            const std::size_t lu_elems = lu_components * batch_size;
+            if (lu_elems > std::numeric_limits<std::size_t>::max() / sizeof(T)) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaLuWorkspace required_bytes LU byte size overflow");
+            }
+            const std::size_t lu_bytes = lu_elems * sizeof(T);
             if constexpr (pivot_components == 0) {
                 return lu_bytes;
             } else {
                 constexpr std::size_t piv_align = alignof(PivotIndexT);
-                const std::size_t piv_offset = (lu_bytes + piv_align - 1) & ~(piv_align - 1);
-                return piv_offset + required_pivot_elements(batch_size) * sizeof(PivotIndexT);
+                constexpr std::size_t worst_pad = (piv_align > alignof(T)) ? (piv_align - alignof(T)) : 0;
+                if (lu_bytes > std::numeric_limits<std::size_t>::max() - worst_pad) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaLuWorkspace required_bytes alignment padding overflow");
+                }
+                const std::size_t piv_offset_bound = lu_bytes + worst_pad;
+                if (batch_size > std::numeric_limits<std::size_t>::max() / pivot_components) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaLuWorkspace required_bytes pivot element count overflow");
+                }
+                const std::size_t piv_elems = pivot_components * batch_size;
+                if (piv_elems > std::numeric_limits<std::size_t>::max() / sizeof(PivotIndexT)) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaLuWorkspace required_bytes pivot byte size overflow");
+                }
+                const std::size_t piv_bytes = piv_elems * sizeof(PivotIndexT);
+                if (piv_offset_bound > std::numeric_limits<std::size_t>::max() - piv_bytes) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: SoaLuWorkspace required_bytes total byte size overflow");
+                }
+                return piv_offset_bound + piv_bytes;
             }
         }
 
@@ -792,9 +865,11 @@ namespace keisan {
             T* lu_ptr = reinterpret_cast<T*>(arena.data());
             PivotIndexT* piv_ptr = nullptr;
             if constexpr (pivot_components > 0) {
+                const std::uintptr_t base_addr = reinterpret_cast<std::uintptr_t>(arena.data());
                 const std::size_t lu_bytes = required_lu_elements(batch_size) * sizeof(T);
                 constexpr std::size_t piv_align = alignof(PivotIndexT);
-                const std::size_t piv_offset = (lu_bytes + piv_align - 1) & ~(piv_align - 1);
+                const std::uintptr_t piv_addr = (base_addr + lu_bytes + piv_align - 1) & ~(piv_align - 1);
+                const std::size_t piv_offset = static_cast<std::size_t>(piv_addr - base_addr);
                 piv_ptr = reinterpret_cast<PivotIndexT*>(arena.data() + piv_offset);
             }
             lu_factors_ = SoaBatchView<T, lu_components>(lu_ptr, batch_size);
@@ -1784,105 +1859,142 @@ namespace keisan {
     // AoS <-> SoA Transpositions
     // ============================================================================
 
+    namespace detail {
+        template<typename T>
+        KEISAN_HOST_DEVICE inline void transpose_aos_to_soa_noalias(
+            const T* src_aos,
+            T* dst_soa,
+            std::size_t num_tuples,
+            std::size_t tuple_size
+        ) {
+            if (tuple_size == 1) {
+                for (std::size_t i = 0; i < num_tuples; ++i) {
+                    dst_soa[i] = src_aos[i];
+                }
+                return;
+            }
+#if defined(KEISAN_HAS_NEON)
+            if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
+                constexpr std::size_t W = simd::SimdVec<T>::width;
+                if (tuple_size == 2) {
+                    std::size_t i = 0;
+                    for (; i + W <= num_tuples; i += W) {
+                        if constexpr (std::is_same_v<T, float>) {
+                            const float32x4x2_t v = vld2q_f32(src_aos + i * 2);
+                            vst1q_f32(dst_soa + i, v.val[0]);
+                            vst1q_f32(dst_soa + num_tuples + i, v.val[1]);
+                        } else {
+                            const float64x2x2_t v = vld2q_f64(src_aos + i * 2);
+                            vst1q_f64(dst_soa + i, v.val[0]);
+                            vst1q_f64(dst_soa + num_tuples + i, v.val[1]);
+                        }
+                    }
+                    for (; i < num_tuples; ++i) {
+                        dst_soa[i] = src_aos[i * 2 + 0];
+                        dst_soa[num_tuples + i] = src_aos[i * 2 + 1];
+                    }
+                    return;
+                }
+                if (tuple_size == 3) {
+                    std::size_t i = 0;
+                    for (; i + W <= num_tuples; i += W) {
+                        if constexpr (std::is_same_v<T, float>) {
+                            const float32x4x3_t v = vld3q_f32(src_aos + i * 3);
+                            vst1q_f32(dst_soa + 0 * num_tuples + i, v.val[0]);
+                            vst1q_f32(dst_soa + 1 * num_tuples + i, v.val[1]);
+                            vst1q_f32(dst_soa + 2 * num_tuples + i, v.val[2]);
+                        } else {
+                            const float64x2x3_t v = vld3q_f64(src_aos + i * 3);
+                            vst1q_f64(dst_soa + 0 * num_tuples + i, v.val[0]);
+                            vst1q_f64(dst_soa + 1 * num_tuples + i, v.val[1]);
+                            vst1q_f64(dst_soa + 2 * num_tuples + i, v.val[2]);
+                        }
+                    }
+                    for (; i < num_tuples; ++i) {
+                        dst_soa[0 * num_tuples + i] = src_aos[i * 3 + 0];
+                        dst_soa[1 * num_tuples + i] = src_aos[i * 3 + 1];
+                        dst_soa[2 * num_tuples + i] = src_aos[i * 3 + 2];
+                    }
+                    return;
+                }
+                if (tuple_size == 4) {
+                    std::size_t i = 0;
+                    for (; i + W <= num_tuples; i += W) {
+                        if constexpr (std::is_same_v<T, float>) {
+                            const float32x4x4_t v = vld4q_f32(src_aos + i * 4);
+                            vst1q_f32(dst_soa + 0 * num_tuples + i, v.val[0]);
+                            vst1q_f32(dst_soa + 1 * num_tuples + i, v.val[1]);
+                            vst1q_f32(dst_soa + 2 * num_tuples + i, v.val[2]);
+                            vst1q_f32(dst_soa + 3 * num_tuples + i, v.val[3]);
+                        } else {
+                            const float64x2x4_t v = vld4q_f64(src_aos + i * 4);
+                            vst1q_f64(dst_soa + 0 * num_tuples + i, v.val[0]);
+                            vst1q_f64(dst_soa + 1 * num_tuples + i, v.val[1]);
+                            vst1q_f64(dst_soa + 2 * num_tuples + i, v.val[2]);
+                            vst1q_f64(dst_soa + 3 * num_tuples + i, v.val[3]);
+                        }
+                    }
+                    for (; i < num_tuples; ++i) {
+                        dst_soa[0 * num_tuples + i] = src_aos[i * 4 + 0];
+                        dst_soa[1 * num_tuples + i] = src_aos[i * 4 + 1];
+                        dst_soa[2 * num_tuples + i] = src_aos[i * 4 + 2];
+                        dst_soa[3 * num_tuples + i] = src_aos[i * 4 + 3];
+                    }
+                    return;
+                }
+            }
+#endif
+            constexpr std::size_t BI = 64;
+            constexpr std::size_t BV = 8;
+            for (std::size_t i0 = 0; i0 < num_tuples; i0 += BI) {
+                const std::size_t i1 = (i0 + BI < num_tuples) ? (i0 + BI) : num_tuples;
+                for (std::size_t v0 = 0; v0 < tuple_size; v0 += BV) {
+                    const std::size_t v1 = (v0 + BV < tuple_size) ? (v0 + BV) : tuple_size;
+                    for (std::size_t i = i0; i < i1; ++i) {
+                        const T* src_row = src_aos + i * tuple_size;
+                        for (std::size_t v = v0; v < v1; ++v) {
+                            dst_soa[v * num_tuples + i] = src_row[v];
+                        }
+                    }
+                }
+            }
+        }
+    } // namespace detail
+
     template<typename T>
     KEISAN_HOST_DEVICE inline void transpose_aos_to_soa(
         const T* src_aos,
         T* dst_soa,
         std::size_t num_tuples,
-        std::size_t tuple_size
+        std::size_t tuple_size,
+        std::span<T> scratch = {}
     ) {
         if (num_tuples == 0 || tuple_size == 0) return;
-        if (tuple_size == 1) {
-            for (std::size_t i = 0; i < num_tuples; ++i) {
-                dst_soa[i] = src_aos[i];
-            }
+        if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_aos_to_soa dimensions overflow");
             return;
         }
-#if defined(KEISAN_HAS_NEON)
-        if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-            constexpr std::size_t W = simd::SimdVec<T>::width;
-            if (tuple_size == 2) {
-                std::size_t i = 0;
-                for (; i + W <= num_tuples; i += W) {
-                    if constexpr (std::is_same_v<T, float>) {
-                        const float32x4x2_t v = vld2q_f32(src_aos + i * 2);
-                        vst1q_f32(dst_soa + i, v.val[0]);
-                        vst1q_f32(dst_soa + num_tuples + i, v.val[1]);
-                    } else {
-                        const float64x2x2_t v = vld2q_f64(src_aos + i * 2);
-                        vst1q_f64(dst_soa + i, v.val[0]);
-                        vst1q_f64(dst_soa + num_tuples + i, v.val[1]);
-                    }
-                }
-                for (; i < num_tuples; ++i) {
-                    dst_soa[i] = src_aos[i * 2 + 0];
-                    dst_soa[num_tuples + i] = src_aos[i * 2 + 1];
-                }
-                return;
-            }
-            if (tuple_size == 3) {
-                std::size_t i = 0;
-                for (; i + W <= num_tuples; i += W) {
-                    if constexpr (std::is_same_v<T, float>) {
-                        const float32x4x3_t v = vld3q_f32(src_aos + i * 3);
-                        vst1q_f32(dst_soa + 0 * num_tuples + i, v.val[0]);
-                        vst1q_f32(dst_soa + 1 * num_tuples + i, v.val[1]);
-                        vst1q_f32(dst_soa + 2 * num_tuples + i, v.val[2]);
-                    } else {
-                        const float64x2x3_t v = vld3q_f64(src_aos + i * 3);
-                        vst1q_f64(dst_soa + 0 * num_tuples + i, v.val[0]);
-                        vst1q_f64(dst_soa + 1 * num_tuples + i, v.val[1]);
-                        vst1q_f64(dst_soa + 2 * num_tuples + i, v.val[2]);
-                    }
-                }
-                for (; i < num_tuples; ++i) {
-                    dst_soa[0 * num_tuples + i] = src_aos[i * 3 + 0];
-                    dst_soa[1 * num_tuples + i] = src_aos[i * 3 + 1];
-                    dst_soa[2 * num_tuples + i] = src_aos[i * 3 + 2];
-                }
-                return;
-            }
-            if (tuple_size == 4) {
-                std::size_t i = 0;
-                for (; i + W <= num_tuples; i += W) {
-                    if constexpr (std::is_same_v<T, float>) {
-                        const float32x4x4_t v = vld4q_f32(src_aos + i * 4);
-                        vst1q_f32(dst_soa + 0 * num_tuples + i, v.val[0]);
-                        vst1q_f32(dst_soa + 1 * num_tuples + i, v.val[1]);
-                        vst1q_f32(dst_soa + 2 * num_tuples + i, v.val[2]);
-                        vst1q_f32(dst_soa + 3 * num_tuples + i, v.val[3]);
-                    } else {
-                        const float64x2x4_t v = vld4q_f64(src_aos + i * 4);
-                        vst1q_f64(dst_soa + 0 * num_tuples + i, v.val[0]);
-                        vst1q_f64(dst_soa + 1 * num_tuples + i, v.val[1]);
-                        vst1q_f64(dst_soa + 2 * num_tuples + i, v.val[2]);
-                        vst1q_f64(dst_soa + 3 * num_tuples + i, v.val[3]);
-                    }
-                }
-                for (; i < num_tuples; ++i) {
-                    dst_soa[0 * num_tuples + i] = src_aos[i * 4 + 0];
-                    dst_soa[1 * num_tuples + i] = src_aos[i * 4 + 1];
-                    dst_soa[2 * num_tuples + i] = src_aos[i * 4 + 2];
-                    dst_soa[3 * num_tuples + i] = src_aos[i * 4 + 3];
-                }
-                return;
-            }
+        const std::size_t total = num_tuples * tuple_size;
+        if (total > std::numeric_limits<std::size_t>::max() / sizeof(T)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_aos_to_soa byte size overflow");
+            return;
         }
-#endif
-        constexpr std::size_t BI = 64;
-        constexpr std::size_t BV = 8;
-        for (std::size_t i0 = 0; i0 < num_tuples; i0 += BI) {
-            const std::size_t i1 = (i0 + BI < num_tuples) ? (i0 + BI) : num_tuples;
-            for (std::size_t v0 = 0; v0 < tuple_size; v0 += BV) {
-                const std::size_t v1 = (v0 + BV < tuple_size) ? (v0 + BV) : tuple_size;
-                for (std::size_t i = i0; i < i1; ++i) {
-                    const T* src_row = src_aos + i * tuple_size;
-                    for (std::size_t v = v0; v < v1; ++v) {
-                        dst_soa[v * num_tuples + i] = src_row[v];
+        if (detail::memory_ranges_overlap(src_aos, total * sizeof(T), dst_soa, total * sizeof(T))) {
+            detail::with_overlap_scratch<T, 1024>(
+                total, scratch,
+                "keisan: transpose_aos_to_soa aliasing scratch/buffer error",
+                [&](T* buf) {
+                    detail::transpose_aos_to_soa_noalias(src_aos, buf, num_tuples, tuple_size);
+                },
+                [&](const T* buf) {
+                    for (std::size_t i = 0; i < total; ++i) {
+                        dst_soa[i] = buf[i];
                     }
                 }
-            }
+            );
+            return;
         }
+        detail::transpose_aos_to_soa_noalias(src_aos, dst_soa, num_tuples, tuple_size);
     }
 
     template<typename SrcT, typename DstT, std::size_t SrcExt, std::size_t DstExt>
@@ -1891,15 +2003,41 @@ namespace keisan {
         std::span<SrcT, SrcExt> src_aos,
         std::span<DstT, DstExt> dst_soa,
         std::size_t num_tuples,
-        std::size_t tuple_size
+        std::size_t tuple_size,
+        std::span<DstT> scratch = {}
     ) {
-        if (src_aos.size() < num_tuples * tuple_size || dst_soa.size() < num_tuples * tuple_size) [[unlikely]] {
+        if (num_tuples == 0 || tuple_size == 0) return;
+        if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_aos_to_soa dimensions overflow");
+            return;
+        }
+        const std::size_t total = num_tuples * tuple_size;
+        if (src_aos.size() < total || dst_soa.size() < total) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: transpose_aos_to_soa span size too small");
             return;
         }
         if constexpr (std::is_same_v<std::remove_const_t<SrcT>, DstT>) {
-            transpose_aos_to_soa<DstT>(src_aos.data(), dst_soa.data(), num_tuples, tuple_size);
+            transpose_aos_to_soa<DstT>(src_aos.data(), dst_soa.data(), num_tuples, tuple_size, scratch);
         } else {
+            if (detail::memory_ranges_overlap(src_aos.data(), total * sizeof(SrcT), dst_soa.data(), total * sizeof(DstT))) {
+                detail::with_overlap_scratch<DstT, 1024>(
+                    total, scratch,
+                    "keisan: transpose_aos_to_soa aliasing scratch/buffer error",
+                    [&](DstT* buf) {
+                        for (std::size_t i = 0; i < num_tuples; ++i) {
+                            for (std::size_t v = 0; v < tuple_size; ++v) {
+                                buf[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
+                            }
+                        }
+                    },
+                    [&](const DstT* buf) {
+                        for (std::size_t i = 0; i < total; ++i) {
+                            dst_soa[i] = buf[i];
+                        }
+                    }
+                );
+                return;
+            }
             for (std::size_t i = 0; i < num_tuples; ++i) {
                 for (std::size_t v = 0; v < tuple_size; ++v) {
                     dst_soa[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
@@ -1908,111 +2046,148 @@ namespace keisan {
         }
     }
 
+    namespace detail {
+        template<typename T>
+        KEISAN_HOST_DEVICE inline void transpose_soa_to_aos_noalias(
+            const T* src_soa,
+            T* dst_aos,
+            std::size_t num_tuples,
+            std::size_t tuple_size
+        ) {
+            if (tuple_size == 1) {
+                for (std::size_t i = 0; i < num_tuples; ++i) {
+                    dst_aos[i] = src_soa[i];
+                }
+                return;
+            }
+#if defined(KEISAN_HAS_NEON)
+            if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
+                constexpr std::size_t W = simd::SimdVec<T>::width;
+                if (tuple_size == 2) {
+                    std::size_t i = 0;
+                    for (; i + W <= num_tuples; i += W) {
+                        if constexpr (std::is_same_v<T, float>) {
+                            float32x4x2_t v;
+                            v.val[0] = vld1q_f32(src_soa + i);
+                            v.val[1] = vld1q_f32(src_soa + num_tuples + i);
+                            vst2q_f32(dst_aos + i * 2, v);
+                        } else {
+                            float64x2x2_t v;
+                            v.val[0] = vld1q_f64(src_soa + i);
+                            v.val[1] = vld1q_f64(src_soa + num_tuples + i);
+                            vst2q_f64(dst_aos + i * 2, v);
+                        }
+                    }
+                    for (; i < num_tuples; ++i) {
+                        dst_aos[i * 2 + 0] = src_soa[i];
+                        dst_aos[i * 2 + 1] = src_soa[num_tuples + i];
+                    }
+                    return;
+                }
+                if (tuple_size == 3) {
+                    std::size_t i = 0;
+                    for (; i + W <= num_tuples; i += W) {
+                        if constexpr (std::is_same_v<T, float>) {
+                            float32x4x3_t v;
+                            v.val[0] = vld1q_f32(src_soa + 0 * num_tuples + i);
+                            v.val[1] = vld1q_f32(src_soa + 1 * num_tuples + i);
+                            v.val[2] = vld1q_f32(src_soa + 2 * num_tuples + i);
+                            vst3q_f32(dst_aos + i * 3, v);
+                        } else {
+                            float64x2x3_t v;
+                            v.val[0] = vld1q_f64(src_soa + 0 * num_tuples + i);
+                            v.val[1] = vld1q_f64(src_soa + 1 * num_tuples + i);
+                            v.val[2] = vld1q_f64(src_soa + 2 * num_tuples + i);
+                            vst3q_f64(dst_aos + i * 3, v);
+                        }
+                    }
+                    for (; i < num_tuples; ++i) {
+                        dst_aos[i * 3 + 0] = src_soa[0 * num_tuples + i];
+                        dst_aos[i * 3 + 1] = src_soa[1 * num_tuples + i];
+                        dst_aos[i * 3 + 2] = src_soa[2 * num_tuples + i];
+                    }
+                    return;
+                }
+                if (tuple_size == 4) {
+                    std::size_t i = 0;
+                    for (; i + W <= num_tuples; i += W) {
+                        if constexpr (std::is_same_v<T, float>) {
+                            float32x4x4_t v;
+                            v.val[0] = vld1q_f32(src_soa + 0 * num_tuples + i);
+                            v.val[1] = vld1q_f32(src_soa + 1 * num_tuples + i);
+                            v.val[2] = vld1q_f32(src_soa + 2 * num_tuples + i);
+                            v.val[3] = vld1q_f32(src_soa + 3 * num_tuples + i);
+                            vst4q_f32(dst_aos + i * 4, v);
+                        } else {
+                            float64x2x4_t v;
+                            v.val[0] = vld1q_f64(src_soa + 0 * num_tuples + i);
+                            v.val[1] = vld1q_f64(src_soa + 1 * num_tuples + i);
+                            v.val[2] = vld1q_f64(src_soa + 2 * num_tuples + i);
+                            v.val[3] = vld1q_f64(src_soa + 3 * num_tuples + i);
+                            vst4q_f64(dst_aos + i * 4, v);
+                        }
+                    }
+                    for (; i < num_tuples; ++i) {
+                        dst_aos[i * 4 + 0] = src_soa[0 * num_tuples + i];
+                        dst_aos[i * 4 + 1] = src_soa[1 * num_tuples + i];
+                        dst_aos[i * 4 + 2] = src_soa[2 * num_tuples + i];
+                        dst_aos[i * 4 + 3] = src_soa[3 * num_tuples + i];
+                    }
+                    return;
+                }
+            }
+#endif
+            constexpr std::size_t BI = 64;
+            constexpr std::size_t BV = 8;
+            for (std::size_t i0 = 0; i0 < num_tuples; i0 += BI) {
+                const std::size_t i1 = (i0 + BI < num_tuples) ? (i0 + BI) : num_tuples;
+                for (std::size_t v0 = 0; v0 < tuple_size; v0 += BV) {
+                    const std::size_t v1 = (v0 + BV < tuple_size) ? (v0 + BV) : tuple_size;
+                    for (std::size_t i = i0; i < i1; ++i) {
+                        T* dst_row = dst_aos + i * tuple_size;
+                        for (std::size_t v = v0; v < v1; ++v) {
+                            dst_row[v] = src_soa[v * num_tuples + i];
+                        }
+                    }
+                }
+            }
+        }
+    } // namespace detail
+
     template<typename T>
     KEISAN_HOST_DEVICE inline void transpose_soa_to_aos(
         const T* src_soa,
         T* dst_aos,
         std::size_t num_tuples,
-        std::size_t tuple_size
+        std::size_t tuple_size,
+        std::span<T> scratch = {}
     ) {
         if (num_tuples == 0 || tuple_size == 0) return;
-        if (tuple_size == 1) {
-            for (std::size_t i = 0; i < num_tuples; ++i) {
-                dst_aos[i] = src_soa[i];
-            }
+        if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_soa_to_aos dimensions overflow");
             return;
         }
-#if defined(KEISAN_HAS_NEON)
-        if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-            constexpr std::size_t W = simd::SimdVec<T>::width;
-            if (tuple_size == 2) {
-                std::size_t i = 0;
-                for (; i + W <= num_tuples; i += W) {
-                    if constexpr (std::is_same_v<T, float>) {
-                        float32x4x2_t v;
-                        v.val[0] = vld1q_f32(src_soa + i);
-                        v.val[1] = vld1q_f32(src_soa + num_tuples + i);
-                        vst2q_f32(dst_aos + i * 2, v);
-                    } else {
-                        float64x2x2_t v;
-                        v.val[0] = vld1q_f64(src_soa + i);
-                        v.val[1] = vld1q_f64(src_soa + num_tuples + i);
-                        vst2q_f64(dst_aos + i * 2, v);
-                    }
-                }
-                for (; i < num_tuples; ++i) {
-                    dst_aos[i * 2 + 0] = src_soa[i];
-                    dst_aos[i * 2 + 1] = src_soa[num_tuples + i];
-                }
-                return;
-            }
-            if (tuple_size == 3) {
-                std::size_t i = 0;
-                for (; i + W <= num_tuples; i += W) {
-                    if constexpr (std::is_same_v<T, float>) {
-                        float32x4x3_t v;
-                        v.val[0] = vld1q_f32(src_soa + 0 * num_tuples + i);
-                        v.val[1] = vld1q_f32(src_soa + 1 * num_tuples + i);
-                        v.val[2] = vld1q_f32(src_soa + 2 * num_tuples + i);
-                        vst3q_f32(dst_aos + i * 3, v);
-                    } else {
-                        float64x2x3_t v;
-                        v.val[0] = vld1q_f64(src_soa + 0 * num_tuples + i);
-                        v.val[1] = vld1q_f64(src_soa + 1 * num_tuples + i);
-                        v.val[2] = vld1q_f64(src_soa + 2 * num_tuples + i);
-                        vst3q_f64(dst_aos + i * 3, v);
-                    }
-                }
-                for (; i < num_tuples; ++i) {
-                    dst_aos[i * 3 + 0] = src_soa[0 * num_tuples + i];
-                    dst_aos[i * 3 + 1] = src_soa[1 * num_tuples + i];
-                    dst_aos[i * 3 + 2] = src_soa[2 * num_tuples + i];
-                }
-                return;
-            }
-            if (tuple_size == 4) {
-                std::size_t i = 0;
-                for (; i + W <= num_tuples; i += W) {
-                    if constexpr (std::is_same_v<T, float>) {
-                        float32x4x4_t v;
-                        v.val[0] = vld1q_f32(src_soa + 0 * num_tuples + i);
-                        v.val[1] = vld1q_f32(src_soa + 1 * num_tuples + i);
-                        v.val[2] = vld1q_f32(src_soa + 2 * num_tuples + i);
-                        v.val[3] = vld1q_f32(src_soa + 3 * num_tuples + i);
-                        vst4q_f32(dst_aos + i * 4, v);
-                    } else {
-                        float64x2x4_t v;
-                        v.val[0] = vld1q_f64(src_soa + 0 * num_tuples + i);
-                        v.val[1] = vld1q_f64(src_soa + 1 * num_tuples + i);
-                        v.val[2] = vld1q_f64(src_soa + 2 * num_tuples + i);
-                        v.val[3] = vld1q_f64(src_soa + 3 * num_tuples + i);
-                        vst4q_f64(dst_aos + i * 4, v);
-                    }
-                }
-                for (; i < num_tuples; ++i) {
-                    dst_aos[i * 4 + 0] = src_soa[0 * num_tuples + i];
-                    dst_aos[i * 4 + 1] = src_soa[1 * num_tuples + i];
-                    dst_aos[i * 4 + 2] = src_soa[2 * num_tuples + i];
-                    dst_aos[i * 4 + 3] = src_soa[3 * num_tuples + i];
-                }
-                return;
-            }
+        const std::size_t total = num_tuples * tuple_size;
+        if (total > std::numeric_limits<std::size_t>::max() / sizeof(T)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_soa_to_aos byte size overflow");
+            return;
         }
-#endif
-        constexpr std::size_t BI = 64;
-        constexpr std::size_t BV = 8;
-        for (std::size_t i0 = 0; i0 < num_tuples; i0 += BI) {
-            const std::size_t i1 = (i0 + BI < num_tuples) ? (i0 + BI) : num_tuples;
-            for (std::size_t v0 = 0; v0 < tuple_size; v0 += BV) {
-                const std::size_t v1 = (v0 + BV < tuple_size) ? (v0 + BV) : tuple_size;
-                for (std::size_t i = i0; i < i1; ++i) {
-                    T* dst_row = dst_aos + i * tuple_size;
-                    for (std::size_t v = v0; v < v1; ++v) {
-                        dst_row[v] = src_soa[v * num_tuples + i];
+        if (detail::memory_ranges_overlap(src_soa, total * sizeof(T), dst_aos, total * sizeof(T))) {
+            detail::with_overlap_scratch<T, 1024>(
+                total, scratch,
+                "keisan: transpose_soa_to_aos aliasing scratch/buffer error",
+                [&](T* buf) {
+                    detail::transpose_soa_to_aos_noalias(src_soa, buf, num_tuples, tuple_size);
+                },
+                [&](const T* buf) {
+                    for (std::size_t i = 0; i < total; ++i) {
+                        dst_aos[i] = buf[i];
                     }
                 }
-            }
+            );
+            return;
         }
+        detail::transpose_soa_to_aos_noalias(src_soa, dst_aos, num_tuples, tuple_size);
     }
 
     template<typename SrcT, typename DstT, std::size_t SrcExt, std::size_t DstExt>
@@ -2021,15 +2196,41 @@ namespace keisan {
         std::span<SrcT, SrcExt> src_soa,
         std::span<DstT, DstExt> dst_aos,
         std::size_t num_tuples,
-        std::size_t tuple_size
+        std::size_t tuple_size,
+        std::span<DstT> scratch = {}
     ) {
-        if (src_soa.size() < num_tuples * tuple_size || dst_aos.size() < num_tuples * tuple_size) [[unlikely]] {
+        if (num_tuples == 0 || tuple_size == 0) return;
+        if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_soa_to_aos dimensions overflow");
+            return;
+        }
+        const std::size_t total = num_tuples * tuple_size;
+        if (src_soa.size() < total || dst_aos.size() < total) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: transpose_soa_to_aos span size too small");
             return;
         }
         if constexpr (std::is_same_v<std::remove_const_t<SrcT>, DstT>) {
-            transpose_soa_to_aos<DstT>(src_soa.data(), dst_aos.data(), num_tuples, tuple_size);
+            transpose_soa_to_aos<DstT>(src_soa.data(), dst_aos.data(), num_tuples, tuple_size, scratch);
         } else {
+            if (detail::memory_ranges_overlap(src_soa.data(), total * sizeof(SrcT), dst_aos.data(), total * sizeof(DstT))) {
+                detail::with_overlap_scratch<DstT, 1024>(
+                    total, scratch,
+                    "keisan: transpose_soa_to_aos aliasing scratch/buffer error",
+                    [&](DstT* buf) {
+                        for (std::size_t i = 0; i < num_tuples; ++i) {
+                            for (std::size_t v = 0; v < tuple_size; ++v) {
+                                buf[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
+                            }
+                        }
+                    },
+                    [&](const DstT* buf) {
+                        for (std::size_t i = 0; i < total; ++i) {
+                            dst_aos[i] = buf[i];
+                        }
+                    }
+                );
+                return;
+            }
             for (std::size_t i = 0; i < num_tuples; ++i) {
                 for (std::size_t v = 0; v < tuple_size; ++v) {
                     dst_aos[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
@@ -2467,6 +2668,7 @@ namespace keisan {
             constexpr std::size_t STACK_TOTAL_CAP = 1024;
             if (!op_aliased &&
                 static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
+                sizeof(OutT) <= sizeof(InT) &&
                 in_elem == out_elem && out_elem <= STACK_TOTAL_CAP) {
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
                 #pragma omp parallel for schedule(static) if(batch_size >= 64 && total_out >= 4096)
@@ -2599,10 +2801,39 @@ namespace keisan {
         WorkspaceArena& arena
     ) {
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
-        const std::size_t elem = dim_x * dim_y * dim_z;
+        constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+        const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
+        std::size_t elem = 0;
+        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, elem) ||
+            dim > std::numeric_limits<std::size_t>::max() / dim) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched dimensions overflow");
+            return;
+        }
+        if (batch_size > std::numeric_limits<std::size_t>::max() / elem) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched batch size overflow");
+            return;
+        }
         const std::size_t total_out = batch_size * elem;
-        auto scratch = arena.allocate<OutT>(total_out);
-        contract_axis_batched<AxisDir, AxisDim>(op_matrix, in_tensor, out_tensor, dim_x, dim_y, dim_z, batch_size, scratch);
+        const std::size_t op_elems = dim * dim;
+        if (total_out > std::numeric_limits<std::size_t>::max() / sizeof(InT) ||
+            total_out > std::numeric_limits<std::size_t>::max() / sizeof(OutT) ||
+            op_elems > std::numeric_limits<std::size_t>::max() / sizeof(MatT)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched byte size overflow");
+            return;
+        }
+        const bool op_aliased = detail::memory_ranges_overlap(op_matrix, op_elems * sizeof(MatT), out_tensor, total_out * sizeof(OutT));
+        const bool aliased = detail::memory_ranges_overlap(in_tensor, total_out * sizeof(InT), out_tensor, total_out * sizeof(OutT)) || op_aliased;
+        constexpr std::size_t STACK_TOTAL_CAP = 1024;
+        const bool in_place_stack = !op_aliased &&
+            static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
+            sizeof(OutT) <= sizeof(InT) && elem <= STACK_TOTAL_CAP;
+        if (aliased && !in_place_stack && total_out > STACK_TOTAL_CAP) {
+            auto scope = arena.scope();
+            auto scratch = arena.allocate<OutT>(total_out);
+            contract_axis_batched<AxisDir, AxisDim>(op_matrix, in_tensor, out_tensor, dim_x, dim_y, dim_z, batch_size, scratch);
+            return;
+        }
+        contract_axis_batched<AxisDir, AxisDim>(op_matrix, in_tensor, out_tensor, dim_x, dim_y, dim_z, batch_size, std::span<OutT>{});
     }
 
     template<auto AxisDir, std::size_t AxisDim = 0, typename MatT, typename InT, typename OutT,
