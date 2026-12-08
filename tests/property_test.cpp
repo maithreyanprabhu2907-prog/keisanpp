@@ -6,11 +6,18 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <span>
+#include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -18,6 +25,8 @@ namespace {
 
 constexpr std::uint64_t kMasterSeed = 0x5EED1234CAFEBEEFULL;
 constexpr std::array<std::size_t, 8> kPrimeOddLengths = {0, 1, 3, 7, 13, 31, 127, 1021};
+constexpr std::array<std::size_t, 8> kUniversalLengths = {1, 3, 7, 13, 31, 63, 127, 257};
+constexpr std::array<std::size_t, 3> kNonUnitStrides = {2, 3, 5};
 
 template<typename T>
 bool approx_or_special_eq(T actual, T expected, T rel_tol, T abs_tol) {
@@ -37,6 +46,198 @@ bool approx_or_special_eq(T actual, T expected, T rel_tol, T abs_tol) {
     const T scale = std::max(std::abs(actual), std::abs(expected));
     return diff <= abs_tol + rel_tol * scale;
 }
+
+template<typename T>
+std::uint64_t encode_fp_bits(T val) noexcept {
+    if constexpr (std::is_same_v<T, float>) {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &val, sizeof(bits));
+        return static_cast<std::uint64_t>(bits);
+    } else {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &val, sizeof(bits));
+        return bits;
+    }
+}
+
+template<typename T>
+T decode_fp_bits(std::uint64_t raw) noexcept {
+    if constexpr (std::is_same_v<T, float>) {
+        const std::uint32_t bits = static_cast<std::uint32_t>(raw);
+        float val = 0.0f;
+        std::memcpy(&val, &bits, sizeof(val));
+        return val;
+    } else {
+        double val = 0.0;
+        std::memcpy(&val, &raw, sizeof(val));
+        return val;
+    }
+}
+
+struct OracleManager {
+    enum class Mode { None, Dump, Compare };
+
+    struct Record {
+        std::string tag;
+        bool is_double = false;
+        double rel_tol = 0.0;
+        double abs_tol = 0.0;
+        std::vector<std::uint64_t> bits;
+    };
+
+    Mode mode = Mode::None;
+    std::string path;
+    std::uint64_t seed = kMasterSeed;
+    std::vector<Record> records;
+    std::size_t cursor = 0;
+
+    static bool parse_u64(const char* s, std::uint64_t& out) noexcept {
+        if (!s || *s == '\0') return false;
+        char* end = nullptr;
+        const unsigned long long val = std::strtoull(s, &end, 0);
+        if (end == s || *end != '\0') return false;
+        out = static_cast<std::uint64_t>(val);
+        return true;
+    }
+
+    void load_for_compare() {
+        std::ifstream ifs(path);
+        if (!ifs.is_open()) {
+            std::cerr << "[FAIL] Cannot open oracle file for comparison: " << path << "\n";
+            std::abort();
+        }
+        std::string header;
+        if (!(ifs >> header) || header != "keisan_oracle_v1") {
+            std::cerr << "[FAIL] Invalid oracle header in: " << path << "\n";
+            std::abort();
+        }
+        std::string seed_kw;
+        std::uint64_t file_seed = 0;
+        if (!(ifs >> seed_kw >> std::hex >> file_seed >> std::dec) || seed_kw != "seed") {
+            std::cerr << "[FAIL] Invalid oracle seed line in: " << path << "\n";
+            std::abort();
+        }
+        if (file_seed != seed) {
+            std::cerr << "[FAIL] Oracle seed mismatch: file=0x" << std::hex << file_seed
+                      << " current=0x" << seed << std::dec << "\n";
+            std::abort();
+        }
+
+        std::string tag;
+        std::string type_ch;
+        while (ifs >> tag >> type_ch) {
+            Record rec;
+            rec.tag = tag;
+            if (type_ch == "f") {
+                rec.is_double = false;
+            } else if (type_ch == "d") {
+                rec.is_double = true;
+            } else {
+                std::cerr << "[FAIL] Invalid oracle record type '" << type_ch << "' for tag " << tag << "\n";
+                std::abort();
+            }
+            std::uint64_t rel_bits = 0, abs_bits = 0;
+            std::size_t count = 0;
+            if (!(ifs >> std::hex >> rel_bits >> abs_bits >> std::dec >> count)) {
+                std::cerr << "[FAIL] Malformed oracle metadata for tag " << tag << "\n";
+                std::abort();
+            }
+            rec.rel_tol = decode_fp_bits<double>(rel_bits);
+            rec.abs_tol = decode_fp_bits<double>(abs_bits);
+            rec.bits.resize(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (!(ifs >> std::hex >> rec.bits[i])) {
+                    std::cerr << "[FAIL] Truncated oracle data for tag " << tag << " at index " << i << "\n";
+                    std::abort();
+                }
+            }
+            ifs >> std::dec;
+            records.push_back(std::move(rec));
+        }
+    }
+
+    template<typename T>
+    void record(std::string_view tag, std::span<const T> values, T rel_tol, T abs_tol) {
+        if (mode == Mode::None) return;
+        constexpr bool kIsDouble = std::is_same_v<T, double>;
+        if (mode == Mode::Dump) {
+            Record rec;
+            rec.tag = std::string(tag);
+            rec.is_double = kIsDouble;
+            rec.rel_tol = static_cast<double>(rel_tol);
+            rec.abs_tol = static_cast<double>(abs_tol);
+            rec.bits.reserve(values.size());
+            for (const T& v : values) {
+                rec.bits.push_back(encode_fp_bits(v));
+            }
+            records.push_back(std::move(rec));
+            return;
+        }
+        // Mode::Compare
+        if (cursor >= records.size()) {
+            std::cerr << "[FAIL] Oracle compare ran past end of oracle file at tag '" << tag << "'\n";
+            std::abort();
+        }
+        const Record& exp = records[cursor++];
+        if (exp.tag != tag || exp.is_double != kIsDouble || exp.bits.size() != values.size()) {
+            std::cerr << "[FAIL] Oracle structure mismatch: expected (" << exp.tag
+                      << ", double=" << exp.is_double << ", n=" << exp.bits.size()
+                      << "), got (" << tag << ", double=" << kIsDouble << ", n=" << values.size() << ")\n";
+            std::abort();
+        }
+        const T use_rel = std::max(rel_tol, static_cast<T>(exp.rel_tol));
+        const T use_abs = std::max(abs_tol, static_cast<T>(exp.abs_tol));
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const T expected_val = decode_fp_bits<T>(exp.bits[i]);
+            if (!approx_or_special_eq(values[i], expected_val, use_rel, use_abs)) {
+                std::cerr << "[FAIL] Oracle differential mismatch at tag '" << tag
+                          << "' index " << i << ": actual=" << values[i]
+                          << " expected=" << expected_val
+                          << " (rel_tol=" << use_rel << ", abs_tol=" << use_abs << ")\n";
+                std::abort();
+            }
+        }
+    }
+
+    template<typename T>
+    void record_scalar(std::string_view tag, T val, T rel_tol, T abs_tol) {
+        const std::array<T, 1> arr = {val};
+        record<T>(tag, std::span<const T>(arr), rel_tol, abs_tol);
+    }
+
+    void finalize() const {
+        if (mode == Mode::Dump) {
+            std::ofstream ofs(path, std::ios::trunc);
+            if (!ofs.is_open()) {
+                std::cerr << "[FAIL] Cannot open oracle file for writing: " << path << "\n";
+                std::abort();
+            }
+            ofs << "keisan_oracle_v1\n";
+            ofs << "seed " << std::hex << seed << std::dec << "\n";
+            for (const auto& rec : records) {
+                ofs << rec.tag << " " << (rec.is_double ? 'd' : 'f') << " "
+                    << std::hex << encode_fp_bits(rec.rel_tol) << " "
+                    << encode_fp_bits(rec.abs_tol) << " "
+                    << std::dec << rec.bits.size();
+                for (std::uint64_t b : rec.bits) {
+                    ofs << " " << std::hex << b;
+                }
+                ofs << std::dec << "\n";
+            }
+            ofs.flush();
+            if (!ofs.good()) {
+                std::cerr << "[FAIL] Failed writing oracle file: " << path << "\n";
+                std::abort();
+            }
+        } else if (mode == Mode::Compare) {
+            if (cursor != records.size()) {
+                std::cerr << "[FAIL] Oracle file has " << (records.size() - cursor)
+                          << " unconsumed trailing records\n";
+                std::abort();
+            }
+        }
+    }
+};
 
 template<typename T>
 T random_finite(std::mt19937_64& rng, T lo = T{-10}, T hi = T{10}) {
@@ -93,7 +294,7 @@ inline std::size_t pick_injection_index(std::mt19937_64& rng, std::size_t n, int
 // 1. Vector Expressions & StridedSpan Properties
 // ============================================================================
 template<typename T>
-void test_vector_expressions(std::mt19937_64& rng) {
+void test_vector_expressions(std::mt19937_64& rng, OracleManager& oracle) {
     using namespace keisan;
     constexpr T rel_tol = std::is_same_v<T, float> ? T{1e-4f} : T{1e-11};
     constexpr T abs_tol = std::is_same_v<T, float> ? T{1e-6f} : T{1e-14};
@@ -147,6 +348,11 @@ void test_vector_expressions(std::mt19937_64& rng) {
                 TEST_ASSERT(approx_or_special_eq(out_stream[i], ref[i], rel_tol, abs_tol));
                 TEST_ASSERT(approx_or_special_eq(out_par[i], ref[i], rel_tol, abs_tol));
             }
+            if (trial == 0 && n > 0) {
+                oracle.record<T>("vec_expr_assign_" + std::to_string(n), std::span<const T>(out.data(), n), rel_tol, abs_tol);
+                oracle.record<T>("vec_expr_stream_" + std::to_string(n), std::span<const T>(out_stream.data(), n), rel_tol, abs_tol);
+                oracle.record<T>("vec_expr_par_" + std::to_string(n), std::span<const T>(out_par.data(), n), rel_tol, abs_tol);
+            }
 
             // Element-wise math & compound ops
             for (std::size_t i = 0; i < n; ++i) {
@@ -196,7 +402,7 @@ void test_vector_expressions(std::mt19937_64& rng) {
 // 2. Reductions (sum, dot, norm_*, reduce_min, reduce_max)
 // ============================================================================
 template<typename T>
-void test_reductions_nan_inf_denormal(std::mt19937_64& rng) {
+void test_reductions_nan_inf_denormal(std::mt19937_64& rng, OracleManager& oracle) {
     using namespace keisan;
     constexpr T rel_tol = std::is_same_v<T, float> ? T{1e-4f} : T{1e-11};
     constexpr T abs_tol = std::is_same_v<T, float> ? T{1e-6f} : T{1e-14};
@@ -259,6 +465,7 @@ void test_reductions_nan_inf_denormal(std::mt19937_64& rng) {
             ref_min = std::min(ref_min, x[i]);
             ref_max = std::max(ref_max, x[i]);
         }
+        std::array<T, 11> red_vals{};
         {
             ZeroMallocGuard guard("reduce_finite");
             std::span<const T> sx(x), sy(y);
@@ -287,7 +494,9 @@ void test_reductions_nan_inf_denormal(std::mt19937_64& rng) {
             TEST_ASSERT(linf <= l2_fast + abs_tol);
             TEST_ASSERT(l2_fast <= l1_fast + abs_tol);
             TEST_ASSERT(approx_or_special_eq(l2_fast, l2_repr, rel_tol, abs_tol));
+            red_vals = {s_fast, s_repr, d_fast, d_repr, l2_fast, l2_repr, l1_fast, l1_repr, linf, rmin, rmax};
         }
+        oracle.record<T>("reduce_finite_" + std::to_string(n), std::span<const T>(red_vals), rel_tol, abs_tol);
 
         // Denormal values: norm_l2 scaling must prevent underflow to 0
         fill_denormal(rng, x);
@@ -374,7 +583,7 @@ void test_reductions_nan_inf_denormal(std::mt19937_64& rng) {
 // 3. Tensor Contractions & Matvec
 // ============================================================================
 template<typename T>
-void test_tensor_contractions(std::mt19937_64& rng) {
+void test_tensor_contractions(std::mt19937_64& rng, OracleManager& oracle) {
     using namespace keisan;
     constexpr T rel_tol = std::is_same_v<T, float> ? T{1e-4f} : T{1e-11};
     constexpr T abs_tol = std::is_same_v<T, float> ? T{1e-6f} : T{1e-14};
@@ -440,6 +649,11 @@ void test_tensor_contractions(std::mt19937_64& rng) {
             for (std::size_t idx = 0; idx < total; ++idx) {
                 TEST_ASSERT(approx_or_special_eq(out_t[idx], ref_t[idx], rel_tol, abs_tol));
             }
+            if (total > 0) {
+                oracle.record<T>(
+                    "contract_axis_" + std::to_string(static_cast<std::size_t>(AxisDir)) + "_" + std::to_string(total),
+                    std::span<const T>(out_t), rel_tol, abs_tol);
+            }
         };
 
         run_axis.template operator()<Axis::X>(s.x);
@@ -475,6 +689,9 @@ void test_tensor_contractions(std::mt19937_64& rng) {
         for (std::size_t r = 0; r < rows; ++r) {
             TEST_ASSERT(approx_or_special_eq(y[r], ref[r], rel_tol, abs_tol));
         }
+        if (rows > 0) {
+            oracle.record<T>("matvec_" + std::to_string(rows) + "x" + std::to_string(cols), std::span<const T>(y), rel_tol, abs_tol);
+        }
     }
 }
 
@@ -482,7 +699,7 @@ void test_tensor_contractions(std::mt19937_64& rng) {
 // 4. Batched SoA Solvers & Sparse Krylov Solvers
 // ============================================================================
 template<std::size_t N, typename T>
-void test_batched_soa_for_n(std::mt19937_64& rng) {
+void test_batched_soa_for_n(std::mt19937_64& rng, OracleManager& oracle) {
     using namespace keisan;
     constexpr T tol = std::is_same_v<T, float> ? T{1e-3f} : T{1e-10};
     const std::array<std::size_t, 6> batch_sizes = {0, 1, 3, 7, 13, 31};
@@ -552,6 +769,13 @@ void test_batched_soa_for_n(std::mt19937_64& rng) {
                 TEST_ASSERT(std::abs(ax - rhs_storage[r][e]) <= tol);
             }
         }
+        if (B > 0) {
+            for (std::size_t r = 0; r < N; ++r) {
+                oracle.record<T>(
+                    "batched_soa_n" + std::to_string(N) + "_B" + std::to_string(B) + "_r" + std::to_string(r),
+                    std::span<const T>(sol_storage[r].data(), B), tol, tol);
+            }
+        }
 
         // Inject NaN or Inf into one batch element and verify it does not crash or corrupt valid neighbors
         if (B >= 1) {
@@ -593,7 +817,7 @@ void test_batched_soa_for_n(std::mt19937_64& rng) {
 }
 
 template<typename T>
-void test_sparse_krylov(std::mt19937_64& rng) {
+void test_sparse_krylov(std::mt19937_64& rng, OracleManager& oracle) {
     using namespace keisan;
     constexpr T tol = std::is_same_v<T, float> ? T{1e-3f} : T{1e-8};
     const std::array<std::size_t, 6> sizes = {0, 1, 3, 7, 13, 31};
@@ -641,6 +865,11 @@ void test_sparse_krylov(std::mt19937_64& rng) {
         }
         TEST_ASSERT(cg_res.converged);
         TEST_ASSERT(gmres_res.converged);
+        if (n > 0) {
+            oracle.record<T>("krylov_spmv_" + std::to_string(n), std::span<const T>(y_spmv), tol, tol);
+            oracle.record<T>("krylov_cg_" + std::to_string(n), std::span<const T>(x_cg), tol, tol);
+            oracle.record<T>("krylov_gmres_" + std::to_string(n), std::span<const T>(x_gmres), tol, tol);
+        }
 
         // Verify NaN and Inf propagation in b
         if (n >= 1) {
@@ -673,9 +902,311 @@ void test_sparse_krylov(std::mt19937_64& rng) {
     }
 }
 
+// ============================================================================
+// 5. Universal In-Place vs Out-of-Place Equivalence (Prime/Odd + Strides)
+// ============================================================================
+template<typename T>
+void test_inplace_vs_out_of_place(std::mt19937_64& rng, OracleManager& oracle) {
+    using namespace keisan;
+    constexpr T rel_tol = std::is_same_v<T, float> ? T{1e-4f} : T{1e-11};
+    constexpr T abs_tol = std::is_same_v<T, float> ? T{1e-6f} : T{1e-14};
+
+    // 5a. assign, assign_parallel, assign_stream (contiguous & strided 2, 3, 5)
+    for (std::size_t n : kUniversalLengths) {
+        std::vector<T> a_init(n), b(n);
+        fill_finite(rng, a_init, T{-5}, T{5});
+        fill_finite(rng, b, T{-5}, T{5});
+        const T alpha = random_finite<T>(rng, T{0.5}, T{2.5});
+
+        std::vector<T> out_assign(n), out_par(n), out_stream(n);
+        std::vector<T> ip_assign = a_init, ip_par = a_init, ip_stream = a_init;
+        {
+            ZeroMallocGuard guard("inplace_assign_contig");
+            std::span<const T> sa(a_init), sb(b);
+            assign(std::span<T>(out_assign), alpha * sa + sb);
+            assign_parallel(std::span<T>(out_par), alpha * sa + sb);
+            assign_stream(std::span<T>(out_stream), alpha * sa + sb);
+
+            std::span<T> sip_a(ip_assign), sip_p(ip_par), sip_s(ip_stream);
+            assign(sip_a, alpha * sip_a + sb);
+            assign_parallel(sip_p, alpha * sip_p + sb);
+            assign_stream(sip_s, alpha * sip_s + sb);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            TEST_ASSERT(approx_or_special_eq(ip_assign[i], out_assign[i], rel_tol, abs_tol));
+            TEST_ASSERT(approx_or_special_eq(ip_par[i], out_par[i], rel_tol, abs_tol));
+            TEST_ASSERT(approx_or_special_eq(ip_stream[i], out_stream[i], rel_tol, abs_tol));
+        }
+
+        // Partial shifted overlap (forward and backward) for n >= 2
+        if (n >= 2) {
+            for (int dir = 0; dir < 2; ++dir) {
+                const std::size_t dst_off = (dir == 0) ? 1 : 0;
+                const std::size_t src_off = (dir == 0) ? 0 : 1;
+                std::vector<T> buf_a(n + 2, T{0}), buf_p(n + 2, T{0}), buf_s(n + 2, T{0});
+                std::copy(a_init.begin(), a_init.end(), buf_a.begin() + static_cast<std::ptrdiff_t>(src_off));
+                std::copy(a_init.begin(), a_init.end(), buf_p.begin() + static_cast<std::ptrdiff_t>(src_off));
+                std::copy(a_init.begin(), a_init.end(), buf_s.begin() + static_cast<std::ptrdiff_t>(src_off));
+                {
+                    ZeroMallocGuard guard("inplace_assign_shifted");
+                    std::span<const T> sb(b);
+                    assign(std::span<T>(buf_a.data() + dst_off, n), alpha * std::span<const T>(buf_a.data() + src_off, n) + sb);
+                    assign_parallel(std::span<T>(buf_p.data() + dst_off, n), alpha * std::span<const T>(buf_p.data() + src_off, n) + sb);
+                    assign_stream(std::span<T>(buf_s.data() + dst_off, n), alpha * std::span<const T>(buf_s.data() + src_off, n) + sb);
+                }
+                for (std::size_t i = 0; i < n; ++i) {
+                    TEST_ASSERT(approx_or_special_eq(buf_a[dst_off + i], out_assign[i], rel_tol, abs_tol));
+                    TEST_ASSERT(approx_or_special_eq(buf_p[dst_off + i], out_par[i], rel_tol, abs_tol));
+                    TEST_ASSERT(approx_or_special_eq(buf_s[dst_off + i], out_stream[i], rel_tol, abs_tol));
+                }
+            }
+        }
+
+        // Non-unit strides: 2, 3, 5
+        for (std::size_t stride : kNonUnitStrides) {
+            std::vector<T> sa_buf(n * stride + stride + 2, T{0});
+            std::vector<T> sb_buf(n * stride + 2, T{0});
+            std::vector<T> out_s_buf(n * stride + 2, T{0});
+            for (std::size_t i = 0; i < n; ++i) {
+                sa_buf[i * stride] = a_init[i];
+                sb_buf[i * stride] = b[i];
+            }
+            std::vector<T> ip_s_buf = sa_buf;
+            std::vector<T> shift_s_buf = sa_buf;
+            std::vector<T> out_par_strided(n), out_stream_strided(n);
+            std::vector<T> ip_par_strided = sa_buf, ip_stream_strided = sa_buf;
+
+            {
+                ZeroMallocGuard guard("inplace_assign_strided");
+                StridedSpan<const T> sin_a(sa_buf.data(), n, stride);
+                StridedSpan<const T> sin_b(sb_buf.data(), n, stride);
+                StridedSpan<T> sout(out_s_buf.data(), n, stride);
+                assign(sout, alpha * sin_a + sin_b);
+
+                StridedSpan<T> sip(ip_s_buf.data(), n, stride);
+                assign(sip, alpha * sip + sin_b);
+
+                StridedSpan<T> sshift_dst(shift_s_buf.data() + stride, n, stride);
+                StridedSpan<const T> sshift_src(shift_s_buf.data(), n, stride);
+                assign(sshift_dst, alpha * sshift_src + sin_b);
+
+                // assign_parallel / assign_stream from StridedSpan into contiguous span (out-of-place vs overlapping)
+                assign_parallel(std::span<T>(out_par_strided), alpha * sin_a + sin_b);
+                assign_stream(std::span<T>(out_stream_strided), alpha * sin_a + sin_b);
+
+                StridedSpan<const T> sin_a_par(ip_par_strided.data(), n, stride);
+                StridedSpan<const T> sin_a_stream(ip_stream_strided.data(), n, stride);
+                assign_parallel(std::span<T>(ip_par_strided.data(), n), alpha * sin_a_par + sin_b);
+                assign_stream(std::span<T>(ip_stream_strided.data(), n), alpha * sin_a_stream + sin_b);
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                TEST_ASSERT(approx_or_special_eq(ip_s_buf[i * stride], out_s_buf[i * stride], rel_tol, abs_tol));
+                TEST_ASSERT(approx_or_special_eq(shift_s_buf[stride + i * stride], out_s_buf[i * stride], rel_tol, abs_tol));
+                TEST_ASSERT(approx_or_special_eq(ip_par_strided[i], out_par_strided[i], rel_tol, abs_tol));
+                TEST_ASSERT(approx_or_special_eq(ip_stream_strided[i], out_stream_strided[i], rel_tol, abs_tol));
+            }
+            if (stride == 3) {
+                oracle.record<T>("inplace_strided_assign_n" + std::to_string(n), std::span<const T>(out_par_strided), rel_tol, abs_tol);
+            }
+        }
+    }
+
+    // 5b. gather (prime/odd lengths x non-unit strides 2, 3, 5)
+    for (std::size_t n : kUniversalLengths) {
+        for (std::size_t stride : kNonUnitStrides) {
+            const std::size_t src_len = n * stride;
+            std::vector<T> src_init(src_len + 2);
+            fill_finite(rng, src_init, T{-10}, T{10});
+            std::vector<std::size_t> indices(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                indices[i] = (i * stride + (i % stride)) % src_len;
+            }
+
+            std::vector<T> out_oop(n, T{0});
+            std::vector<T> buf_exact = src_init;
+            std::vector<T> buf_shift = src_init;
+            std::vector<T> buf_raw = src_init;
+            {
+                ZeroMallocGuard guard("inplace_gather");
+                gather(std::span<T>(out_oop), std::span<const T>(src_init.data(), src_len), std::span<const std::size_t>(indices));
+                gather(std::span<T>(buf_exact.data(), n), std::span<const T>(buf_exact.data(), src_len), std::span<const std::size_t>(indices));
+                gather(std::span<T>(buf_shift.data() + 1, n), std::span<const T>(buf_shift.data(), src_len), std::span<const std::size_t>(indices));
+                gather(buf_raw.data(), buf_raw.data(), indices.data(), n);
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                TEST_ASSERT(buf_exact[i] == out_oop[i]);
+                TEST_ASSERT(buf_shift[1 + i] == out_oop[i]);
+                TEST_ASSERT(buf_raw[i] == out_oop[i]);
+            }
+            if (stride == 3) {
+                oracle.record<T>("inplace_gather_n" + std::to_string(n), std::span<const T>(out_oop), rel_tol, abs_tol);
+            }
+        }
+    }
+    // gather with dst == indices (same integer type, no strict-aliasing UB)
+    if constexpr (std::is_same_v<T, float>) {
+        for (std::size_t n : kUniversalLengths) {
+            std::vector<std::size_t> src_u(n * 3), idx_oop(n), out_u(n, 0);
+            for (std::size_t i = 0; i < src_u.size(); ++i) src_u[i] = i * 7 + 1;
+            for (std::size_t i = 0; i < n; ++i) idx_oop[i] = (i * 5) % src_u.size();
+            std::vector<std::size_t> idx_ip = idx_oop;
+            {
+                ZeroMallocGuard guard("inplace_gather_dst_eq_idx");
+                gather(std::span<std::size_t>(out_u), std::span<const std::size_t>(src_u), std::span<const std::size_t>(idx_oop));
+                gather(std::span<std::size_t>(idx_ip), std::span<const std::size_t>(src_u), std::span<const std::size_t>(idx_ip));
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                TEST_ASSERT(idx_ip[i] == out_u[i]);
+            }
+        }
+    }
+
+    // 5c. scatter_add (prime/odd lengths x non-unit strides 2, 3, 5)
+    for (std::size_t n : kUniversalLengths) {
+        for (std::size_t stride : kNonUnitStrides) {
+            const std::size_t dst_len = n * stride;
+            std::vector<T> dst_init(dst_len + 2);
+            fill_finite(rng, dst_init, T{-5}, T{5});
+            std::vector<std::size_t> indices_n(n), indices_strided(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                indices_n[i] = (i * stride + (i % 3)) % n;
+                indices_strided[i] = (i * stride + (i % 3)) % dst_len;
+            }
+
+            // Exact alias: dst == src
+            std::vector<T> dst_oop(dst_init.begin(), dst_init.begin() + static_cast<std::ptrdiff_t>(n));
+            std::vector<T> src_copy = dst_oop;
+            std::vector<T> dst_ip = dst_oop;
+            std::vector<T> dst_raw = dst_oop;
+
+            // Partial overlap: dst at buf[1..dst_len], src at buf[0..n-1]
+            std::vector<T> buf_shift(dst_len + 1);
+            std::copy(dst_init.begin(), dst_init.begin() + static_cast<std::ptrdiff_t>(dst_len), buf_shift.begin() + 1);
+            buf_shift[0] = random_finite<T>(rng, T{-5}, T{5});
+            std::vector<T> src_shift_copy(buf_shift.begin(), buf_shift.begin() + static_cast<std::ptrdiff_t>(n));
+            std::vector<T> dst_shift_oop(dst_init.begin(), dst_init.begin() + static_cast<std::ptrdiff_t>(dst_len));
+
+            {
+                ZeroMallocGuard guard("inplace_scatter_add");
+                scatter_add(std::span<T>(dst_oop), std::span<const T>(src_copy), std::span<const std::size_t>(indices_n));
+                scatter_add(std::span<T>(dst_ip), std::span<const T>(dst_ip), std::span<const std::size_t>(indices_n));
+                scatter_add(dst_raw.data(), dst_raw.data(), indices_n.data(), n);
+
+                scatter_add(std::span<T>(dst_shift_oop), std::span<const T>(src_shift_copy), std::span<const std::size_t>(indices_strided));
+                scatter_add(std::span<T>(buf_shift.data() + 1, dst_len), std::span<const T>(buf_shift.data(), n), std::span<const std::size_t>(indices_strided));
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                TEST_ASSERT(approx_or_special_eq(dst_ip[i], dst_oop[i], rel_tol, abs_tol));
+                TEST_ASSERT(approx_or_special_eq(dst_raw[i], dst_oop[i], rel_tol, abs_tol));
+            }
+            for (std::size_t i = 0; i < dst_len; ++i) {
+                TEST_ASSERT(approx_or_special_eq(buf_shift[1 + i], dst_shift_oop[i], rel_tol, abs_tol));
+            }
+            if (stride == 3) {
+                oracle.record<T>("inplace_scatter_add_n" + std::to_string(n), std::span<const T>(dst_shift_oop), rel_tol, abs_tol);
+            }
+        }
+    }
+
+    // 5d. contract_axis_batched (all 3 axes, prime/odd dims & batch sizes)
+    struct BShape { std::size_t x, y, z; };
+    const std::array<BShape, 4> bshapes = {{{1, 1, 1}, {3, 5, 7}, {7, 3, 5}, {1, 13, 3}}};
+    const std::array<std::size_t, 4> bbatches = {1, 3, 7, 13};
+    for (const auto& s : bshapes) {
+        for (std::size_t B : bbatches) {
+            const std::size_t total = s.x * s.y * s.z * B;
+            std::vector<T> in_init(total);
+            fill_finite(rng, in_init, T{-2}, T{2});
+
+            auto run_batched_axis = [&]<Axis AxisDir>(std::size_t dim) {
+                std::vector<T> op(dim * dim);
+                fill_finite(rng, op, T{-1.5}, T{1.5});
+                std::vector<T> out_oop(total, T{0});
+                std::vector<T> in_ip = in_init;
+                std::vector<T> buf_shift(total + 1, T{0});
+                std::copy(in_init.begin(), in_init.end(), buf_shift.begin());
+                std::vector<T> scratch(total, T{0});
+
+                {
+                    ZeroMallocGuard guard("inplace_contract_axis_batched");
+                    contract_axis_batched<AxisDir>(
+                        std::span<const T>(op), std::span<const T>(in_init), std::span<T>(out_oop),
+                        s.x, s.y, s.z, B, std::span<T>(scratch));
+                    contract_axis_batched<AxisDir>(
+                        std::span<const T>(op), std::span<const T>(in_ip), std::span<T>(in_ip),
+                        s.x, s.y, s.z, B, std::span<T>(scratch));
+                    contract_axis_batched<AxisDir>(
+                        std::span<const T>(op), std::span<const T>(buf_shift.data(), total),
+                        std::span<T>(buf_shift.data() + 1, total),
+                        s.x, s.y, s.z, B, std::span<T>(scratch));
+                }
+                for (std::size_t i = 0; i < total; ++i) {
+                    TEST_ASSERT(approx_or_special_eq(in_ip[i], out_oop[i], rel_tol, abs_tol));
+                    TEST_ASSERT(approx_or_special_eq(buf_shift[1 + i], out_oop[i], rel_tol, abs_tol));
+                }
+                if (B == 7) {
+                    oracle.record<T>(
+                        "inplace_contract_batched_a" + std::to_string(static_cast<std::size_t>(AxisDir)) + "_" + std::to_string(total),
+                        std::span<const T>(out_oop), rel_tol, abs_tol);
+                }
+            };
+            run_batched_axis.template operator()<Axis::X>(s.x);
+            run_batched_axis.template operator()<Axis::Y>(s.y);
+            run_batched_axis.template operator()<Axis::Z>(s.z);
+        }
+    }
+
+    // 5e. transpose_aos_to_soa and transpose_soa_to_aos (prime/odd lengths x tuple sizes 2, 3, 5)
+    for (std::size_t num_tuples : kUniversalLengths) {
+        for (std::size_t tuple_size : kNonUnitStrides) {
+            const std::size_t total = num_tuples * tuple_size;
+            std::vector<T> aos_init(total);
+            fill_finite(rng, aos_init, T{-10}, T{10});
+            std::vector<T> scratch(total, T{0});
+
+            std::vector<T> soa_oop(total, T{0});
+            std::vector<T> aos_ip = aos_init;
+            std::vector<T> aos_shift(total + 1, T{0});
+            std::copy(aos_init.begin(), aos_init.end(), aos_shift.begin());
+
+            std::vector<T> aos_rt_oop(total, T{0});
+            std::vector<T> soa_ip;
+            std::vector<T> soa_shift(total + 1, T{0});
+
+            {
+                ZeroMallocGuard guard("inplace_transpose_aos_soa");
+                transpose_aos_to_soa(std::span<const T>(aos_init), std::span<T>(soa_oop), num_tuples, tuple_size, std::span<T>(scratch));
+                transpose_aos_to_soa(std::span<const T>(aos_ip), std::span<T>(aos_ip), num_tuples, tuple_size, std::span<T>(scratch));
+                transpose_aos_to_soa(std::span<const T>(aos_shift.data(), total), std::span<T>(aos_shift.data() + 1, total), num_tuples, tuple_size, std::span<T>(scratch));
+            }
+            for (std::size_t i = 0; i < total; ++i) {
+                TEST_ASSERT(aos_ip[i] == soa_oop[i]);
+                TEST_ASSERT(aos_shift[1 + i] == soa_oop[i]);
+            }
+
+            soa_ip = soa_oop;
+            std::copy(soa_oop.begin(), soa_oop.end(), soa_shift.begin());
+            {
+                ZeroMallocGuard guard("inplace_transpose_soa_aos");
+                transpose_soa_to_aos(std::span<const T>(soa_oop), std::span<T>(aos_rt_oop), num_tuples, tuple_size, std::span<T>(scratch));
+                transpose_soa_to_aos(std::span<const T>(soa_ip), std::span<T>(soa_ip), num_tuples, tuple_size, std::span<T>(scratch));
+                transpose_soa_to_aos(std::span<const T>(soa_shift.data(), total), std::span<T>(soa_shift.data() + 1, total), num_tuples, tuple_size, std::span<T>(scratch));
+            }
+            for (std::size_t i = 0; i < total; ++i) {
+                TEST_ASSERT(aos_rt_oop[i] == aos_init[i]);
+                TEST_ASSERT(soa_ip[i] == aos_init[i]);
+                TEST_ASSERT(soa_shift[1 + i] == aos_init[i]);
+            }
+            if (tuple_size == 3) {
+                oracle.record<T>("inplace_transpose_soa_n" + std::to_string(num_tuples), std::span<const T>(soa_oop), rel_tol, abs_tol);
+            }
+        }
+    }
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
 #if defined(_OPENMP)
     // Warm up OpenMP runtime thread pool before ZeroMallocGuard checks.
     {
@@ -689,27 +1220,75 @@ int main() {
     }
 #endif
 
-    std::mt19937_64 rng(kMasterSeed);
+    OracleManager oracle;
+    if (const char* env_seed = std::getenv("KEISAN_PROPERTY_SEED")) {
+        if (*env_seed != '\0') {
+            if (!OracleManager::parse_u64(env_seed, oracle.seed)) {
+                std::cerr << "[FAIL] Invalid KEISAN_PROPERTY_SEED: " << env_seed << "\n";
+                return 1;
+            }
+        }
+    }
 
-    test_vector_expressions<float>(rng);
-    test_vector_expressions<double>(rng);
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--seed") {
+            if (i + 1 >= argc || !OracleManager::parse_u64(argv[i + 1], oracle.seed)) {
+                std::cerr << "[FAIL] --seed requires a valid unsigned integer\n";
+                return 1;
+            }
+            ++i;
+        } else if (arg == "--dump-oracle") {
+            if (i + 1 >= argc) {
+                std::cerr << "[FAIL] --dump-oracle requires a file path\n";
+                return 1;
+            }
+            oracle.mode = OracleManager::Mode::Dump;
+            oracle.path = argv[++i];
+        } else if (arg == "--compare-oracle") {
+            if (i + 1 >= argc) {
+                std::cerr << "[FAIL] --compare-oracle requires a file path\n";
+                return 1;
+            }
+            oracle.mode = OracleManager::Mode::Compare;
+            oracle.path = argv[++i];
+        } else {
+            std::cerr << "[FAIL] Unknown argument: " << arg << "\n";
+            return 1;
+        }
+    }
 
-    test_reductions_nan_inf_denormal<float>(rng);
-    test_reductions_nan_inf_denormal<double>(rng);
+    if (oracle.mode == OracleManager::Mode::Compare) {
+        oracle.load_for_compare();
+    }
 
-    test_tensor_contractions<float>(rng);
-    test_tensor_contractions<double>(rng);
+    std::mt19937_64 rng(oracle.seed);
 
-    test_batched_soa_for_n<2, float>(rng);
-    test_batched_soa_for_n<3, float>(rng);
-    test_batched_soa_for_n<4, float>(rng);
-    test_batched_soa_for_n<2, double>(rng);
-    test_batched_soa_for_n<3, double>(rng);
-    test_batched_soa_for_n<4, double>(rng);
+    test_vector_expressions<float>(rng, oracle);
+    test_vector_expressions<double>(rng, oracle);
 
-    test_sparse_krylov<float>(rng);
-    test_sparse_krylov<double>(rng);
+    test_reductions_nan_inf_denormal<float>(rng, oracle);
+    test_reductions_nan_inf_denormal<double>(rng, oracle);
 
-    std::cout << "ALL PROPERTY AND RANDOMIZED EDGE-CASE TESTS PASSED!\n";
+    test_tensor_contractions<float>(rng, oracle);
+    test_tensor_contractions<double>(rng, oracle);
+
+    test_batched_soa_for_n<2, float>(rng, oracle);
+    test_batched_soa_for_n<3, float>(rng, oracle);
+    test_batched_soa_for_n<4, float>(rng, oracle);
+    test_batched_soa_for_n<2, double>(rng, oracle);
+    test_batched_soa_for_n<3, double>(rng, oracle);
+    test_batched_soa_for_n<4, double>(rng, oracle);
+
+    test_sparse_krylov<float>(rng, oracle);
+    test_sparse_krylov<double>(rng, oracle);
+
+    test_inplace_vs_out_of_place<float>(rng, oracle);
+    test_inplace_vs_out_of_place<double>(rng, oracle);
+
+    oracle.finalize();
+
+    std::cout << "ALL PROPERTY AND RANDOMIZED EDGE-CASE TESTS PASSED! (seed=0x"
+              << std::hex << oracle.seed << std::dec << ")\n";
     return 0;
 }
