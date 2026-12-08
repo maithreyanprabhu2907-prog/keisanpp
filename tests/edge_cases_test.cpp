@@ -3931,6 +3931,85 @@ void test_issue_55_regressions() {
     }
 #endif
 }
+void test_issue_56_overlap_distinct_allocations() {
+    std::cout << "[TEST] Issue #56 regressions (cross-allocation overlap checks)...\n";
+    using namespace keisan;
+
+    // 1. assign (VecRef and StridedSpan) across distinct allocations
+    {
+        std::vector<double> a = {1.0, 2.0, 3.0, 4.0};
+        std::vector<double> b = {10.0, 20.0, 30.0, 40.0};
+        std::vector<double> dst(4, 0.0);
+        assign(dst, a + 2.0 * b);
+        for (std::size_t i = 0; i < 4; ++i) {
+            TEST_ASSERT(approx_eq(dst[i], a[i] + 2.0 * b[i]));
+        }
+
+        std::vector<double> s_src_buf = {1.0, 0.0, 2.0, 0.0, 3.0, 0.0, 4.0, 0.0};
+        std::vector<double> s_dst_buf(8, 0.0);
+        StridedSpan<const double> s_src(s_src_buf.data(), 4, 2);
+        StridedSpan<double> s_dst(s_dst_buf.data(), 4, 2);
+        assign(s_dst, s_src * 3.0);
+        for (std::size_t i = 0; i < 4; ++i) {
+            TEST_ASSERT(approx_eq(s_dst_buf[i * 2], s_src_buf[i * 2] * 3.0));
+        }
+    }
+
+    // 2. matvec across distinct allocations
+    {
+        std::vector<double> mat = {1.0, 2.0, 3.0, 4.0};
+        std::vector<double> x = {5.0, 6.0};
+        std::vector<double> y(2, 0.0);
+        matvec(mat.data(), x.data(), y.data(), 2, 2);
+        TEST_ASSERT(approx_eq(y[0], 17.0));
+        TEST_ASSERT(approx_eq(y[1], 39.0));
+    }
+
+    // 3. gather and scatter_add across distinct allocations
+    {
+        std::vector<double> src = {10.0, 20.0, 30.0, 40.0};
+        std::vector<std::size_t> idx = {3, 1, 0, 2};
+        std::vector<double> gathered(4, 0.0);
+        gather(gathered.data(), src.data(), idx.data(), 4);
+        TEST_ASSERT(approx_eq(gathered[0], 40.0));
+        TEST_ASSERT(approx_eq(gathered[1], 20.0));
+        TEST_ASSERT(approx_eq(gathered[2], 10.0));
+        TEST_ASSERT(approx_eq(gathered[3], 30.0));
+
+        std::vector<double> scattered(4, 1.0);
+        scatter_add(scattered.data(), src.data(), idx.data(), 4);
+        TEST_ASSERT(approx_eq(scattered[0], 31.0));
+        TEST_ASSERT(approx_eq(scattered[1], 21.0));
+        TEST_ASSERT(approx_eq(scattered[2], 41.0));
+        TEST_ASSERT(approx_eq(scattered[3], 11.0));
+    }
+
+    // 4. contract_axis_batched across distinct per-batch allocations (views.hpp bounding check)
+    {
+        std::vector<double> op = {1.0, 0.0, 0.0, 1.0};
+        std::vector<double> in0 = {1.0, 2.0, 3.0, 4.0};
+        std::vector<double> in1 = {5.0, 6.0, 7.0, 8.0};
+        std::vector<double> out0(4, 0.0);
+        std::vector<double> out1(4, 0.0);
+        std::vector<TensorView3D<const double>> ins = {
+            TensorView3D<const double>(in0.data(), 2, 2, 1),
+            TensorView3D<const double>(in1.data(), 2, 2, 1),
+        };
+        std::vector<TensorView3D<double>> outs = {
+            TensorView3D<double>(out0.data(), 2, 2, 1),
+            TensorView3D<double>(out1.data(), 2, 2, 1),
+        };
+        MatrixView<const double> op_v(op.data(), 2, 2);
+        contract_axis_batched<Axis::X>(
+            op_v,
+            std::span<const TensorView3D<const double>>(ins),
+            std::span<TensorView3D<double>>(outs));
+        for (std::size_t i = 0; i < 4; ++i) {
+            TEST_ASSERT(approx_eq(out0[i], in0[i]));
+            TEST_ASSERT(approx_eq(out1[i], in1[i]));
+        }
+    }
+}
 } // namespace
 
 int main() {
@@ -3980,6 +4059,7 @@ int main() {
     test_issue_48_regressions();
     test_issues_46_49_50_53();
     test_issue_55_regressions();
+    test_issue_56_overlap_distinct_allocations();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
