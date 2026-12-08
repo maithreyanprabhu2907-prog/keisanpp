@@ -1109,14 +1109,19 @@ namespace keisan {
                 op, make_operand(std::forward<A>(a)), make_operand(std::forward<B>(b)), make_operand(std::forward<C>(c)));
         }
 
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool addr_ranges_overlap(
+            std::uintptr_t a_beg, std::uintptr_t a_end,
+            std::uintptr_t b_beg, std::uintptr_t b_end) noexcept {
+            return a_beg < b_end && b_beg < a_end;
+        }
+
         KEISAN_HOST_DEVICE_INLINE bool memory_ranges_overlap(const void* a, std::size_t a_bytes, const void* b, std::size_t b_bytes) noexcept {
             if (!a || !b || a_bytes == 0 || b_bytes == 0) return false;
-            const auto* a_beg = static_cast<const char*>(a);
-            const auto* a_end = a_beg + a_bytes;
-            const auto* b_beg = static_cast<const char*>(b);
-            const auto* b_end = b_beg + b_bytes;
-            const std::less<const char*> lt{};
-            return lt(a_beg, b_end) && lt(b_beg, a_end);
+            const auto a_beg = reinterpret_cast<std::uintptr_t>(a);
+            const auto a_end = a_beg + static_cast<std::uintptr_t>(a_bytes);
+            const auto b_beg = reinterpret_cast<std::uintptr_t>(b);
+            const auto b_end = b_beg + static_cast<std::uintptr_t>(b_bytes);
+            return addr_ranges_overlap(a_beg, a_end, b_beg, b_end);
         }
 
         KEISAN_HOST_DEVICE_INLINE bool checked_tensor_elements(
@@ -1153,12 +1158,13 @@ namespace keisan {
         template<typename Vec>
         KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const VecRef<Vec>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             using SrcT = std::remove_cv_t<typename VecRef<Vec>::value_type>;
-            if (!ref.data() || ref.size() == 0) return OverlapKind::None;
-            const char* p_begin = reinterpret_cast<const char*>(ref.data());
-            const char* p_end = p_begin + ref.size() * sizeof(SrcT);
-            const std::less<const char*> lt{};
-            if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return OverlapKind::None;
-            if (p_begin == dst_begin && dst_stride == 1 && sizeof(SrcT) == dst_elem_size) {
+            if (!ref.data() || ref.size() == 0 || !dst_begin || !dst_end) return OverlapKind::None;
+            const auto p_begin = reinterpret_cast<std::uintptr_t>(ref.data());
+            const auto p_end = p_begin + static_cast<std::uintptr_t>(ref.size() * sizeof(SrcT));
+            const auto d_begin = reinterpret_cast<std::uintptr_t>(dst_begin);
+            const auto d_end = reinterpret_cast<std::uintptr_t>(dst_end);
+            if (!addr_ranges_overlap(p_begin, p_end, d_begin, d_end)) return OverlapKind::None;
+            if (p_begin == d_begin && dst_stride == 1 && sizeof(SrcT) == dst_elem_size) {
                 return OverlapKind::Exact;
             }
             return OverlapKind::Partial;
@@ -1172,13 +1178,14 @@ namespace keisan {
         template<typename T>
         KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const StridedSpan<T>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             using SrcT = std::remove_cv_t<T>;
-            if (!ref.data() || ref.size() == 0) return OverlapKind::None;
-            const char* p_begin = reinterpret_cast<const char*>(ref.data());
+            if (!ref.data() || ref.size() == 0 || !dst_begin || !dst_end) return OverlapKind::None;
+            const auto p_begin = reinterpret_cast<std::uintptr_t>(ref.data());
             const std::size_t span_elems = (ref.stride() == 0) ? 1 : ((ref.size() - 1) * ref.stride() + 1);
-            const char* p_end = p_begin + span_elems * sizeof(SrcT);
-            const std::less<const char*> lt{};
-            if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return OverlapKind::None;
-            if (p_begin == dst_begin && ref.stride() == dst_stride && sizeof(SrcT) == dst_elem_size) {
+            const auto p_end = p_begin + static_cast<std::uintptr_t>(span_elems * sizeof(SrcT));
+            const auto d_begin = reinterpret_cast<std::uintptr_t>(dst_begin);
+            const auto d_end = reinterpret_cast<std::uintptr_t>(dst_end);
+            if (!addr_ranges_overlap(p_begin, p_end, d_begin, d_end)) return OverlapKind::None;
+            if (p_begin == d_begin && ref.stride() == dst_stride && sizeof(SrcT) == dst_elem_size) {
                 return OverlapKind::Exact;
             }
             return OverlapKind::Partial;
