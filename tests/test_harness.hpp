@@ -35,7 +35,7 @@
 #if defined(__SANITIZE_THREAD__)
 #define KEISAN_TEST_TSAN 1
 #elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
+#if __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
 #define KEISAN_TEST_TSAN 1
 #endif
 #endif

@@ -94,12 +94,15 @@
 #define KEISAN_HOST_DEVICE_INLINE KEISAN_HOST_DEVICE KEISAN_FORCE_INLINE
 #define KEISAN_DEVICE_INLINE KEISAN_DEVICE KEISAN_FORCE_INLINE
 
+#ifndef KEISAN_RESTRICT
 #if defined(__GNUC__) || defined(__clang__)
 #define KEISAN_RESTRICT __restrict__
 #else
 #define KEISAN_RESTRICT
 #endif
+#endif
 
+#ifndef KEISAN_PRAGMA_SIMD
 #if defined(__clang__)
 #define KEISAN_PRAGMA_SIMD _Pragma("clang loop vectorize(assume_safety)")
 #elif defined(__GNUC__)
@@ -108,6 +111,7 @@
 #define KEISAN_PRAGMA_SIMD _Pragma("omp simd")
 #else
 #define KEISAN_PRAGMA_SIMD
+#endif
 #endif
 
 #if defined(__SYCL_DEVICE_ONLY__)
