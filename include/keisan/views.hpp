@@ -169,6 +169,9 @@ namespace keisan {
             if (rows_ > 0 && cols_ > 0 && m.stride(1) != 1) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView requires unit column stride from mdspan");
             }
+            if (rows_ > 1 && row_stride_ < cols_) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView mdspan row_stride must be >= cols");
+            }
 #endif
         }
 
@@ -177,7 +180,10 @@ namespace keisan {
             using mapping_t = std::layout_stride::mapping<extents_t>;
             return std::mdspan<T, extents_t, std::layout_stride>(
                 data_,
-                mapping_t(extents_t(rows(), cols()), std::array<std::size_t, 2>{row_stride_, 1})
+                mapping_t(
+                    extents_t(rows(), cols()),
+                    std::array<std::size_t, 2>{(std::max<std::size_t>)(row_stride_, 1), 1}
+                )
             );
         }
 #endif
@@ -422,6 +428,12 @@ namespace keisan {
             if (nx_ > 0 && ny_ > 0 && nz_ > 0 && m.stride(2) != 1) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D requires unit X stride from mdspan(z, y, x)");
             }
+            if (ny_ > 1 && stride_y_ < nx_) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D mdspan stride_y must be >= nx");
+            }
+            if (nz_ > 1 && stride_z_ < (std::max)(nx_, ny_ * stride_y_)) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D mdspan stride_z must be >= max(nx, ny * stride_y)");
+            }
 #endif
         }
 
@@ -431,7 +443,14 @@ namespace keisan {
             using mapping_t = std::layout_stride::mapping<extents_t>;
             return std::mdspan<T, extents_t, std::layout_stride>(
                 data_,
-                mapping_t(extents_t(nz(), ny(), nx()), std::array<std::size_t, 3>{stride_z_, stride_y_, 1})
+                mapping_t(
+                    extents_t(nz(), ny(), nx()),
+                    std::array<std::size_t, 3>{
+                        (std::max<std::size_t>)(stride_z_, 1),
+                        (std::max<std::size_t>)(stride_y_, 1),
+                        1
+                    }
+                )
             );
         }
 #endif
