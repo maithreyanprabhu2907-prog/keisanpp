@@ -3359,6 +3359,134 @@ void test_issues_39_40_44() {
         TEST_ASSERT(keisan::sum_compensated(runtime_overflow) == std::numeric_limits<double>::infinity());
     }
 }
+
+void test_issue_52_mdspan_regressions() {
+#if defined(KEISAN_HAS_STD_MDSPAN)
+    using namespace keisan;
+
+    // 1. to_mdspan() on empty / zero-stride views must produce positive strides (>= 1)
+    {
+        MatrixView<double> empty_mv;
+        auto m_empty = empty_mv.to_mdspan();
+        TEST_ASSERT(m_empty.extent(0) == 0 && m_empty.extent(1) == 0);
+        TEST_ASSERT(m_empty.mapping().stride(0) >= 1);
+        TEST_ASSERT(m_empty.mapping().stride(1) == 1);
+
+        MatrixView<double> zero_cols_mv(nullptr, 3, 0);
+        auto m_zc = zero_cols_mv.to_mdspan();
+        TEST_ASSERT(m_zc.extent(0) == 3 && m_zc.extent(1) == 0);
+        TEST_ASSERT(m_zc.mapping().stride(0) >= 1);
+        TEST_ASSERT(m_zc.mapping().stride(1) == 1);
+
+        MatrixView<double> zero_rows_mv(nullptr, 0, 3);
+        auto m_zr = zero_rows_mv.to_mdspan();
+        TEST_ASSERT(m_zr.extent(0) == 0 && m_zr.extent(1) == 3);
+        TEST_ASSERT(m_zr.mapping().stride(0) >= 1);
+        TEST_ASSERT(m_zr.mapping().stride(1) == 1);
+
+        TensorView3D<double> empty_tv;
+        auto t_empty = empty_tv.to_mdspan();
+        TEST_ASSERT(t_empty.extent(0) == 0 && t_empty.extent(1) == 0 && t_empty.extent(2) == 0);
+        TEST_ASSERT(t_empty.mapping().stride(0) >= 1);
+        TEST_ASSERT(t_empty.mapping().stride(1) >= 1);
+        TEST_ASSERT(t_empty.mapping().stride(2) == 1);
+
+        TensorView3D<double> zero_x_tv(nullptr, 0, 3, 2);
+        auto t_zx = zero_x_tv.to_mdspan();
+        TEST_ASSERT(t_zx.mapping().stride(0) >= 1);
+        TEST_ASSERT(t_zx.mapping().stride(1) >= 1);
+        TEST_ASSERT(t_zx.mapping().stride(2) == 1);
+
+        TensorView3D<double> zero_y_tv(nullptr, 3, 0, 2);
+        auto t_zy = zero_y_tv.to_mdspan();
+        TEST_ASSERT(t_zy.mapping().stride(0) >= 1);
+        TEST_ASSERT(t_zy.mapping().stride(1) >= 1);
+        TEST_ASSERT(t_zy.mapping().stride(2) == 1);
+    }
+
+#if !defined(KEISAN_NO_CHECKS)
+    // 2. MatrixView(mdspan) must reject overlapping outer stride (stride(0) < extent(1)) when rows > 1
+    {
+        std::array<double, 16> buf{};
+        using ext2_t = std::dextents<std::size_t, 2>;
+        using map2_t = std::layout_stride::mapping<ext2_t>;
+
+        map2_t bad_map(ext2_t(2, 4), std::array<std::size_t, 2>{2, 1});
+        std::mdspan<double, ext2_t, std::layout_stride> bad_md(buf.data(), bad_map);
+        bool threw = false;
+        try {
+            MatrixView<double> mv(bad_md);
+            (void)mv;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Single-row view with stride(0) < extent(1) is non-overlapping and allowed
+        map2_t single_row_map(ext2_t(1, 4), std::array<std::size_t, 2>{2, 1});
+        std::mdspan<double, ext2_t, std::layout_stride> single_row_md(buf.data(), single_row_map);
+        MatrixView<double> single_mv(single_row_md);
+        TEST_ASSERT(single_mv.rows() == 1 && single_mv.cols() == 4);
+
+        // Valid strided 2D mdspan
+        map2_t ok_map(ext2_t(2, 4), std::array<std::size_t, 2>{5, 1});
+        std::mdspan<double, ext2_t, std::layout_stride> ok_md(buf.data(), ok_map);
+        MatrixView<double> ok_mv(ok_md);
+        TEST_ASSERT(ok_mv.rows() == 2 && ok_mv.cols() == 4 && ok_mv.row_stride() == 5);
+    }
+
+    // 3. TensorView3D(mdspan) must reject overlapping stride_y and stride_z
+    {
+        std::array<double, 64> buf{};
+        using ext3_t = std::dextents<std::size_t, 3>;
+        using map3_t = std::layout_stride::mapping<ext3_t>;
+
+        // Overlapping stride_y < nx when ny > 1
+        map3_t bad_y_map(ext3_t(2, 3, 4), std::array<std::size_t, 3>{20, 2, 1});
+        std::mdspan<double, ext3_t, std::layout_stride> bad_y_md(buf.data(), bad_y_map);
+        bool threw = false;
+        try {
+            TensorView3D<double> tv(bad_y_md);
+            (void)tv;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Overlapping stride_z < ny * stride_y when nz > 1, ny > 1
+        map3_t bad_z_map(ext3_t(2, 3, 4), std::array<std::size_t, 3>{8, 4, 1});
+        std::mdspan<double, ext3_t, std::layout_stride> bad_z_md(buf.data(), bad_z_map);
+        threw = false;
+        try {
+            TensorView3D<double> tv(bad_z_md);
+            (void)tv;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Overlapping stride_z < nx when nz > 1, ny == 1
+        map3_t bad_z_ny1_map(ext3_t(2, 1, 4), std::array<std::size_t, 3>{2, 4, 1});
+        std::mdspan<double, ext3_t, std::layout_stride> bad_z_ny1_md(buf.data(), bad_z_ny1_map);
+        threw = false;
+        try {
+            TensorView3D<double> tv(bad_z_ny1_md);
+            (void)tv;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Valid strided 3D mdspan
+        map3_t ok_map(ext3_t(2, 3, 4), std::array<std::size_t, 3>{16, 5, 1});
+        std::mdspan<double, ext3_t, std::layout_stride> ok_md(buf.data(), ok_map);
+        TensorView3D<double> ok_tv(ok_md);
+        TEST_ASSERT(ok_tv.nx() == 4 && ok_tv.ny() == 3 && ok_tv.nz() == 2);
+        TEST_ASSERT(ok_tv.stride_y() == 5 && ok_tv.stride_z() == 16);
+    }
+#endif // !defined(KEISAN_NO_CHECKS)
+#endif // defined(KEISAN_HAS_STD_MDSPAN)
+}
 } // namespace
 
 int main() {
@@ -3403,6 +3531,7 @@ int main() {
     test_issue_36_37_43_regressions();
     test_sparse_validation_and_safety();
     test_issues_39_40_44();
+    test_issue_52_mdspan_regressions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
