@@ -1124,6 +1124,24 @@ namespace keisan {
             return addr_ranges_overlap(a_beg, a_end, b_beg, b_end);
         }
 
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+#define KEISAN_ASSERT_NO_ALIAS(ptr1, bytes1, ptr2, bytes2) \
+    do { \
+        const void* keisan_alias_p1_ = static_cast<const void*>(ptr1); \
+        const void* keisan_alias_p2_ = static_cast<const void*>(ptr2); \
+        const std::size_t keisan_alias_b1_ = static_cast<std::size_t>(bytes1); \
+        const std::size_t keisan_alias_b2_ = static_cast<std::size_t>(bytes2); \
+        if (keisan_alias_p1_ && keisan_alias_p2_ && keisan_alias_b1_ > 0 && keisan_alias_b2_ > 0) { \
+            assert(!::keisan::detail::memory_ranges_overlap( \
+                keisan_alias_p1_, keisan_alias_b1_, keisan_alias_p2_, keisan_alias_b2_) && \
+                "keisan: memory ranges must not alias"); \
+        } \
+    } while (false)
+#else
+#define KEISAN_ASSERT_NO_ALIAS(ptr1, bytes1, ptr2, bytes2) \
+    do { (void)(ptr1); (void)(bytes1); (void)(ptr2); (void)(bytes2); } while (false)
+#endif
+
         KEISAN_HOST_DEVICE_INLINE bool checked_tensor_elements(
             std::size_t nx,
             std::size_t ny,
@@ -1215,6 +1233,43 @@ namespace keisan {
         template<typename Expr>
         KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const Expr& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             return classify_overlap(expr, dst_begin, dst_end, dst_elem_size, dst_stride) == OverlapKind::Partial;
+        }
+
+        template<typename S>
+        KEISAN_HOST_DEVICE_INLINE constexpr void assert_expr_no_alias(const ScalarVal<S>&, const void*, std::size_t) noexcept {}
+
+        template<typename Vec>
+        KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const VecRef<Vec>& ref, const void* dst, std::size_t dst_bytes) noexcept {
+            using SrcT = std::remove_cv_t<typename VecRef<Vec>::value_type>;
+            KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), ref.size() * sizeof(SrcT));
+        }
+
+        template<typename Vec>
+        KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const OwnedVecLeaf<Vec>&, const void*, std::size_t) noexcept {}
+
+        template<typename T>
+        KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const StridedSpan<T>& ref, const void* dst, std::size_t dst_bytes) noexcept {
+            using SrcT = std::remove_cv_t<T>;
+            const std::size_t span_elems = (ref.size() == 0) ? 0 : ((ref.stride() == 0) ? 1 : ((ref.size() - 1) * ref.stride() + 1));
+            KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), span_elems * sizeof(SrcT));
+        }
+
+        template<typename Op, typename L, typename R>
+        KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const BinExpr<Op, L, R>& expr, const void* dst, std::size_t dst_bytes) noexcept {
+            assert_expr_no_alias(expr.lhs, dst, dst_bytes);
+            assert_expr_no_alias(expr.rhs, dst, dst_bytes);
+        }
+
+        template<typename Op, typename Arg>
+        KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const UnaryExpr<Op, Arg>& expr, const void* dst, std::size_t dst_bytes) noexcept {
+            assert_expr_no_alias(expr.operand, dst, dst_bytes);
+        }
+
+        template<typename Op, typename A, typename B, typename C>
+        KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const TernaryExpr<Op, A, B, C>& expr, const void* dst, std::size_t dst_bytes) noexcept {
+            assert_expr_no_alias(expr.a, dst, dst_bytes);
+            assert_expr_no_alias(expr.b, dst, dst_bytes);
+            assert_expr_no_alias(expr.c, dst, dst_bytes);
         }
 
         // Single shared overlap-scratch helper replacing duplicated STACK_BUF_CAP -> scratch -> zero-malloc/heap/device ladders
@@ -1362,6 +1417,10 @@ namespace keisan {
             std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> dst,
             std::size_t count,
             const StorageT& storage) noexcept {
+            if constexpr (RestrictDst) {
+                const std::size_t elem_count = (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : count;
+                detail::assert_expr_no_alias(storage, dst, elem_count * sizeof(T));
+            }
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
             auto eval_vec = [&](std::size_t idx) -> V {
@@ -1827,6 +1886,10 @@ namespace keisan {
         KEISAN_HOST_DEVICE_INLINE void assign_strided_direct_impl(
             std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> base,
             std::size_t n, std::size_t stride, const StorageT& storage) {
+            if constexpr (RestrictDst) {
+                const std::size_t span_elems = (n == 0) ? 0 : ((stride == 0) ? 1 : ((n - 1) * stride + 1));
+                detail::assert_expr_no_alias(storage, base, span_elems * sizeof(T));
+            }
             if constexpr (simd::is_supported_v<T>) {
                 using V = simd::SimdVec<T>;
                 if constexpr (can_eval_simd_v<StorageT, V>) {
@@ -2478,6 +2541,9 @@ namespace keisan {
             std::size_t n,
             const Src& src) {
             decltype(auto) storage = detail::as_operand_ref(src);
+            if constexpr (RestrictDst) {
+                detail::assert_expr_no_alias(storage, p, n * sizeof(T));
+            }
             using StorageT = std::remove_cvref_t<decltype(storage)>;
 
 #if defined(KEISAN_HAS_X86_INTRIN)

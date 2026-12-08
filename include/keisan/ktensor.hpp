@@ -41,6 +41,9 @@ namespace keisan {
             const std::size_t rows = (StaticRows > 0) ? StaticRows : rows_arg;
             const std::size_t cols = (StaticCols > 0) ? StaticCols : cols_arg;
             const std::size_t row_stride = (row_stride_arg > 0) ? row_stride_arg : cols;
+            const std::size_t a_bytes = (rows > 0 && cols > 0) ? (((rows - 1) * row_stride + cols) * sizeof(MatT)) : 0;
+            KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), A, a_bytes);
+            KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), x, cols * sizeof(VecInT));
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
             #pragma omp parallel for schedule(static) if(rows >= 64 && rows * cols >= 4096)
             for (std::ptrdiff_t r_s = 0; r_s < static_cast<std::ptrdiff_t>(rows); ++r_s) {
@@ -106,6 +109,9 @@ namespace keisan {
             const std::size_t rows = (StaticRows > 0) ? StaticRows : rows_arg;
             const std::size_t cols = (StaticCols > 0) ? StaticCols : cols_arg;
             const std::size_t row_stride = (row_stride_arg > 0) ? row_stride_arg : cols;
+            const std::size_t a_bytes = (rows > 0 && cols > 0) ? (((rows - 1) * row_stride + cols) * sizeof(MatT)) : 0;
+            KEISAN_ASSERT_NO_ALIAS(y, cols * sizeof(VecOutT), A, a_bytes);
+            KEISAN_ASSERT_NO_ALIAS(y, cols * sizeof(VecOutT), x, rows * sizeof(VecInT));
             for (std::size_t c = 0; c < cols; ++c) {
                 y[c] = VecOutT{0};
             }
@@ -549,6 +555,8 @@ namespace keisan {
         T* KEISAN_RESTRICT d = dst;
         const T* KEISAN_RESTRICT s = src;
         const IndexT* KEISAN_RESTRICT idx = indices;
+        KEISAN_ASSERT_NO_ALIAS(d, count * sizeof(T), s, (max_src_idx + 1) * sizeof(T));
+        KEISAN_ASSERT_NO_ALIAS(d, count * sizeof(T), idx, count * sizeof(IndexT));
         KEISAN_PRAGMA_SIMD
         for (std::size_t i = 0; i < count; ++i) {
             d[i] = s[idx[i]];
@@ -627,6 +635,8 @@ namespace keisan {
         T* KEISAN_RESTRICT d = dst.data();
         const SrcT* KEISAN_RESTRICT s = src.data();
         const IndexT* KEISAN_RESTRICT idx = indices.data();
+        KEISAN_ASSERT_NO_ALIAS(d, dst.size_bytes(), s, src.size_bytes());
+        KEISAN_ASSERT_NO_ALIAS(d, dst.size_bytes(), idx, indices.size_bytes());
         KEISAN_PRAGMA_SIMD
         for (std::size_t i = 0; i < count; ++i) {
             d[i] = static_cast<T>(s[idx[i]]);
@@ -642,8 +652,15 @@ namespace keisan {
             std::size_t count,
             bool src_overlaps,
             bool idx_overlaps,
-            std::span<T> scratch
+            std::span<T> scratch,
+            std::size_t dst_bytes = 0
         ) {
+            if (!src_overlaps && dst_bytes > 0) {
+                KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, src, count * sizeof(SrcT));
+            }
+            if (!idx_overlaps && dst_bytes > 0) {
+                KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, indices, count * sizeof(IndexT));
+            }
             auto run_scatter = [&](const IndexT* idx_ptr) {
                 if (src_overlaps) {
                     detail::with_overlap_scratch<T, 1024>(
@@ -656,7 +673,8 @@ namespace keisan {
                         }
                     );
                 } else {
-                    for (std::size_t i = 0; i < count; ++i) dst[idx_ptr[i]] += static_cast<T>(src[i]);
+                    const SrcT* KEISAN_RESTRICT s = src;
+                    for (std::size_t i = 0; i < count; ++i) dst[idx_ptr[i]] += static_cast<T>(s[i]);
                 }
             };
 
@@ -702,7 +720,7 @@ namespace keisan {
             detail::memory_ranges_overlap(dst, dst_bytes, src, count * sizeof(T));
         const bool idx_overlaps = dst_overflow || idx_overflow ||
             detail::memory_ranges_overlap(dst, dst_bytes, indices, count * sizeof(IndexT));
-        detail::scatter_add_impl(dst, src, indices, count, src_overlaps, idx_overlaps, scratch);
+        detail::scatter_add_impl(dst, src, indices, count, src_overlaps, idx_overlaps, scratch, dst_bytes);
     }
 
     template<typename T, std::size_t DstExt, typename SrcT, std::size_t SrcExt, typename IndexT, std::size_t IdxExt>
@@ -723,7 +741,7 @@ namespace keisan {
         const std::size_t dst_bytes = dst.size() * sizeof(T);
         const bool src_overlaps = detail::memory_ranges_overlap(dst.data(), dst_bytes, src.data(), count * sizeof(SrcT));
         const bool idx_overlaps = detail::memory_ranges_overlap(dst.data(), dst_bytes, indices.data(), count * sizeof(IndexT));
-        detail::scatter_add_impl(dst.data(), src.data(), indices.data(), count, src_overlaps, idx_overlaps, scratch);
+        detail::scatter_add_impl(dst.data(), src.data(), indices.data(), count, src_overlaps, idx_overlaps, scratch, dst_bytes);
     }
 
     // ============================================================================
@@ -2320,6 +2338,7 @@ namespace keisan {
             [[maybe_unused]] std::size_t len_arg
         ) noexcept {
             const std::size_t len = (StaticLen > 0) ? StaticLen : len_arg;
+            KEISAN_ASSERT_NO_ALIAS(dst, len * sizeof(OutT), src, len * sizeof(InT));
             if constexpr (StaticLen > 0 && StaticLen <= 8) {
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
                     ((dst[I] = alpha * static_cast<OutT>(src[I])), ...);
@@ -2353,6 +2372,7 @@ namespace keisan {
             [[maybe_unused]] std::size_t len_arg
         ) noexcept {
             const std::size_t len = (StaticLen > 0) ? StaticLen : len_arg;
+            KEISAN_ASSERT_NO_ALIAS(dst, len * sizeof(OutT), src, len * sizeof(InT));
             if constexpr (StaticLen > 0 && StaticLen <= 8) {
                 [&]<std::size_t... I>(std::index_sequence<I...>) {
                     ((dst[I] += alpha * static_cast<OutT>(src[I])), ...);
@@ -2396,6 +2416,18 @@ namespace keisan {
             const std::size_t nx = (StaticNx > 0) ? StaticNx : dim_x;
             const std::size_t ny = (StaticNy > 0) ? StaticNy : dim_y;
             const std::size_t nz = (StaticNz > 0) ? StaticNz : dim_z;
+            {
+                const std::size_t in_dim_chk = (InDim > 0) ? InDim : (axis_idx == 0 ? nx : (axis_idx == 1 ? ny : nz));
+                const std::size_t od_chk = (OutDim > 0) ? OutDim : out_axis_dim;
+                const std::size_t in_elems = (axis_idx == 0) ? (in_dim_chk * ny * nz)
+                                            : (axis_idx == 1) ? (nx * in_dim_chk * nz)
+                                                              : (nx * ny * in_dim_chk);
+                const std::size_t out_elems = (axis_idx == 0) ? (od_chk * ny * nz)
+                                             : (axis_idx == 1) ? (nx * od_chk * nz)
+                                                               : (nx * ny * od_chk);
+                KEISAN_ASSERT_NO_ALIAS(out_tensor, out_elems * sizeof(OutT), op_matrix, od_chk * in_dim_chk * sizeof(MatT));
+                KEISAN_ASSERT_NO_ALIAS(out_tensor, out_elems * sizeof(OutT), in_tensor, in_elems * sizeof(InT));
+            }
             if constexpr (axis_idx == 0) {
                 const std::size_t n_pencils = ny * nz;
                 constexpr std::size_t static_in_dim = (InDim > 0) ? InDim : StaticNx;
