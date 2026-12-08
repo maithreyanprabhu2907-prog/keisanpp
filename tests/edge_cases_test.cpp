@@ -3679,6 +3679,17 @@ void test_issue_48_regressions() {
         }
         TEST_ASSERT(threw);
     }
+
+    // 4. contract_axis_rectangular with in_axis_dim == 0 must return cleanly without SIGFPE
+    {
+        const double dummy_mat[1] = {1.0};
+        const float dummy_in[1] = {1.0f};
+        float dummy_out[1] = {42.0f};
+        contract_axis_rectangular<Axis::X>(dummy_mat, dummy_in, dummy_out, 2, 0, 1, 1);
+        contract_axis_rectangular<Axis::Y>(dummy_mat, dummy_in, dummy_out, 2, 1, 0, 1);
+        contract_axis_rectangular<Axis::Z>(dummy_mat, dummy_in, dummy_out, 2, 1, 1, 0);
+        TEST_ASSERT(dummy_out[0] == 42.0f);
+    }
 }
 
 void test_issues_46_49_50_53() {

@@ -631,16 +631,12 @@ namespace keisan {
                     RealT best = std::abs(work[col * bs + col]);
                     for (std::size_t r = col + 1; r < bs; ++r) {
                         const RealT cand = std::abs(work[r * bs + col]);
-                        if (!std::isfinite(cand)) {
-                            singular = true;
-                            break;
-                        }
                         if (cand > best) {
                             best = cand;
                             piv = r;
                         }
                     }
-                    if (singular || !(best > RealT{0}) || !std::isfinite(best)) {
+                    if (!(best > RealT{0}) || !std::isfinite(best)) {
                         singular = true;
                         break;
                     }
@@ -1894,7 +1890,7 @@ namespace keisan {
         );
     }
 
-    // Zero-malloc Right-Preconditioned Restarted GMRES(m) (requires scratch.size() >= gmres_preconditioned_scratch_size(A.rows(), restart))
+    // Zero-malloc Right-Preconditioned Restarted GMRES(m) (requires scratch.size() >= gmres_preconditioned_scratch_size(A.rows(), restart); b and x must not alias)
     template<typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn>
         requires (!std::is_const_v<VecT> && std::invocable<PrecondFn&, std::span<const VecT>, std::span<VecT>>)
     inline KrylovResult<real_of_t<VecT>> gmres_solve(
@@ -2004,7 +2000,7 @@ namespace keisan {
         );
     }
 
-    // WorkspaceArena overloads for Restarted GMRES(m)
+    // WorkspaceArena overloads for Restarted GMRES(m) (b and x must not alias)
     template<typename MatT, typename IndexT, typename B_T, typename VecT>
         requires (!std::is_const_v<VecT>)
     inline KrylovResult<real_of_t<VecT>> gmres_solve(
@@ -2221,9 +2217,6 @@ namespace keisan {
             }
             if (r_norm <= tol_abs) {
                 return KrylovResult<RealT>{true, 0, r_norm, false, KrylovStatus::converged};
-            }
-            if (max_iters == 0) {
-                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::max_iterations};
             }
 
             assign_into(r_hat.data(), n, std::span<const VecT>(r.data(), n));

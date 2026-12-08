@@ -2501,7 +2501,7 @@ namespace keisan {
 
         const std::size_t in_axis_dim = (axis_idx == 0) ? dim_x : ((axis_idx == 1) ? dim_y : dim_z);
         const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
-        if (od > std::numeric_limits<std::size_t>::max() / in_axis_dim) [[unlikely]] {
+        if (in_axis_dim > 0 && od > std::numeric_limits<std::size_t>::max() / in_axis_dim) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_rectangular operator dimensions overflow");
             return;
         }
