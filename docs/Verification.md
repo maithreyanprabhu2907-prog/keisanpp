@@ -8,7 +8,7 @@ The `tools/` directory contains a standalone verification suite (`keisan_eigen_c
 
 ## Architecture & Independence
 
-- **Isolated from the main build:** `tools/` is listed in [`.gitignore`](../.gitignore) and is completely independent of the root `CMakeLists.txt` and `tests/`. It defines its own [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) (`project(keisan_eigen_tools VERSION 1.0.0 ...)`), requiring CMake ≥ 3.21 and C++20 (`CMAKE_CXX_STANDARD 20`, `CMAKE_CXX_EXTENSIONS OFF`).
+- **Isolated from the main build:** `tools/` is tracked in the repository (with `tools/build/` ignored in [`.gitignore`](../.gitignore)) and is completely independent of the root `CMakeLists.txt` and `tests/`. It defines its own [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) (`project(keisan_eigen_tools VERSION 1.0.0 ...)`), requiring CMake ≥ 3.21 and C++20 (`CMAKE_CXX_STANDARD 20`, `CMAKE_CXX_EXTENSIONS OFF`).
 - **Direct header consumption:** Creates an `INTERFACE` target `keisan_headers` pointing directly at `../include` (`${CMAKE_CURRENT_SOURCE_DIR}/../include`).
 - **Eigen 3.4.0 discovery:** Searches for a system installation via `find_package(Eigen3 3.4 QUIET NO_MODULE)` (falling back to `find_package(Eigen3 QUIET)`). If not found, it fetches **Eigen 3.4.0** automatically via `FetchContent` from `https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz` (with `EIGEN_BUILD_DOC`, `EIGEN_BUILD_TESTING`, `EIGEN_BUILD_PKGCONFIG`, and `BUILD_TESTING` forced `OFF`, and `CMAKE_POLICY_VERSION_MINIMUM` set to `3.5` if undefined for CMake 4.x compatibility).
 - **Optional OpenMP:** Links `OpenMP::OpenMP_CXX` when `find_package(OpenMP QUIET)` succeeds, exercising `keisan++` parallel paths.

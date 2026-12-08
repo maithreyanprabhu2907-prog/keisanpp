@@ -184,6 +184,23 @@ namespace keisan::simd {
 
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> abs(const SimdVec<std::complex<T>>& a) noexcept {
+        using V = SimdVec<T>;
+        const V ar = abs(a.re_);
+        const V ai = abs(a.im_);
+        const V m = max(ar, ai);
+        const V mn = min(ar, ai);
+        const auto is_zero = (m == V(T{0}));
+        const auto is_inf = (m == V(std::numeric_limits<T>::infinity()));
+        const auto special = is_zero || is_inf;
+        const V safe_m = select(special, V(T{1}), m);
+        const V r = mn / safe_m;
+        const V hyp = m * sqrt(V(T{1}) + r * r);
+        return select(special, m, hyp);
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<std::complex<T>> fma(
         const SimdVec<std::complex<T>>& a,
         const SimdVec<std::complex<T>>& b,
@@ -1798,7 +1815,12 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: StridedSpan size mismatch in assignment");
             const std::size_t n = dst.size();
             if (n == 0) return;
+            if (dst.stride() == 1) {
+                assign_fixed_extent<std::dynamic_extent>(dst.data(), n, src, std::forward<Scratch>(scratch));
+                return;
+            }
             decltype(auto) storage = as_operand_ref(src);
+            using StorageT = std::remove_cvref_t<decltype(storage)>;
             const char* dst_begin = reinterpret_cast<const char*>(dst.data());
             const std::size_t span_elems = (dst.stride() == 0) ? 1 : ((n - 1) * dst.stride() + 1);
             const char* dst_end = dst_begin + span_elems * sizeof(T);
@@ -1810,13 +1832,46 @@ namespace keisan {
                         for (std::size_t i = 0; i < n; ++i) { buf[i] = static_cast<T>(storage[i]); }
                     },
                     [&](const T* buf) {
-                        for (std::size_t i = 0; i < n; ++i) { dst[i] = buf[i]; }
+                        T* KEISAN_RESTRICT p = dst.data();
+                        const std::size_t s = dst.stride();
+                        for (std::size_t i = 0; i < n; ++i) { p[i * s] = buf[i]; }
                     }
                 );
                 return;
             }
-            for (std::size_t i = 0; i < n; ++i) {
-                dst[i] = static_cast<T>(storage[i]);
+            T* KEISAN_RESTRICT p = dst.data();
+            const std::size_t stride = dst.stride();
+            if constexpr (simd::is_supported_v<T>) {
+                using V = simd::SimdVec<T>;
+                if constexpr (can_eval_simd_v<StorageT, V>) {
+                    constexpr std::size_t W = V::width;
+                    alignas(alignof(V)) T buf[W];
+                    std::size_t i = 0;
+                    for (; i + W <= n; i += W) {
+                        storage.template eval_simd<V>(i).storea(buf);
+                        for (std::size_t k = 0; k < W; ++k) {
+                            p[k * stride] = buf[k];
+                        }
+                        p += W * stride;
+                    }
+                    for (; i < n; ++i) {
+                        *p = static_cast<T>(storage[i]);
+                        p += stride;
+                    }
+                    return;
+                }
+            }
+            std::size_t i = 0;
+            for (; i + 4 <= n; i += 4) {
+                p[0] = static_cast<T>(storage[i + 0]);
+                p[stride] = static_cast<T>(storage[i + 1]);
+                p[2 * stride] = static_cast<T>(storage[i + 2]);
+                p[3 * stride] = static_cast<T>(storage[i + 3]);
+                p += 4 * stride;
+            }
+            for (; i < n; ++i) {
+                *p = static_cast<T>(storage[i]);
+                p += stride;
             }
         }
 

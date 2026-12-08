@@ -112,32 +112,122 @@ namespace keisan {
             if constexpr (std::is_same_v<MatT, VecOutT> && simd::is_supported_v<VecOutT>) {
                 using V = simd::SimdVec<VecOutT>;
                 constexpr std::size_t W = V::width;
-                std::size_t c = 0;
-                for (; c + W <= cols; c += W) {
-                    V yv(VecOutT{0});
-                    std::size_t r = 0;
-                    for (; r + 4 <= rows; r += 4) {
-                        const V x0(static_cast<VecOutT>(x[r + 0]));
-                        const V x1(static_cast<VecOutT>(x[r + 1]));
-                        const V x2(static_cast<VecOutT>(x[r + 2]));
-                        const V x3(static_cast<VecOutT>(x[r + 3]));
-                        yv += V::loadu(A + (r + 0) * row_stride + c) * x0;
-                        yv += V::loadu(A + (r + 1) * row_stride + c) * x1;
-                        yv += V::loadu(A + (r + 2) * row_stride + c) * x2;
-                        yv += V::loadu(A + (r + 3) * row_stride + c) * x3;
+                if (rows <= 64) {
+                    std::size_t c = 0;
+                    for (; c + 4 * W <= cols; c += 4 * W) {
+                        V y0(VecOutT{0}), y1(VecOutT{0}), y2(VecOutT{0}), y3(VecOutT{0});
+                        std::size_t r = 0;
+                        for (; r + 4 <= rows; r += 4) {
+                            const V x0(static_cast<VecOutT>(x[r + 0]));
+                            const V x1(static_cast<VecOutT>(x[r + 1]));
+                            const V x2(static_cast<VecOutT>(x[r + 2]));
+                            const V x3(static_cast<VecOutT>(x[r + 3]));
+                            const MatT* r0 = A + (r + 0) * row_stride + c;
+                            const MatT* r1 = A + (r + 1) * row_stride + c;
+                            const MatT* r2 = A + (r + 2) * row_stride + c;
+                            const MatT* r3 = A + (r + 3) * row_stride + c;
+                            y0 = simd::fma(V::loadu(r0 + 0 * W), x0, y0);
+                            y1 = simd::fma(V::loadu(r0 + 1 * W), x0, y1);
+                            y2 = simd::fma(V::loadu(r0 + 2 * W), x0, y2);
+                            y3 = simd::fma(V::loadu(r0 + 3 * W), x0, y3);
+                            y0 = simd::fma(V::loadu(r1 + 0 * W), x1, y0);
+                            y1 = simd::fma(V::loadu(r1 + 1 * W), x1, y1);
+                            y2 = simd::fma(V::loadu(r1 + 2 * W), x1, y2);
+                            y3 = simd::fma(V::loadu(r1 + 3 * W), x1, y3);
+                            y0 = simd::fma(V::loadu(r2 + 0 * W), x2, y0);
+                            y1 = simd::fma(V::loadu(r2 + 1 * W), x2, y1);
+                            y2 = simd::fma(V::loadu(r2 + 2 * W), x2, y2);
+                            y3 = simd::fma(V::loadu(r2 + 3 * W), x2, y3);
+                            y0 = simd::fma(V::loadu(r3 + 0 * W), x3, y0);
+                            y1 = simd::fma(V::loadu(r3 + 1 * W), x3, y1);
+                            y2 = simd::fma(V::loadu(r3 + 2 * W), x3, y2);
+                            y3 = simd::fma(V::loadu(r3 + 3 * W), x3, y3);
+                        }
+                        for (; r < rows; ++r) {
+                            const V xr(static_cast<VecOutT>(x[r]));
+                            const MatT* rr = A + r * row_stride + c;
+                            y0 = simd::fma(V::loadu(rr + 0 * W), xr, y0);
+                            y1 = simd::fma(V::loadu(rr + 1 * W), xr, y1);
+                            y2 = simd::fma(V::loadu(rr + 2 * W), xr, y2);
+                            y3 = simd::fma(V::loadu(rr + 3 * W), xr, y3);
+                        }
+                        y0.storeu(y + c + 0 * W);
+                        y1.storeu(y + c + 1 * W);
+                        y2.storeu(y + c + 2 * W);
+                        y3.storeu(y + c + 3 * W);
                     }
-                    for (; r < rows; ++r) {
-                        const V xr(static_cast<VecOutT>(x[r]));
-                        yv += V::loadu(A + r * row_stride + c) * xr;
+                    for (; c + W <= cols; c += W) {
+                        V yv(VecOutT{0});
+                        for (std::size_t r = 0; r < rows; ++r) {
+                            const V xr(static_cast<VecOutT>(x[r]));
+                            yv = simd::fma(V::loadu(A + r * row_stride + c), xr, yv);
+                        }
+                        yv.storeu(y + c);
                     }
-                    yv.storeu(y + c);
-                }
-                for (; c < cols; ++c) {
-                    VecOutT sum{0};
-                    for (std::size_t r = 0; r < rows; ++r) {
-                        sum += A[r * row_stride + c] * static_cast<VecOutT>(x[r]);
+                    for (; c < cols; ++c) {
+                        VecOutT sum{0};
+                        for (std::size_t r = 0; r < rows; ++r) {
+                            sum += A[r * row_stride + c] * static_cast<VecOutT>(x[r]);
+                        }
+                        y[c] = sum;
                     }
-                    y[c] = sum;
+                } else {
+                    constexpr std::size_t BC = 1024;
+                    for (std::size_t c0 = 0; c0 < cols; c0 += BC) {
+                        const std::size_t c1 = (c0 + BC < cols) ? (c0 + BC) : cols;
+                        std::size_t r = 0;
+                        for (; r + 4 <= rows; r += 4) {
+                            const V x0(static_cast<VecOutT>(x[r + 0]));
+                            const V x1(static_cast<VecOutT>(x[r + 1]));
+                            const V x2(static_cast<VecOutT>(x[r + 2]));
+                            const V x3(static_cast<VecOutT>(x[r + 3]));
+                            const MatT* r0 = A + (r + 0) * row_stride;
+                            const MatT* r1 = A + (r + 1) * row_stride;
+                            const MatT* r2 = A + (r + 2) * row_stride;
+                            const MatT* r3 = A + (r + 3) * row_stride;
+                            std::size_t c = c0;
+                            for (; c + 2 * W <= c1; c += 2 * W) {
+                                V y0 = V::loadu(y + c);
+                                V y1 = V::loadu(y + c + W);
+                                y0 = simd::fma(V::loadu(r0 + c), x0, y0);
+                                y1 = simd::fma(V::loadu(r0 + c + W), x0, y1);
+                                y0 = simd::fma(V::loadu(r1 + c), x1, y0);
+                                y1 = simd::fma(V::loadu(r1 + c + W), x1, y1);
+                                y0 = simd::fma(V::loadu(r2 + c), x2, y0);
+                                y1 = simd::fma(V::loadu(r2 + c + W), x2, y1);
+                                y0 = simd::fma(V::loadu(r3 + c), x3, y0);
+                                y1 = simd::fma(V::loadu(r3 + c + W), x3, y1);
+                                y0.storeu(y + c);
+                                y1.storeu(y + c + W);
+                            }
+                            for (; c + W <= c1; c += W) {
+                                V y0 = V::loadu(y + c);
+                                y0 = simd::fma(V::loadu(r0 + c), x0, y0);
+                                y0 = simd::fma(V::loadu(r1 + c), x1, y0);
+                                y0 = simd::fma(V::loadu(r2 + c), x2, y0);
+                                y0 = simd::fma(V::loadu(r3 + c), x3, y0);
+                                y0.storeu(y + c);
+                            }
+                            for (; c < c1; ++c) {
+                                y[c] += r0[c] * static_cast<VecOutT>(x[r + 0])
+                                      + r1[c] * static_cast<VecOutT>(x[r + 1])
+                                      + r2[c] * static_cast<VecOutT>(x[r + 2])
+                                      + r3[c] * static_cast<VecOutT>(x[r + 3]);
+                            }
+                        }
+                        for (; r < rows; ++r) {
+                            const V xr(static_cast<VecOutT>(x[r]));
+                            const MatT* rr = A + r * row_stride;
+                            std::size_t c = c0;
+                            for (; c + W <= c1; c += W) {
+                                V y0 = simd::fma(V::loadu(rr + c), xr, V::loadu(y + c));
+                                y0.storeu(y + c);
+                            }
+                            for (; c < c1; ++c) {
+                                y[c] += rr[c] * static_cast<VecOutT>(x[r]);
+                            }
+                        }
+                    }
                 }
                 return;
             }
@@ -1701,9 +1791,96 @@ namespace keisan {
         std::size_t num_tuples,
         std::size_t tuple_size
     ) {
-        for (std::size_t i = 0; i < num_tuples; ++i) {
-            for (std::size_t v = 0; v < tuple_size; ++v) {
-                dst_soa[v * num_tuples + i] = src_aos[i * tuple_size + v];
+        if (num_tuples == 0 || tuple_size == 0) return;
+        if (tuple_size == 1) {
+            for (std::size_t i = 0; i < num_tuples; ++i) {
+                dst_soa[i] = src_aos[i];
+            }
+            return;
+        }
+#if defined(KEISAN_HAS_NEON)
+        if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
+            constexpr std::size_t W = simd::SimdVec<T>::width;
+            if (tuple_size == 2) {
+                std::size_t i = 0;
+                for (; i + W <= num_tuples; i += W) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        const float32x4x2_t v = vld2q_f32(src_aos + i * 2);
+                        vst1q_f32(dst_soa + i, v.val[0]);
+                        vst1q_f32(dst_soa + num_tuples + i, v.val[1]);
+                    } else {
+                        const float64x2x2_t v = vld2q_f64(src_aos + i * 2);
+                        vst1q_f64(dst_soa + i, v.val[0]);
+                        vst1q_f64(dst_soa + num_tuples + i, v.val[1]);
+                    }
+                }
+                for (; i < num_tuples; ++i) {
+                    dst_soa[i] = src_aos[i * 2 + 0];
+                    dst_soa[num_tuples + i] = src_aos[i * 2 + 1];
+                }
+                return;
+            }
+            if (tuple_size == 3) {
+                std::size_t i = 0;
+                for (; i + W <= num_tuples; i += W) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        const float32x4x3_t v = vld3q_f32(src_aos + i * 3);
+                        vst1q_f32(dst_soa + 0 * num_tuples + i, v.val[0]);
+                        vst1q_f32(dst_soa + 1 * num_tuples + i, v.val[1]);
+                        vst1q_f32(dst_soa + 2 * num_tuples + i, v.val[2]);
+                    } else {
+                        const float64x2x3_t v = vld3q_f64(src_aos + i * 3);
+                        vst1q_f64(dst_soa + 0 * num_tuples + i, v.val[0]);
+                        vst1q_f64(dst_soa + 1 * num_tuples + i, v.val[1]);
+                        vst1q_f64(dst_soa + 2 * num_tuples + i, v.val[2]);
+                    }
+                }
+                for (; i < num_tuples; ++i) {
+                    dst_soa[0 * num_tuples + i] = src_aos[i * 3 + 0];
+                    dst_soa[1 * num_tuples + i] = src_aos[i * 3 + 1];
+                    dst_soa[2 * num_tuples + i] = src_aos[i * 3 + 2];
+                }
+                return;
+            }
+            if (tuple_size == 4) {
+                std::size_t i = 0;
+                for (; i + W <= num_tuples; i += W) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        const float32x4x4_t v = vld4q_f32(src_aos + i * 4);
+                        vst1q_f32(dst_soa + 0 * num_tuples + i, v.val[0]);
+                        vst1q_f32(dst_soa + 1 * num_tuples + i, v.val[1]);
+                        vst1q_f32(dst_soa + 2 * num_tuples + i, v.val[2]);
+                        vst1q_f32(dst_soa + 3 * num_tuples + i, v.val[3]);
+                    } else {
+                        const float64x2x4_t v = vld4q_f64(src_aos + i * 4);
+                        vst1q_f64(dst_soa + 0 * num_tuples + i, v.val[0]);
+                        vst1q_f64(dst_soa + 1 * num_tuples + i, v.val[1]);
+                        vst1q_f64(dst_soa + 2 * num_tuples + i, v.val[2]);
+                        vst1q_f64(dst_soa + 3 * num_tuples + i, v.val[3]);
+                    }
+                }
+                for (; i < num_tuples; ++i) {
+                    dst_soa[0 * num_tuples + i] = src_aos[i * 4 + 0];
+                    dst_soa[1 * num_tuples + i] = src_aos[i * 4 + 1];
+                    dst_soa[2 * num_tuples + i] = src_aos[i * 4 + 2];
+                    dst_soa[3 * num_tuples + i] = src_aos[i * 4 + 3];
+                }
+                return;
+            }
+        }
+#endif
+        constexpr std::size_t BI = 64;
+        constexpr std::size_t BV = 8;
+        for (std::size_t i0 = 0; i0 < num_tuples; i0 += BI) {
+            const std::size_t i1 = (i0 + BI < num_tuples) ? (i0 + BI) : num_tuples;
+            for (std::size_t v0 = 0; v0 < tuple_size; v0 += BV) {
+                const std::size_t v1 = (v0 + BV < tuple_size) ? (v0 + BV) : tuple_size;
+                for (std::size_t i = i0; i < i1; ++i) {
+                    const T* src_row = src_aos + i * tuple_size;
+                    for (std::size_t v = v0; v < v1; ++v) {
+                        dst_soa[v * num_tuples + i] = src_row[v];
+                    }
+                }
             }
         }
     }
@@ -1720,9 +1897,13 @@ namespace keisan {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: transpose_aos_to_soa span size too small");
             return;
         }
-        for (std::size_t i = 0; i < num_tuples; ++i) {
-            for (std::size_t v = 0; v < tuple_size; ++v) {
-                dst_soa[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
+        if constexpr (std::is_same_v<std::remove_const_t<SrcT>, DstT>) {
+            transpose_aos_to_soa<DstT>(src_aos.data(), dst_soa.data(), num_tuples, tuple_size);
+        } else {
+            for (std::size_t i = 0; i < num_tuples; ++i) {
+                for (std::size_t v = 0; v < tuple_size; ++v) {
+                    dst_soa[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
+                }
             }
         }
     }
@@ -1734,9 +1915,102 @@ namespace keisan {
         std::size_t num_tuples,
         std::size_t tuple_size
     ) {
-        for (std::size_t v = 0; v < tuple_size; ++v) {
+        if (num_tuples == 0 || tuple_size == 0) return;
+        if (tuple_size == 1) {
             for (std::size_t i = 0; i < num_tuples; ++i) {
-                dst_aos[i * tuple_size + v] = src_soa[v * num_tuples + i];
+                dst_aos[i] = src_soa[i];
+            }
+            return;
+        }
+#if defined(KEISAN_HAS_NEON)
+        if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
+            constexpr std::size_t W = simd::SimdVec<T>::width;
+            if (tuple_size == 2) {
+                std::size_t i = 0;
+                for (; i + W <= num_tuples; i += W) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        float32x4x2_t v;
+                        v.val[0] = vld1q_f32(src_soa + i);
+                        v.val[1] = vld1q_f32(src_soa + num_tuples + i);
+                        vst2q_f32(dst_aos + i * 2, v);
+                    } else {
+                        float64x2x2_t v;
+                        v.val[0] = vld1q_f64(src_soa + i);
+                        v.val[1] = vld1q_f64(src_soa + num_tuples + i);
+                        vst2q_f64(dst_aos + i * 2, v);
+                    }
+                }
+                for (; i < num_tuples; ++i) {
+                    dst_aos[i * 2 + 0] = src_soa[i];
+                    dst_aos[i * 2 + 1] = src_soa[num_tuples + i];
+                }
+                return;
+            }
+            if (tuple_size == 3) {
+                std::size_t i = 0;
+                for (; i + W <= num_tuples; i += W) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        float32x4x3_t v;
+                        v.val[0] = vld1q_f32(src_soa + 0 * num_tuples + i);
+                        v.val[1] = vld1q_f32(src_soa + 1 * num_tuples + i);
+                        v.val[2] = vld1q_f32(src_soa + 2 * num_tuples + i);
+                        vst3q_f32(dst_aos + i * 3, v);
+                    } else {
+                        float64x2x3_t v;
+                        v.val[0] = vld1q_f64(src_soa + 0 * num_tuples + i);
+                        v.val[1] = vld1q_f64(src_soa + 1 * num_tuples + i);
+                        v.val[2] = vld1q_f64(src_soa + 2 * num_tuples + i);
+                        vst3q_f64(dst_aos + i * 3, v);
+                    }
+                }
+                for (; i < num_tuples; ++i) {
+                    dst_aos[i * 3 + 0] = src_soa[0 * num_tuples + i];
+                    dst_aos[i * 3 + 1] = src_soa[1 * num_tuples + i];
+                    dst_aos[i * 3 + 2] = src_soa[2 * num_tuples + i];
+                }
+                return;
+            }
+            if (tuple_size == 4) {
+                std::size_t i = 0;
+                for (; i + W <= num_tuples; i += W) {
+                    if constexpr (std::is_same_v<T, float>) {
+                        float32x4x4_t v;
+                        v.val[0] = vld1q_f32(src_soa + 0 * num_tuples + i);
+                        v.val[1] = vld1q_f32(src_soa + 1 * num_tuples + i);
+                        v.val[2] = vld1q_f32(src_soa + 2 * num_tuples + i);
+                        v.val[3] = vld1q_f32(src_soa + 3 * num_tuples + i);
+                        vst4q_f32(dst_aos + i * 4, v);
+                    } else {
+                        float64x2x4_t v;
+                        v.val[0] = vld1q_f64(src_soa + 0 * num_tuples + i);
+                        v.val[1] = vld1q_f64(src_soa + 1 * num_tuples + i);
+                        v.val[2] = vld1q_f64(src_soa + 2 * num_tuples + i);
+                        v.val[3] = vld1q_f64(src_soa + 3 * num_tuples + i);
+                        vst4q_f64(dst_aos + i * 4, v);
+                    }
+                }
+                for (; i < num_tuples; ++i) {
+                    dst_aos[i * 4 + 0] = src_soa[0 * num_tuples + i];
+                    dst_aos[i * 4 + 1] = src_soa[1 * num_tuples + i];
+                    dst_aos[i * 4 + 2] = src_soa[2 * num_tuples + i];
+                    dst_aos[i * 4 + 3] = src_soa[3 * num_tuples + i];
+                }
+                return;
+            }
+        }
+#endif
+        constexpr std::size_t BI = 64;
+        constexpr std::size_t BV = 8;
+        for (std::size_t i0 = 0; i0 < num_tuples; i0 += BI) {
+            const std::size_t i1 = (i0 + BI < num_tuples) ? (i0 + BI) : num_tuples;
+            for (std::size_t v0 = 0; v0 < tuple_size; v0 += BV) {
+                const std::size_t v1 = (v0 + BV < tuple_size) ? (v0 + BV) : tuple_size;
+                for (std::size_t i = i0; i < i1; ++i) {
+                    T* dst_row = dst_aos + i * tuple_size;
+                    for (std::size_t v = v0; v < v1; ++v) {
+                        dst_row[v] = src_soa[v * num_tuples + i];
+                    }
+                }
             }
         }
     }
@@ -1753,9 +2027,13 @@ namespace keisan {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: transpose_soa_to_aos span size too small");
             return;
         }
-        for (std::size_t v = 0; v < tuple_size; ++v) {
+        if constexpr (std::is_same_v<std::remove_const_t<SrcT>, DstT>) {
+            transpose_soa_to_aos<DstT>(src_soa.data(), dst_aos.data(), num_tuples, tuple_size);
+        } else {
             for (std::size_t i = 0; i < num_tuples; ++i) {
-                dst_aos[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
+                for (std::size_t v = 0; v < tuple_size; ++v) {
+                    dst_aos[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
+                }
             }
         }
     }

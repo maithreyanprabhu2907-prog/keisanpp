@@ -60,16 +60,11 @@ namespace keisan {
             }
             template<typename V>
             static V combine_simd(V a, V b) noexcept {
-                return simd::select((b > a) || (b != b), b, a);
+                return simd::max_nan(a, b);
             }
             template<typename V>
             static ResType finish_simd(V a, V b) noexcept {
-                const V m = combine_simd(a, b);
-                ResType res = identity();
-                for (std::size_t k = 0; k < V::width; ++k) {
-                    res = combine(res, m[k]);
-                }
-                return res;
+                return simd::reduce_max_nan(simd::max_nan(a, b));
             }
         };
 
@@ -169,10 +164,9 @@ namespace keisan {
         struct AbsTransform {
             const OpT& op;
             static constexpr bool has_simd =
-                !is_complex_v<Val> &&
-                std::is_same_v<Val, ResType> &&
-                std::is_floating_point_v<Val> &&
-                can_all_eval_simd<ResType, OpT>();
+                std::is_same_v<typename real_of<Val>::type, ResType> &&
+                std::is_floating_point_v<ResType> &&
+                can_all_eval_simd<Val, OpT>();
             using simd_vec = simd::SimdVec<ResType>;
             KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 return abs_as_res<ResType, Val>(op[i]);
@@ -187,11 +181,21 @@ namespace keisan {
             }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd(std::size_t i) const {
-                return simd::abs(op.template eval_simd<V>(i));
+                if constexpr (is_complex_v<Val>) {
+                    using CV = simd::SimdVec<Val>;
+                    return simd::abs(op.template eval_simd<CV>(i));
+                } else {
+                    return simd::abs(op.template eval_simd<V>(i));
+                }
             }
             template<typename V>
             KEISAN_HOST_DEVICE_INLINE V eval_simd_aligned(std::size_t i) const {
-                return simd::abs(op.template eval_simd_aligned<V>(i));
+                if constexpr (is_complex_v<Val>) {
+                    using CV = simd::SimdVec<Val>;
+                    return simd::abs(op.template eval_simd_aligned<CV>(i));
+                } else {
+                    return simd::abs(op.template eval_simd_aligned<V>(i));
+                }
             }
         };
 
@@ -476,14 +480,20 @@ namespace keisan {
                         constexpr bool Aligned = decltype(aligned_tag)::value;
                         V acc0(CombineOp::identity());
                         V acc1(CombineOp::identity());
+                        V acc2(CombineOp::identity());
+                        V acc3(CombineOp::identity());
                         std::size_t i = start;
-                        for (; i + 2 * W <= end; i += 2 * W) {
+                        for (; i + 4 * W <= end; i += 4 * W) {
                             if constexpr (Aligned) {
                                 acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd_aligned<V>(i));
                                 acc1 = CombineOp::combine_simd(acc1, fn.template eval_simd_aligned<V>(i + W));
+                                acc2 = CombineOp::combine_simd(acc2, fn.template eval_simd_aligned<V>(i + 2 * W));
+                                acc3 = CombineOp::combine_simd(acc3, fn.template eval_simd_aligned<V>(i + 3 * W));
                             } else {
                                 acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd<V>(i));
                                 acc1 = CombineOp::combine_simd(acc1, fn.template eval_simd<V>(i + W));
+                                acc2 = CombineOp::combine_simd(acc2, fn.template eval_simd<V>(i + 2 * W));
+                                acc3 = CombineOp::combine_simd(acc3, fn.template eval_simd<V>(i + 3 * W));
                             }
                         }
                         for (; i + W <= end; i += W) {
@@ -493,7 +503,9 @@ namespace keisan {
                                 acc0 = CombineOp::combine_simd(acc0, fn.template eval_simd<V>(i));
                             }
                         }
-                        ResType total = CombineOp::finish_simd(acc0, acc1);
+                        ResType total = CombineOp::finish_simd(
+                            CombineOp::combine_simd(acc0, acc1),
+                            CombineOp::combine_simd(acc2, acc3));
                         for (; i < end; ++i) {
                             total = CombineOp::combine(total, fn.eval(i));
                         }
@@ -732,6 +744,52 @@ namespace keisan {
         using OpT = std::remove_cvref_t<decltype(op)>;
         using DefaultT = std::remove_const_t<typename OpT::value_type>;
         using ResType = detail::select_acc_t<AccT, DefaultT>;
+        if constexpr (detail::is_strided_span_v<OpT>) {
+            if (!std::is_constant_evaluated()) {
+                if (op.stride() == 1) {
+                    return sum<AccT>(std::span<const DefaultT>(op.data(), op.size()), policy);
+                }
+#if defined(KEISAN_HAS_NEON)
+                if (policy == ReductionPolicy::FAST && std::is_same_v<ResType, DefaultT> &&
+                    (std::is_same_v<DefaultT, float> || std::is_same_v<DefaultT, double>)) {
+                    const std::size_t n = op.size();
+                    const std::size_t s = op.stride();
+                    const DefaultT* KEISAN_RESTRICT p = op.data();
+                    if (s == 2 || s == 3 || s == 4) {
+                        auto run_strided = [&]<std::size_t Stride>() {
+                            using V = simd::SimdVec<DefaultT>;
+                            constexpr std::size_t W = V::width;
+                            auto load_k = [](const DefaultT* ptr) noexcept {
+                                if constexpr (std::is_same_v<DefaultT, float>) {
+                                    if constexpr (Stride == 2) return V(vld2q_f32(ptr).val[0]);
+                                    else if constexpr (Stride == 3) return V(vld3q_f32(ptr).val[0]);
+                                    else return V(vld4q_f32(ptr).val[0]);
+                                } else {
+                                    if constexpr (Stride == 2) return V(vld2q_f64(ptr).val[0]);
+                                    else if constexpr (Stride == 3) return V(vld3q_f64(ptr).val[0]);
+                                    else return V(vld4q_f64(ptr).val[0]);
+                                }
+                            };
+                            V acc0(DefaultT{0}), acc1(DefaultT{0});
+                            std::size_t i = 0;
+                            for (; i + 2 * W < n; i += 2 * W) {
+                                acc0 += load_k(p + i * Stride);
+                                acc1 += load_k(p + (i + W) * Stride);
+                            }
+                            DefaultT total = simd::reduce_add(acc0 + acc1);
+                            for (; i < n; ++i) {
+                                total += p[i * Stride];
+                            }
+                            return total;
+                        };
+                        if (s == 2) return run_strided.template operator()<2>();
+                        if (s == 3) return run_strided.template operator()<3>();
+                        return run_strided.template operator()<4>();
+                    }
+                }
+#endif
+            }
+        }
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             op.size(),
             detail::SumTransform<OpT, ResType>{op},
@@ -757,6 +815,18 @@ namespace keisan {
             std::remove_const_t<typename RhsOpT::value_type>
         >;
         using ResType = detail::select_acc_t<AccT, DefaultT>;
+        if constexpr (detail::is_strided_span_v<LhsOpT>) {
+            if (!std::is_constant_evaluated() && lhs_op.stride() == 1) {
+                using LhsVal = std::remove_const_t<typename LhsOpT::value_type>;
+                return dot<AccT>(std::span<const LhsVal>(lhs_op.data(), lhs_op.size()), rhs, policy);
+            }
+        }
+        if constexpr (detail::is_strided_span_v<RhsOpT>) {
+            if (!std::is_constant_evaluated() && rhs_op.stride() == 1) {
+                using RhsVal = std::remove_const_t<typename RhsOpT::value_type>;
+                return dot<AccT>(lhs, std::span<const RhsVal>(rhs_op.data(), rhs_op.size()), policy);
+            }
+        }
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             lhs.size(),
             detail::DotTransform<LhsOpT, RhsOpT, ResType, false>{lhs_op, rhs_op},
@@ -895,35 +965,31 @@ namespace keisan {
                         constexpr bool Aligned = decltype(aligned_tag)::value;
                         V vmin0(first);
                         V vmin1(first);
+                        V vmin2(first);
+                        V vmin3(first);
                         std::size_t i = 0;
-                        for (; i + 2 * W <= n; i += 2 * W) {
-                            const V v0 = [&]() {
-                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
-                                else { return op.template eval_simd<V>(i); }
-                            }();
-                            vmin0 = simd::select((v0 < vmin0) || (v0 != v0), v0, vmin0);
-                            const V v1 = [&]() {
-                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i + W); }
-                                else { return op.template eval_simd<V>(i + W); }
-                            }();
-                            vmin1 = simd::select((v1 < vmin1) || (v1 != v1), v1, vmin1);
+                        auto load_v = [&](std::size_t idx) {
+                            if constexpr (Aligned) { return op.template eval_simd_aligned<V>(idx); }
+                            else { return op.template eval_simd<V>(idx); }
+                        };
+                        for (; i + 4 * W <= n; i += 4 * W) {
+                            vmin0 = simd::min_nan(vmin0, load_v(i));
+                            vmin1 = simd::min_nan(vmin1, load_v(i + W));
+                            vmin2 = simd::min_nan(vmin2, load_v(i + 2 * W));
+                            vmin3 = simd::min_nan(vmin3, load_v(i + 3 * W));
                         }
                         for (; i + W <= n; i += W) {
-                            const V v0 = [&]() {
-                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
-                                else { return op.template eval_simd<V>(i); }
-                            }();
-                            vmin0 = simd::select((v0 < vmin0) || (v0 != v0), v0, vmin0);
+                            vmin0 = simd::min_nan(vmin0, load_v(i));
                         }
-                        vmin0 = simd::select((vmin1 < vmin0) || (vmin1 != vmin1), vmin1, vmin0);
-                        value_type res = first;
-                        for (std::size_t k = 0; k < W; ++k) {
-                            const value_type v = vmin0[k];
-                            if (std::isnan(v) || v < res) { res = v; }
-                        }
+                        const V vmin = simd::min_nan(simd::min_nan(vmin0, vmin1), simd::min_nan(vmin2, vmin3));
+                        value_type res = simd::reduce_min_nan(vmin);
                         for (; i < n; ++i) {
                             const value_type v = static_cast<value_type>(op[i]);
-                            if (std::isnan(v) || v < res) { res = v; }
+                            if constexpr (std::is_floating_point_v<value_type>) {
+                                if (std::isnan(v) || v < res) { res = v; }
+                            } else {
+                                if (v < res) { res = v; }
+                            }
                         }
                         return res;
                     };
@@ -965,35 +1031,31 @@ namespace keisan {
                         constexpr bool Aligned = decltype(aligned_tag)::value;
                         V vmax0(first);
                         V vmax1(first);
+                        V vmax2(first);
+                        V vmax3(first);
                         std::size_t i = 0;
-                        for (; i + 2 * W <= n; i += 2 * W) {
-                            const V v0 = [&]() {
-                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
-                                else { return op.template eval_simd<V>(i); }
-                            }();
-                            vmax0 = simd::select((v0 > vmax0) || (v0 != v0), v0, vmax0);
-                            const V v1 = [&]() {
-                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i + W); }
-                                else { return op.template eval_simd<V>(i + W); }
-                            }();
-                            vmax1 = simd::select((v1 > vmax1) || (v1 != v1), v1, vmax1);
+                        auto load_v = [&](std::size_t idx) {
+                            if constexpr (Aligned) { return op.template eval_simd_aligned<V>(idx); }
+                            else { return op.template eval_simd<V>(idx); }
+                        };
+                        for (; i + 4 * W <= n; i += 4 * W) {
+                            vmax0 = simd::max_nan(vmax0, load_v(i));
+                            vmax1 = simd::max_nan(vmax1, load_v(i + W));
+                            vmax2 = simd::max_nan(vmax2, load_v(i + 2 * W));
+                            vmax3 = simd::max_nan(vmax3, load_v(i + 3 * W));
                         }
                         for (; i + W <= n; i += W) {
-                            const V v0 = [&]() {
-                                if constexpr (Aligned) { return op.template eval_simd_aligned<V>(i); }
-                                else { return op.template eval_simd<V>(i); }
-                            }();
-                            vmax0 = simd::select((v0 > vmax0) || (v0 != v0), v0, vmax0);
+                            vmax0 = simd::max_nan(vmax0, load_v(i));
                         }
-                        vmax0 = simd::select((vmax1 > vmax0) || (vmax1 != vmax1), vmax1, vmax0);
-                        value_type res = first;
-                        for (std::size_t k = 0; k < W; ++k) {
-                            const value_type v = vmax0[k];
-                            if (std::isnan(v) || v > res) { res = v; }
-                        }
+                        const V vmax = simd::max_nan(simd::max_nan(vmax0, vmax1), simd::max_nan(vmax2, vmax3));
+                        value_type res = simd::reduce_max_nan(vmax);
                         for (; i < n; ++i) {
                             const value_type v = static_cast<value_type>(op[i]);
-                            if (std::isnan(v) || v > res) { res = v; }
+                            if constexpr (std::is_floating_point_v<value_type>) {
+                                if (std::isnan(v) || v > res) { res = v; }
+                            } else {
+                                if (v > res) { res = v; }
+                            }
                         }
                         return res;
                     };
@@ -1195,6 +1257,18 @@ namespace keisan {
             std::remove_const_t<typename RhsOpT::value_type>
         >;
         using ResType = detail::select_acc_t<AccT, DefaultT>;
+        if constexpr (detail::is_strided_span_v<LhsOpT>) {
+            if (lhs_op.stride() == 1) {
+                using LhsVal = std::remove_const_t<typename LhsOpT::value_type>;
+                return dot_parallel<AccT>(std::span<const LhsVal>(lhs_op.data(), lhs_op.size()), rhs, policy);
+            }
+        }
+        if constexpr (detail::is_strided_span_v<RhsOpT>) {
+            if (rhs_op.stride() == 1) {
+                using RhsVal = std::remove_const_t<typename RhsOpT::value_type>;
+                return dot_parallel<AccT>(lhs, std::span<const RhsVal>(rhs_op.data(), rhs_op.size()), policy);
+            }
+        }
         return detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
             lhs.size(),
             detail::DotTransform<LhsOpT, RhsOpT, ResType, false>{lhs_op, rhs_op},
