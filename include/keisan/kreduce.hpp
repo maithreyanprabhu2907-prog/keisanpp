@@ -1064,26 +1064,43 @@ namespace keisan {
                         using V = simd::SimdVec<T>;
                         if constexpr (detail::can_eval_simd_v<Storage, V>) {
                             constexpr std::size_t W = V::width;
-                            const bool dst_aligned = simd::is_aligned<alignof(V)>(p + start);
-                            const bool src_aligned = (start % W == 0) && storage.template is_aligned<alignof(V)>();
                             auto run_assign = [&](auto dst_tag, auto src_tag) {
                                 constexpr bool DstAligned = decltype(dst_tag)::value;
                                 constexpr bool SrcAligned = decltype(src_tag)::value;
+                                auto eval_v = [&](std::size_t idx) {
+                                    if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(idx); }
+                                    else { return storage.template eval_simd<V>(idx); }
+                                };
+                                auto store_v = [&](std::size_t idx, const V& v) {
+                                    if constexpr (DstAligned) { v.storea(p + idx); }
+                                    else { v.storeu(p + idx); }
+                                };
+                                for (; i + 4 * W <= end; i += 4 * W) {
+                                    const V v0 = eval_v(i);
+                                    const V v1 = eval_v(i + W);
+                                    const V v2 = eval_v(i + 2 * W);
+                                    const V v3 = eval_v(i + 3 * W);
+                                    store_v(i, v0);
+                                    store_v(i + W, v1);
+                                    store_v(i + 2 * W, v2);
+                                    store_v(i + 3 * W, v3);
+                                }
                                 for (; i + W <= end; i += W) {
-                                    const V v = [&]() {
-                                        if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
-                                        else { return storage.template eval_simd<V>(i); }
-                                    }();
-                                    if constexpr (DstAligned) { v.storea(p + i); }
-                                    else { v.storeu(p + i); }
+                                    store_v(i, eval_v(i));
                                 }
                             };
-                            if (dst_aligned && src_aligned) {
-                                run_assign(std::true_type{}, std::true_type{});
-                            } else if (dst_aligned) {
-                                run_assign(std::true_type{}, std::false_type{});
-                            } else if (src_aligned) {
-                                run_assign(std::false_type{}, std::true_type{});
+                            if constexpr (simd::needs_alignment_dispatch) {
+                                const bool dst_aligned = simd::is_aligned<alignof(V)>(p + start);
+                                const bool src_aligned = (start % W == 0) && storage.template is_aligned<alignof(V)>();
+                                if (dst_aligned && src_aligned) {
+                                    run_assign(std::true_type{}, std::true_type{});
+                                } else if (dst_aligned) {
+                                    run_assign(std::true_type{}, std::false_type{});
+                                } else if (src_aligned) {
+                                    run_assign(std::false_type{}, std::true_type{});
+                                } else {
+                                    run_assign(std::false_type{}, std::false_type{});
+                                }
                             } else {
                                 run_assign(std::false_type{}, std::false_type{});
                             }

@@ -162,6 +162,14 @@ namespace keisan::simd {
     template<typename T>
     struct SimdVec;
 
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
+    inline constexpr bool needs_alignment_dispatch = false;
+#elif !defined(KEISAN_HAS_STD_SIMD) && !defined(KEISAN_HAS_X86_INTRIN) && !defined(KEISAN_HAS_NEON)
+    inline constexpr bool needs_alignment_dispatch = false;
+#else
+    inline constexpr bool needs_alignment_dispatch = true;
+#endif
+
 #if defined(KEISAN_HAS_STD_SIMD)
 
     template<typename T>
@@ -1104,9 +1112,7 @@ namespace keisan::simd {
         KEISAN_FORCE_INLINE void storea(double* p) const noexcept { vst1q_f64(std::assume_aligned<16>(p), v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE double operator[](std::size_t lane) const noexcept {
-            double tmp[2];
-            vst1q_f64(tmp, v_);
-            return tmp[lane];
+            return (lane == 0) ? vgetq_lane_f64(v_, 0) : vgetq_lane_f64(v_, 1);
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+() const noexcept { return *this; }
@@ -1152,9 +1158,12 @@ namespace keisan::simd {
         KEISAN_FORCE_INLINE void storea(float* p) const noexcept { vst1q_f32(std::assume_aligned<16>(p), v_); }
 
         [[nodiscard]] KEISAN_FORCE_INLINE float operator[](std::size_t lane) const noexcept {
-            float tmp[4];
-            vst1q_f32(tmp, v_);
-            return tmp[lane];
+            switch (lane) {
+                case 0: return vgetq_lane_f32(v_, 0);
+                case 1: return vgetq_lane_f32(v_, 1);
+                case 2: return vgetq_lane_f32(v_, 2);
+                default: return vgetq_lane_f32(v_, 3);
+            }
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+() const noexcept { return *this; }
@@ -1197,6 +1206,22 @@ namespace keisan::simd {
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> fma(const SimdVec<float>& a, const SimdVec<float>& b, const SimdVec<float>& c) noexcept {
         return SimdVec<float>(vfmaq_f32(c.v_, a.v_, b.v_));
+    }
+
+    // c - a * b (single fmls instruction on AArch64 NEON)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> fnma(const SimdVec<double>& a, const SimdVec<double>& b, const SimdVec<double>& c) noexcept {
+        return SimdVec<double>(vfmsq_f64(c.v_, a.v_, b.v_));
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> fnma(const SimdVec<float>& a, const SimdVec<float>& b, const SimdVec<float>& c) noexcept {
+        return SimdVec<float>(vfmsq_f32(c.v_, a.v_, b.v_));
+    }
+
+    // a * b - c
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> fms(const SimdVec<double>& a, const SimdVec<double>& b, const SimdVec<double>& c) noexcept {
+        return SimdVec<double>(vfmaq_f64(vnegq_f64(c.v_), a.v_, b.v_));
+    }
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> fms(const SimdVec<float>& a, const SimdVec<float>& b, const SimdVec<float>& c) noexcept {
+        return SimdVec<float>(vfmaq_f32(vnegq_f32(c.v_), a.v_, b.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> sqrt(const SimdVec<double>& a) noexcept {
@@ -1339,6 +1364,18 @@ namespace keisan::simd {
         return m.m_ ? 0 : 1;
     }
 
+#endif
+
+#if !defined(KEISAN_HAS_NEON) || defined(KEISAN_HAS_STD_SIMD)
+    template<typename T>
+    [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> fnma(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+        return fma(-a, b, c);
+    }
+
+    template<typename T>
+    [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> fms(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+        return fma(a, b, -c);
+    }
 #endif
 
 } // namespace keisan::simd
