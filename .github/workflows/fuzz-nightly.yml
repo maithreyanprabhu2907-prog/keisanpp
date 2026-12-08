@@ -1,0 +1,61 @@
+name: Nightly Fuzzing
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+jobs:
+  libfuzzer-nightly:
+    name: "Nightly libFuzzer (-max_total_time=300) + Corpus Minimization"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang and OpenMP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev
+
+      - name: Configure and Build libFuzzer Targets
+        run: |
+          cmake -B build-fuzz -S . \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_FLAGS="-O1 -g -fno-omit-frame-pointer" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=OFF \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF \
+            -DKEISAN_BUILD_FUZZERS=ON
+          cmake --build build-fuzz
+
+      - name: Run libFuzzer Targets and Minimize Corpora
+        run: |
+          mkdir -p fuzz-artifacts/crashes fuzz-artifacts/minimized-corpus
+          shopt -s nullglob
+          for fuzzer in build-fuzz/fuzz_*; do
+            name="$(basename "${fuzzer}")"
+            [[ "${name}" == fuzz_replay_* ]] && continue
+            [[ -x "${fuzzer}" ]] || continue
+            corpus_dir="fuzz/corpus/${name}"
+            min_dir="fuzz-artifacts/minimized-corpus/${name}"
+            mkdir -p "${corpus_dir}" "${min_dir}"
+            echo "Running ${name} for 300s..."
+            "${fuzzer}" "${corpus_dir}" \
+              -max_total_time=300 \
+              -artifact_prefix="fuzz-artifacts/crashes/${name}-"
+            echo "Minimizing corpus for ${name}..."
+            "${fuzzer}" -merge=1 "${min_dir}" "${corpus_dir}"
+          done
+
+      - name: Upload Fuzz Artifacts (Crashes & Minimized Corpora)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-fuzz-artifacts
+          path: fuzz-artifacts/
+          if-no-files-found: ignore
