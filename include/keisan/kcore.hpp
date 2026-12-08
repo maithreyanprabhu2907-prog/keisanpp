@@ -58,6 +58,15 @@ namespace keisan::simd {
         [[nodiscard]] static KEISAN_FORCE_INLINE constexpr std::size_t size() noexcept { return width; }
 
         [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loadu(const value_type* p) noexcept {
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
+            if constexpr (std::is_same_v<T, double>) {
+                const float64x2x2_t d = vld2q_f64(reinterpret_cast<const double*>(p));
+                return SimdVec(real_vec(d.val[0]), real_vec(d.val[1]));
+            } else {
+                const float32x4x2_t d = vld2q_f32(reinterpret_cast<const float*>(p));
+                return SimdVec(real_vec(d.val[0]), real_vec(d.val[1]));
+            }
+#else
             const T* raw = reinterpret_cast<const T*>(p);
             alignas(alignof(real_vec)) T re_buf[width];
             alignas(alignof(real_vec)) T im_buf[width];
@@ -66,9 +75,19 @@ namespace keisan::simd {
                 im_buf[k] = raw[2 * k + 1];
             }
             return SimdVec(real_vec::loada(re_buf), real_vec::loada(im_buf));
+#endif
         }
 
         KEISAN_FORCE_INLINE void storeu(value_type* p) const noexcept {
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
+            if constexpr (std::is_same_v<T, double>) {
+                const float64x2x2_t d{{re_.v_, im_.v_}};
+                vst2q_f64(reinterpret_cast<double*>(p), d);
+            } else {
+                const float32x4x2_t d{{re_.v_, im_.v_}};
+                vst2q_f32(reinterpret_cast<float*>(p), d);
+            }
+#else
             T* raw = reinterpret_cast<T*>(p);
             alignas(alignof(real_vec)) T re_buf[width];
             alignas(alignof(real_vec)) T im_buf[width];
@@ -78,6 +97,7 @@ namespace keisan::simd {
                 raw[2 * k] = re_buf[k];
                 raw[2 * k + 1] = im_buf[k];
             }
+#endif
         }
 
         [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const value_type* p) noexcept {
@@ -728,6 +748,14 @@ namespace keisan {
         template<typename S>
         inline constexpr bool is_scalar_val_v<ScalarVal<S>> = true;
 
+        template<typename Op, typename Lhs, typename Rhs>
+        struct BinExpr;
+
+        template<typename T>
+        inline constexpr bool is_mul_expr_v = false;
+        template<typename L, typename R>
+        inline constexpr bool is_mul_expr_v<BinExpr<OpMul, L, R>> = true;
+
         // Binary Expression (TriviallyCopyable when Lhs and Rhs are TriviallyCopyable)
         template<typename Op, typename Lhs, typename Rhs>
         struct BinExpr : ExprBase {
@@ -773,6 +801,65 @@ namespace keisan {
 
             template<bool Aligned, typename V>
             [[nodiscard]] KEISAN_FORCE_INLINE V eval_simd_impl(std::size_t i) const noexcept {
+                if constexpr (requires(const V& x) { simd::fma(x, x, x); simd::fnma(x, x, x); simd::fms(x, x, x); }) {
+                    if constexpr (std::is_same_v<Op, OpAdd> && is_mul_expr_v<Lhs>) {
+                        const V ma = [&]() {
+                            if constexpr (Aligned) { return lhs.lhs.template eval_simd_aligned<V>(i); }
+                            else { return lhs.lhs.template eval_simd<V>(i); }
+                        }();
+                        const V mb = [&]() {
+                            if constexpr (Aligned) { return lhs.rhs.template eval_simd_aligned<V>(i); }
+                            else { return lhs.rhs.template eval_simd<V>(i); }
+                        }();
+                        const V r = [&]() {
+                            if constexpr (Aligned) { return rhs.template eval_simd_aligned<V>(i); }
+                            else { return rhs.template eval_simd<V>(i); }
+                        }();
+                        return simd::fma(ma, mb, r);
+                    } else if constexpr (std::is_same_v<Op, OpAdd> && is_mul_expr_v<Rhs>) {
+                        const V l = [&]() {
+                            if constexpr (Aligned) { return lhs.template eval_simd_aligned<V>(i); }
+                            else { return lhs.template eval_simd<V>(i); }
+                        }();
+                        const V ma = [&]() {
+                            if constexpr (Aligned) { return rhs.lhs.template eval_simd_aligned<V>(i); }
+                            else { return rhs.lhs.template eval_simd<V>(i); }
+                        }();
+                        const V mb = [&]() {
+                            if constexpr (Aligned) { return rhs.rhs.template eval_simd_aligned<V>(i); }
+                            else { return rhs.rhs.template eval_simd<V>(i); }
+                        }();
+                        return simd::fma(ma, mb, l);
+                    } else if constexpr (std::is_same_v<Op, OpSub> && is_mul_expr_v<Rhs>) {
+                        const V l = [&]() {
+                            if constexpr (Aligned) { return lhs.template eval_simd_aligned<V>(i); }
+                            else { return lhs.template eval_simd<V>(i); }
+                        }();
+                        const V ma = [&]() {
+                            if constexpr (Aligned) { return rhs.lhs.template eval_simd_aligned<V>(i); }
+                            else { return rhs.lhs.template eval_simd<V>(i); }
+                        }();
+                        const V mb = [&]() {
+                            if constexpr (Aligned) { return rhs.rhs.template eval_simd_aligned<V>(i); }
+                            else { return rhs.rhs.template eval_simd<V>(i); }
+                        }();
+                        return simd::fnma(ma, mb, l);
+                    } else if constexpr (std::is_same_v<Op, OpSub> && is_mul_expr_v<Lhs>) {
+                        const V ma = [&]() {
+                            if constexpr (Aligned) { return lhs.lhs.template eval_simd_aligned<V>(i); }
+                            else { return lhs.lhs.template eval_simd<V>(i); }
+                        }();
+                        const V mb = [&]() {
+                            if constexpr (Aligned) { return lhs.rhs.template eval_simd_aligned<V>(i); }
+                            else { return lhs.rhs.template eval_simd<V>(i); }
+                        }();
+                        const V r = [&]() {
+                            if constexpr (Aligned) { return rhs.template eval_simd_aligned<V>(i); }
+                            else { return rhs.template eval_simd<V>(i); }
+                        }();
+                        return simd::fms(ma, mb, r);
+                    }
+                }
                 const V l = [&]() {
                     if constexpr (Aligned) { return lhs.template eval_simd_aligned<V>(i); }
                     else { return lhs.template eval_simd<V>(i); }
@@ -949,7 +1036,11 @@ namespace keisan {
                     else { return c.template eval_simd<V>(i); }
                 }();
                 if constexpr (std::is_same_v<Op, OpClamp>) {
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
+                    return simd::min(simd::max(va, vb), vc);
+#else
                     return simd::select(va < vb, vb, simd::select(va > vc, vc, va));
+#endif
                 } else if constexpr (std::is_same_v<Op, OpFma>) {
                     return simd::fma(va, vb, vc);
                 } else {
@@ -1022,55 +1113,77 @@ namespace keisan {
             return true;
         }
 
+        enum class OverlapKind : std::uint8_t { None, Exact, Partial };
+
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr OverlapKind combine_overlap(OverlapKind a, OverlapKind b) noexcept {
+            if (a == OverlapKind::Partial || b == OverlapKind::Partial) return OverlapKind::Partial;
+            if (a == OverlapKind::Exact || b == OverlapKind::Exact) return OverlapKind::Exact;
+            return OverlapKind::None;
+        }
+
         template<typename S>
-        KEISAN_HOST_DEVICE_INLINE constexpr bool has_partial_overlap(const ScalarVal<S>&, const char*, const char*, std::size_t, std::size_t = 1) noexcept {
-            return false;
+        KEISAN_HOST_DEVICE_INLINE constexpr OverlapKind classify_overlap(const ScalarVal<S>&, const char*, const char*, std::size_t, std::size_t = 1) noexcept {
+            return OverlapKind::None;
         }
 
         template<typename Vec>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const VecRef<Vec>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+        KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const VecRef<Vec>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             using SrcT = std::remove_cv_t<typename VecRef<Vec>::value_type>;
-            if (!ref.data() || ref.size() == 0) return false;
+            if (!ref.data() || ref.size() == 0) return OverlapKind::None;
             const char* p_begin = reinterpret_cast<const char*>(ref.data());
             const char* p_end = p_begin + ref.size() * sizeof(SrcT);
             const std::less<const char*> lt{};
-            if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return false;
-            return !(p_begin == dst_begin && dst_stride == 1 && sizeof(SrcT) == dst_elem_size);
+            if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return OverlapKind::None;
+            if (p_begin == dst_begin && dst_stride == 1 && sizeof(SrcT) == dst_elem_size) {
+                return OverlapKind::Exact;
+            }
+            return OverlapKind::Partial;
         }
 
         template<typename Vec>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const OwnedVecLeaf<Vec>&, const char*, const char*, std::size_t, std::size_t = 1) noexcept {
-            return false;
+        KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const OwnedVecLeaf<Vec>&, const char*, const char*, std::size_t, std::size_t = 1) noexcept {
+            return OverlapKind::None;
         }
 
         template<typename T>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const StridedSpan<T>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+        KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const StridedSpan<T>& ref, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
             using SrcT = std::remove_cv_t<T>;
-            if (!ref.data() || ref.size() == 0) return false;
+            if (!ref.data() || ref.size() == 0) return OverlapKind::None;
             const char* p_begin = reinterpret_cast<const char*>(ref.data());
             const std::size_t span_elems = (ref.stride() == 0) ? 1 : ((ref.size() - 1) * ref.stride() + 1);
             const char* p_end = p_begin + span_elems * sizeof(SrcT);
             const std::less<const char*> lt{};
-            if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return false;
-            return !(p_begin == dst_begin && ref.stride() == dst_stride && sizeof(SrcT) == dst_elem_size);
+            if (!(lt(p_begin, dst_end) && lt(dst_begin, p_end))) return OverlapKind::None;
+            if (p_begin == dst_begin && ref.stride() == dst_stride && sizeof(SrcT) == dst_elem_size) {
+                return OverlapKind::Exact;
+            }
+            return OverlapKind::Partial;
         }
 
         template<typename Op, typename L, typename R>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const BinExpr<Op, L, R>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
-            return has_partial_overlap(expr.lhs, dst_begin, dst_end, dst_elem_size, dst_stride) ||
-                   has_partial_overlap(expr.rhs, dst_begin, dst_end, dst_elem_size, dst_stride);
+        KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const BinExpr<Op, L, R>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            const OverlapKind lk = classify_overlap(expr.lhs, dst_begin, dst_end, dst_elem_size, dst_stride);
+            if (lk == OverlapKind::Partial) return OverlapKind::Partial;
+            return combine_overlap(lk, classify_overlap(expr.rhs, dst_begin, dst_end, dst_elem_size, dst_stride));
         }
 
         template<typename Op, typename Arg>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const UnaryExpr<Op, Arg>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
-            return has_partial_overlap(expr.operand, dst_begin, dst_end, dst_elem_size, dst_stride);
+        KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const UnaryExpr<Op, Arg>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            return classify_overlap(expr.operand, dst_begin, dst_end, dst_elem_size, dst_stride);
         }
 
         template<typename Op, typename A, typename B, typename C>
-        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const TernaryExpr<Op, A, B, C>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
-            return has_partial_overlap(expr.a, dst_begin, dst_end, dst_elem_size, dst_stride) ||
-                   has_partial_overlap(expr.b, dst_begin, dst_end, dst_elem_size, dst_stride) ||
-                   has_partial_overlap(expr.c, dst_begin, dst_end, dst_elem_size, dst_stride);
+        KEISAN_HOST_DEVICE_INLINE OverlapKind classify_overlap(const TernaryExpr<Op, A, B, C>& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            const OverlapKind ak = classify_overlap(expr.a, dst_begin, dst_end, dst_elem_size, dst_stride);
+            if (ak == OverlapKind::Partial) return OverlapKind::Partial;
+            const OverlapKind bk = combine_overlap(ak, classify_overlap(expr.b, dst_begin, dst_end, dst_elem_size, dst_stride));
+            if (bk == OverlapKind::Partial) return OverlapKind::Partial;
+            return combine_overlap(bk, classify_overlap(expr.c, dst_begin, dst_end, dst_elem_size, dst_stride));
+        }
+
+        template<typename Expr>
+        KEISAN_HOST_DEVICE_INLINE bool has_partial_overlap(const Expr& expr, const char* dst_begin, const char* dst_end, std::size_t dst_elem_size, std::size_t dst_stride = 1) noexcept {
+            return classify_overlap(expr, dst_begin, dst_end, dst_elem_size, dst_stride) == OverlapKind::Partial;
         }
 
         // Single shared overlap-scratch helper replacing duplicated STACK_BUF_CAP -> scratch -> zero-malloc/heap/device ladders
@@ -1213,36 +1326,79 @@ namespace keisan {
                                  can_eval_simd<std::remove_cvref_t<B>, V>::value &&
                                  can_eval_simd<std::remove_cvref_t<C>, V>::value &&
                                  ternary_op_supports_simd<Op, V>()> {};
-        template<std::size_t EffectiveExtent, bool DstAligned, bool SrcAligned, typename T, typename StorageT>
-        KEISAN_HOST_DEVICE_INLINE void assign_simd_loop(T* dst, std::size_t count, const StorageT& storage) noexcept {
+        template<std::size_t EffectiveExtent, bool DstAligned, bool SrcAligned, bool RestrictDst = false, typename T, typename StorageT>
+        KEISAN_HOST_DEVICE_INLINE void assign_simd_loop(
+            std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> dst,
+            std::size_t count,
+            const StorageT& storage) noexcept {
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
+            auto eval_vec = [&](std::size_t idx) -> V {
+                if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(idx); }
+                else { return storage.template eval_simd<V>(idx); }
+            };
+            auto store_vec = [&](std::size_t idx, const V& v) {
+                if constexpr (DstAligned) { v.storea(dst + idx); }
+                else { v.storeu(dst + idx); }
+            };
             if constexpr (EffectiveExtent != std::dynamic_extent) {
+                constexpr std::size_t vec4_end = (EffectiveExtent / (4 * W)) * (4 * W);
                 constexpr std::size_t vec_end = (EffectiveExtent / W) * W;
-                for (std::size_t i = 0; i < vec_end; i += W) {
-                    const V v = [&]() {
-                        if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
-                        else { return storage.template eval_simd<V>(i); }
-                    }();
-                    if constexpr (DstAligned) { v.storea(dst + i); }
-                    else { v.storeu(dst + i); }
+                std::size_t i = 0;
+                for (; i < vec4_end; i += 4 * W) {
+                    const V v0 = eval_vec(i);
+                    const V v1 = eval_vec(i + W);
+                    const V v2 = eval_vec(i + 2 * W);
+                    const V v3 = eval_vec(i + 3 * W);
+                    store_vec(i, v0);
+                    store_vec(i + W, v1);
+                    store_vec(i + 2 * W, v2);
+                    store_vec(i + 3 * W, v3);
                 }
-                for (std::size_t i = vec_end; i < EffectiveExtent; ++i) {
+                for (; i < vec_end; i += W) {
+                    store_vec(i, eval_vec(i));
+                }
+                for (; i < EffectiveExtent; ++i) {
                     dst[i] = static_cast<T>(storage[i]);
                 }
             } else {
                 std::size_t i = 0;
+                for (; i + 4 * W <= count; i += 4 * W) {
+                    const V v0 = eval_vec(i);
+                    const V v1 = eval_vec(i + W);
+                    const V v2 = eval_vec(i + 2 * W);
+                    const V v3 = eval_vec(i + 3 * W);
+                    store_vec(i, v0);
+                    store_vec(i + W, v1);
+                    store_vec(i + 2 * W, v2);
+                    store_vec(i + 3 * W, v3);
+                }
                 for (; i + W <= count; i += W) {
-                    const V v = [&]() {
-                        if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
-                        else { return storage.template eval_simd<V>(i); }
-                    }();
-                    if constexpr (DstAligned) { v.storea(dst + i); }
-                    else { v.storeu(dst + i); }
+                    store_vec(i, eval_vec(i));
                 }
                 for (; i < count; ++i) {
                     dst[i] = static_cast<T>(storage[i]);
                 }
+            }
+        }
+
+        template<std::size_t EffectiveExtent, bool RestrictDst, typename T, typename StorageT>
+        KEISAN_HOST_DEVICE_INLINE void dispatch_assign_simd(T* dst, std::size_t count, const StorageT& storage) noexcept {
+            if constexpr (simd::needs_alignment_dispatch) {
+                using V = simd::SimdVec<T>;
+                const bool dst_aligned = simd::is_aligned<alignof(V)>(dst);
+                const bool src_aligned = storage.template is_aligned<alignof(V)>();
+                if (dst_aligned && src_aligned) {
+                    assign_simd_loop<EffectiveExtent, true, true, RestrictDst, T>(dst, count, storage);
+                } else if (dst_aligned) {
+                    assign_simd_loop<EffectiveExtent, true, false, RestrictDst, T>(dst, count, storage);
+                } else if (src_aligned) {
+                    assign_simd_loop<EffectiveExtent, false, true, RestrictDst, T>(dst, count, storage);
+                } else {
+                    assign_simd_loop<EffectiveExtent, false, false, RestrictDst, T>(dst, count, storage);
+                }
+            } else {
+                assign_simd_loop<EffectiveExtent, false, false, RestrictDst, T>(dst, count, storage);
             }
         }
 
@@ -1256,7 +1412,8 @@ namespace keisan {
                 (StaticExtent != std::dynamic_extent) ? StaticExtent : detail::static_extent_v<StorageT>;
             const char* dst_begin = reinterpret_cast<const char*>(dst);
             const char* dst_end = dst_begin + count * sizeof(T);
-            if (detail::has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+            const OverlapKind overlap = detail::classify_overlap(storage, dst_begin, dst_end, sizeof(T));
+            if (overlap == OverlapKind::Partial) {
                 const std::size_t loop_count =
                     (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : count;
                 detail::with_overlap_scratch<T, 1024>(
@@ -1279,16 +1436,10 @@ namespace keisan {
             if constexpr (simd::is_supported_v<T>) {
                 using V = simd::SimdVec<T>;
                 if constexpr (detail::can_eval_simd_v<StorageT, V>) {
-                    const bool dst_aligned = simd::is_aligned<alignof(V)>(dst);
-                    const bool src_aligned = storage.template is_aligned<alignof(V)>();
-                    if (dst_aligned && src_aligned) {
-                        assign_simd_loop<EffectiveExtent, true, true>(dst, count, storage);
-                    } else if (dst_aligned) {
-                        assign_simd_loop<EffectiveExtent, true, false>(dst, count, storage);
-                    } else if (src_aligned) {
-                        assign_simd_loop<EffectiveExtent, false, true>(dst, count, storage);
+                    if (overlap == OverlapKind::None) {
+                        dispatch_assign_simd<EffectiveExtent, true>(dst, count, storage);
                     } else {
-                        assign_simd_loop<EffectiveExtent, false, false>(dst, count, storage);
+                        dispatch_assign_simd<EffectiveExtent, false>(dst, count, storage);
                     }
                     return;
                 }
@@ -1340,7 +1491,7 @@ namespace keisan {
 
     namespace detail {
         template<typename T, Scalar S, typename CompoundFn>
-        KEISAN_HOST_DEVICE_INLINE void apply_scalar_inplace_ptr(T* p, std::size_t n, const S& scalar, CompoundFn fn) noexcept {
+        KEISAN_HOST_DEVICE_INLINE void apply_scalar_inplace_ptr(T* KEISAN_RESTRICT p, std::size_t n, const S& scalar, CompoundFn fn) noexcept {
             const T s = static_cast<T>(scalar);
             if constexpr (simd::is_supported_v<T>) {
                 using V = simd::SimdVec<T>;
@@ -1348,18 +1499,44 @@ namespace keisan {
                     constexpr std::size_t W = V::width;
                     const V vs(s);
                     std::size_t i = 0;
-                    if (simd::is_aligned<alignof(V)>(p)) {
+                    auto run_scalar_simd = [&](auto aligned_tag) {
+                        constexpr bool Aligned = decltype(aligned_tag)::value;
+                        auto load_p = [&](std::size_t idx) {
+                            if constexpr (Aligned) { return V::loada(p + idx); }
+                            else { return V::loadu(p + idx); }
+                        };
+                        auto store_p = [&](std::size_t idx, const V& v) {
+                            if constexpr (Aligned) { v.storea(p + idx); }
+                            else { v.storeu(p + idx); }
+                        };
+                        for (; i + 4 * W <= n; i += 4 * W) {
+                            V v0 = load_p(i);
+                            V v1 = load_p(i + W);
+                            V v2 = load_p(i + 2 * W);
+                            V v3 = load_p(i + 3 * W);
+                            fn(v0, vs);
+                            fn(v1, vs);
+                            fn(v2, vs);
+                            fn(v3, vs);
+                            store_p(i, v0);
+                            store_p(i + W, v1);
+                            store_p(i + 2 * W, v2);
+                            store_p(i + 3 * W, v3);
+                        }
                         for (; i + W <= n; i += W) {
-                            V va = V::loada(p + i);
+                            V va = load_p(i);
                             fn(va, vs);
-                            va.storea(p + i);
+                            store_p(i, va);
+                        }
+                    };
+                    if constexpr (simd::needs_alignment_dispatch) {
+                        if (simd::is_aligned<alignof(V)>(p)) {
+                            run_scalar_simd(std::true_type{});
+                        } else {
+                            run_scalar_simd(std::false_type{});
                         }
                     } else {
-                        for (; i + W <= n; i += W) {
-                            V va = V::loadu(p + i);
-                            fn(va, vs);
-                            va.storeu(p + i);
-                        }
+                        run_scalar_simd(std::false_type{});
                     }
                     for (; i < n; ++i) { fn(p[i], s); }
                     return;
@@ -1369,25 +1546,72 @@ namespace keisan {
             for (std::size_t i = 0; i < n; ++i) { fn(p[i], s); }
         }
 
-        template<bool DstAligned, bool SrcAligned, typename T, typename StorageT, typename CompoundFn>
-        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_simd_loop(T* p, std::size_t n, const StorageT& storage, CompoundFn fn) noexcept {
+        template<bool DstAligned, bool SrcAligned, bool RestrictDst = false, typename T, typename StorageT, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_simd_loop(
+            std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> p,
+            std::size_t n,
+            const StorageT& storage,
+            CompoundFn fn) noexcept {
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
+            auto load_p = [&](std::size_t idx) -> V {
+                if constexpr (DstAligned) { return V::loada(p + idx); }
+                else { return V::loadu(p + idx); }
+            };
+            auto eval_s = [&](std::size_t idx) -> V {
+                if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(idx); }
+                else { return storage.template eval_simd<V>(idx); }
+            };
+            auto store_p = [&](std::size_t idx, const V& v) {
+                if constexpr (DstAligned) { v.storea(p + idx); }
+                else { v.storeu(p + idx); }
+            };
             std::size_t i = 0;
+            for (; i + 4 * W <= n; i += 4 * W) {
+                V va0 = load_p(i);
+                V va1 = load_p(i + W);
+                V va2 = load_p(i + 2 * W);
+                V va3 = load_p(i + 3 * W);
+                const V vb0 = eval_s(i);
+                const V vb1 = eval_s(i + W);
+                const V vb2 = eval_s(i + 2 * W);
+                const V vb3 = eval_s(i + 3 * W);
+                fn(va0, vb0);
+                fn(va1, vb1);
+                fn(va2, vb2);
+                fn(va3, vb3);
+                store_p(i, va0);
+                store_p(i + W, va1);
+                store_p(i + 2 * W, va2);
+                store_p(i + 3 * W, va3);
+            }
             for (; i + W <= n; i += W) {
-                V va = [&]() {
-                    if constexpr (DstAligned) { return V::loada(p + i); }
-                    else { return V::loadu(p + i); }
-                }();
-                const V vb = [&]() {
-                    if constexpr (SrcAligned) { return storage.template eval_simd_aligned<V>(i); }
-                    else { return storage.template eval_simd<V>(i); }
-                }();
+                V va = load_p(i);
+                const V vb = eval_s(i);
                 fn(va, vb);
-                if constexpr (DstAligned) { va.storea(p + i); }
-                else { va.storeu(p + i); }
+                store_p(i, va);
             }
             for (; i < n; ++i) { fn(p[i], static_cast<T>(storage[i])); }
+        }
+
+        template<bool RestrictDst, typename T, typename StorageT, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void dispatch_apply_vec_inplace_simd(T* p, std::size_t n, const StorageT& storage, CompoundFn fn) noexcept {
+            if constexpr (simd::needs_alignment_dispatch) {
+                using V = simd::SimdVec<T>;
+                const bool dst_aligned = simd::is_aligned<alignof(V)>(p);
+                const bool src_aligned = storage.template is_aligned<alignof(V)>();
+                if (dst_aligned && src_aligned) {
+                    apply_vec_inplace_simd_loop<true, true, RestrictDst, T>(p, n, storage, fn);
+                } else if (dst_aligned) {
+                    apply_vec_inplace_simd_loop<true, false, RestrictDst, T>(p, n, storage, fn);
+                } else if (src_aligned) {
+                    apply_vec_inplace_simd_loop<false, true, RestrictDst, T>(p, n, storage, fn);
+                } else {
+                    apply_vec_inplace_simd_loop<false, false, RestrictDst, T>(p, n, storage, fn);
+                }
+            } else {
+                apply_vec_inplace_simd_loop<false, false, RestrictDst, T>(p, n, storage, fn);
+            }
         }
 
         template<typename T, VectorOperand Src, typename CompoundFn>
@@ -1397,7 +1621,8 @@ namespace keisan {
             using StorageT = std::remove_cvref_t<decltype(storage)>;
             const char* dst_begin = reinterpret_cast<const char*>(p);
             const char* dst_end = dst_begin + n * sizeof(T);
-            if (has_partial_overlap(storage, dst_begin, dst_end, sizeof(T))) {
+            const OverlapKind overlap = classify_overlap(storage, dst_begin, dst_end, sizeof(T));
+            if (overlap == OverlapKind::Partial) {
                 constexpr std::size_t EffectiveExtent = static_extent_v<StorageT>;
                 const std::size_t loop_n =
                     (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : n;
@@ -1421,16 +1646,10 @@ namespace keisan {
                 using V = simd::SimdVec<T>;
                 if constexpr (can_eval_simd_v<StorageT, V> &&
                               requires(V& va, const V& vb) { fn(va, vb); }) {
-                    const bool dst_aligned = simd::is_aligned<alignof(V)>(p);
-                    const bool src_aligned = storage.template is_aligned<alignof(V)>();
-                    if (dst_aligned && src_aligned) {
-                        apply_vec_inplace_simd_loop<true, true>(p, n, storage, fn);
-                    } else if (dst_aligned) {
-                        apply_vec_inplace_simd_loop<true, false>(p, n, storage, fn);
-                    } else if (src_aligned) {
-                        apply_vec_inplace_simd_loop<false, true>(p, n, storage, fn);
+                    if (overlap == OverlapKind::None) {
+                        dispatch_apply_vec_inplace_simd<true>(p, n, storage, fn);
                     } else {
-                        apply_vec_inplace_simd_loop<false, false>(p, n, storage, fn);
+                        dispatch_apply_vec_inplace_simd<false>(p, n, storage, fn);
                     }
                     return;
                 }
@@ -2473,17 +2692,7 @@ namespace keisan {
                 if constexpr (simd::is_supported_v<T>) {
                     using V = simd::SimdVec<T>;
                     if constexpr (detail::can_eval_simd_v<StorageT, V>) {
-                        const bool dst_aligned = simd::is_aligned<alignof(V)>(p);
-                        const bool src_aligned = storage.template is_aligned<alignof(V)>();
-                        if (dst_aligned && src_aligned) {
-                            detail::assign_simd_loop<std::dynamic_extent, true, true>(p, n, storage);
-                        } else if (dst_aligned) {
-                            detail::assign_simd_loop<std::dynamic_extent, true, false>(p, n, storage);
-                        } else if (src_aligned) {
-                            detail::assign_simd_loop<std::dynamic_extent, false, true>(p, n, storage);
-                        } else {
-                            detail::assign_simd_loop<std::dynamic_extent, false, false>(p, n, storage);
-                        }
+                        detail::dispatch_assign_simd<std::dynamic_extent, true>(p, n, storage);
                         return;
                     }
                 }
