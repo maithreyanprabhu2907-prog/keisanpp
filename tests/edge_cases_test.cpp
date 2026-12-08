@@ -3802,6 +3802,66 @@ void test_issues_46_49_50_53() {
         TEST_ASSERT(std::isfinite(l1_big) && l1_big > 4e38);
     }
 }
+
+void test_issue_54_kmem_regressions() {
+    using namespace keisan;
+
+    // Issue #54 (1): aligned_allocator valid power-of-two >= alignof(T) alignments
+    {
+        aligned_allocator<double, 64> alloc64;
+        double* p64 = alloc64.allocate(4);
+        TEST_ASSERT(p64 != nullptr);
+        TEST_ASSERT(reinterpret_cast<std::uintptr_t>(p64) % 64 == 0);
+        alloc64.deallocate(p64, 4);
+
+        aligned_allocator<double, alignof(double)> alloc_min;
+        double* p_min = alloc_min.allocate(2);
+        TEST_ASSERT(p_min != nullptr);
+        TEST_ASSERT(reinterpret_cast<std::uintptr_t>(p_min) % alignof(double) == 0);
+        alloc_min.deallocate(p_min, 2);
+
+        TEST_ASSERT(alloc64.allocate(0) == nullptr);
+    }
+
+    // Issue #54 (2): WorkspaceArena::allocate<T>(0) must be a true no-op
+    {
+        WorkspaceArena arena(64);
+        auto sp1 = arena.allocate<double>(1);
+        TEST_ASSERT(sp1.size() == 1);
+        TEST_ASSERT(arena.allocated_bytes() == sizeof(double));
+
+        auto sp0 = arena.allocate<double>(0);
+        TEST_ASSERT(sp0.empty());
+        TEST_ASSERT(arena.allocated_bytes() == sizeof(double));
+    }
+    {
+        // When offset_ is within 63 bytes of capacity_, allocate<T>(0) must not throw length_error
+        WorkspaceArena arena(32);
+        auto sp1 = arena.allocate<double>(1);
+        TEST_ASSERT(sp1.size() == 1);
+        auto sp0 = arena.allocate<double>(0);
+        TEST_ASSERT(sp0.empty());
+        TEST_ASSERT(arena.allocated_bytes() == sizeof(double));
+    }
+
+    // Issue #54 (3): WorkspaceArena(0) handles empty capacity safely
+    {
+        WorkspaceArena arena(0);
+        TEST_ASSERT(arena.capacity() == 0);
+        auto sp0 = arena.allocate<double>(0);
+        TEST_ASSERT(sp0.empty());
+        TEST_ASSERT(arena.allocated_bytes() == 0);
+#if !defined(KEISAN_NO_EXCEPTIONS)
+        bool threw = false;
+        try {
+            [[maybe_unused]] auto sp1 = arena.allocate<double>(1);
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+#endif
+    }
+}
 } // namespace
 
 int main() {
@@ -3850,6 +3910,7 @@ int main() {
     test_issues_47_51();
     test_issue_48_regressions();
     test_issues_46_49_50_53();
+    test_issue_54_kmem_regressions();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
