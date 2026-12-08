@@ -19,19 +19,12 @@ target_include_directories(keisan_headers INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/../include"
 )
 
-# Find system Eigen3, or fall back to FetchContent
-find_package(Eigen3 3.4 QUIET NO_MODULE)
-if(NOT Eigen3_FOUND)
-    find_package(Eigen3 QUIET)
-endif()
+# Find system Eigen 5.0+, or fall back to FetchContent
+find_package(Eigen3 5.0 QUIET NO_MODULE)
 
 if(NOT Eigen3_FOUND)
-    message(STATUS "Eigen3 not found on system; fetching Eigen 3.4.0 via FetchContent...")
+    message(STATUS "Eigen 5.0+ not found on system; fetching Eigen 5.0.0 via FetchContent...")
     include(FetchContent)
-    # Eigen 3.4.0 uses cmake_minimum_required(VERSION 3.5.0); allow CMake 4.x to configure it cleanly.
-    if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
-        set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
-    endif()
     set(EIGEN_BUILD_DOC OFF CACHE BOOL "" FORCE)
     set(EIGEN_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(EIGEN_BUILD_PKGCONFIG OFF CACHE BOOL "" FORCE)
@@ -39,7 +32,7 @@ if(NOT Eigen3_FOUND)
 
     FetchContent_Declare(
         Eigen3
-        URL            https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+        URL            https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(Eigen3)
