@@ -17,6 +17,7 @@
 #include "kmem.hpp"
 #include "ktensor.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <limits>
@@ -93,10 +94,13 @@ namespace keisan {
         }
 
         constexpr MatrixView(T* data, std::size_t rows, std::size_t cols, std::size_t row_stride) noexcept
-            : data_(data), rows_(rows), cols_(cols), row_stride_(row_stride) {
+            : data_(data),
+              rows_(rows),
+              cols_(cols),
+              row_stride_((rows <= 1 && row_stride == 0) ? (std::max<std::size_t>)(1, cols) : row_stride) {
             assert((rows == 0 || cols == 0 || data != nullptr) &&
                    "keisan: MatrixView null data pointer for non-empty dimensions");
-            assert((rows <= 1 || row_stride >= cols) &&
+            assert((rows <= 1 || row_stride_ >= cols) &&
                    "keisan: MatrixView row_stride must be >= cols");
             assert((Rows == std::dynamic_extent || rows == Rows) &&
                    "keisan: MatrixView dynamic rows must match static Rows");
@@ -146,7 +150,7 @@ namespace keisan {
             : data_(m.data_handle()),
               rows_(m.extent(0)),
               cols_(m.extent(1)),
-              row_stride_(m.stride(0)) {
+              row_stride_((m.extent(0) <= 1 && m.stride(0) == 0) ? (std::max<std::size_t>)(1, m.extent(1)) : m.stride(0)) {
             assert((Rows == std::dynamic_extent || rows_ == Rows) &&
                    "keisan: MatrixView mdspan rows must match static Rows");
             assert((Cols == std::dynamic_extent || cols_ == Cols) &&
@@ -323,13 +327,18 @@ namespace keisan {
             std::size_t stride_y,
             std::size_t stride_z
         ) noexcept
-            : data_(data), nx_(nx), ny_(ny), nz_(nz), stride_y_(stride_y), stride_z_(stride_z) {
+            : data_(data),
+              nx_(nx),
+              ny_(ny),
+              nz_(nz),
+              stride_y_((ny <= 1 && stride_y == 0) ? (std::max<std::size_t>)(1, nx) : stride_y),
+              stride_z_((nz <= 1 && stride_z == 0) ? (std::max<std::size_t>)(1, (std::max)(nx, ny * stride_y_)) : stride_z) {
             assert((nx == 0 || ny == 0 || nz == 0 || data != nullptr) &&
                    "keisan: TensorView3D null data pointer for non-empty dimensions");
-            assert((ny <= 1 || stride_y >= nx) &&
+            assert((ny <= 1 || stride_y_ >= nx) &&
                    "keisan: TensorView3D stride_y must be >= nx");
-            assert((nz <= 1 || stride_z >= ny * stride_y) &&
-                   "keisan: TensorView3D stride_z must be >= ny * stride_y");
+            assert((nz <= 1 || stride_z_ >= (std::max)(nx, ny * stride_y_)) &&
+                   "keisan: TensorView3D stride_z must be >= max(nx, ny * stride_y)");
             assert((Nx == std::dynamic_extent || nx == Nx) &&
                    "keisan: TensorView3D dynamic nx must match static Nx");
             assert((Ny == std::dynamic_extent || ny == Ny) &&
@@ -391,8 +400,8 @@ namespace keisan {
               nx_(m.extent(2)),
               ny_(m.extent(1)),
               nz_(m.extent(0)),
-              stride_y_(m.stride(1)),
-              stride_z_(m.stride(0)) {
+              stride_y_((m.extent(1) <= 1 && m.stride(1) == 0) ? (std::max<std::size_t>)(1, m.extent(2)) : m.stride(1)),
+              stride_z_((m.extent(0) <= 1 && m.stride(0) == 0) ? (std::max<std::size_t>)(1, (std::max)(m.extent(2), m.extent(1) * stride_y_)) : m.stride(0)) {
             assert((Nz == std::dynamic_extent || nz_ == Nz) &&
                    "keisan: TensorView3D mdspan nz must match static Nz");
             assert((Ny == std::dynamic_extent || ny_ == Ny) &&
@@ -897,20 +906,20 @@ namespace keisan {
         template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
                  typename MatT, std::size_t MatRows, std::size_t MatCols,
                  typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
-                 typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz,
-                 typename ScratchOrArena>
-        KEISAN_HOST_DEVICE inline void contract_axis_view_impl(
+                 typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz>
+        KEISAN_HOST_DEVICE inline void validate_contract_axis_dims(
             MatrixView<MatT, MatRows, MatCols> op_matrix,
             TensorView3D<InT, InNx, InNy, InNz> in_tensor,
-            TensorView3D<OutT, OutNx, OutNy, OutNz> out_tensor,
-            ScratchOrArena&& scratch_or_arena
+            TensorView3D<OutT, OutNx, OutNy, OutNz> out_tensor
         ) {
+#if defined(KEISAN_NO_CHECKS)
+            (void)op_matrix;
+            (void)in_tensor;
+            (void)out_tensor;
+#else
             constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
             static_assert(axis_idx <= 2, "keisan: contract_axis AxisDir must be 0 (X), 1 (Y), or 2 (Z)");
 
-            if (in_tensor.empty() || out_tensor.empty() || op_matrix.empty()) return;
-
-#if !defined(KEISAN_NO_CHECKS)
             if constexpr (OutDim > 0) {
                 KEISAN_CHECK_SIZE_EQ(op_matrix.rows(), OutDim, "keisan: contract_axis op_matrix.rows() != OutDim");
             }
@@ -934,6 +943,25 @@ namespace keisan {
                 KEISAN_CHECK_SIZE_EQ(in_tensor.ny(), out_tensor.ny(), "keisan: contract_axis(Z) ny mismatch");
             }
 #endif
+        }
+
+        template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+                 typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
+                 typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz,
+                 typename ScratchOrArena>
+        KEISAN_HOST_DEVICE inline void contract_axis_view_impl(
+            MatrixView<MatT, MatRows, MatCols> op_matrix,
+            TensorView3D<InT, InNx, InNy, InNz> in_tensor,
+            TensorView3D<OutT, OutNx, OutNy, OutNz> out_tensor,
+            ScratchOrArena&& scratch_or_arena
+        ) {
+            constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+            static_assert(axis_idx <= 2, "keisan: contract_axis AxisDir must be 0 (X), 1 (Y), or 2 (Z)");
+
+            validate_contract_axis_dims<AxisDir, OutDim, InDim>(op_matrix, in_tensor, out_tensor);
+
+            if (in_tensor.empty() || out_tensor.empty() || op_matrix.empty()) return;
 
             const std::size_t out_nx = out_tensor.nx();
             const std::size_t out_ny = out_tensor.ny();
@@ -987,6 +1015,9 @@ namespace keisan {
         ) {
             KEISAN_CHECK_SIZE_EQ(in_tensors.size(), out_tensors.size(), "keisan: contract_axis_batched view count mismatch");
             const std::size_t batch_size = in_tensors.size();
+            for (std::size_t b = 0; b < batch_size; ++b) {
+                validate_contract_axis_dims<AxisDir, OutDim, InDim>(op_matrix, in_tensors[b], out_tensors[b]);
+            }
             if (batch_size == 0 || op_matrix.empty()) return;
 
             std::size_t op_bytes = 0;
