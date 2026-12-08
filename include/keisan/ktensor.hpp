@@ -643,12 +643,26 @@ namespace keisan {
         if (count == 0) return;
         std::size_t max_idx = 0;
         for (std::size_t i = 0; i < count; ++i) {
+#if !defined(KEISAN_NO_CHECKS)
+            if constexpr (std::is_signed_v<IndexT>) {
+                if (indices[i] < 0) [[unlikely]] {
+                    KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: negative index in scatter_add");
+                    return;
+                }
+            }
+#endif
             const std::size_t idx = static_cast<std::size_t>(indices[i]);
             if (idx > max_idx) max_idx = idx;
         }
-        const std::size_t dst_bytes = (max_idx + 1) * sizeof(T);
-        const bool src_overlaps = detail::memory_ranges_overlap(dst, dst_bytes, src, count * sizeof(T));
-        const bool idx_overlaps = detail::memory_ranges_overlap(dst, dst_bytes, indices, count * sizeof(IndexT));
+        constexpr std::size_t max_size = std::numeric_limits<std::size_t>::max();
+        const bool dst_overflow = (max_idx >= max_size / sizeof(T));
+        const bool src_overflow = (count > max_size / sizeof(T));
+        const bool idx_overflow = (count > max_size / sizeof(IndexT));
+        const std::size_t dst_bytes = dst_overflow ? 0 : (max_idx + 1) * sizeof(T);
+        const bool src_overlaps = dst_overflow || src_overflow ||
+            detail::memory_ranges_overlap(dst, dst_bytes, src, count * sizeof(T));
+        const bool idx_overlaps = dst_overflow || idx_overflow ||
+            detail::memory_ranges_overlap(dst, dst_bytes, indices, count * sizeof(IndexT));
         detail::scatter_add_impl(dst, src, indices, count, src_overlaps, idx_overlaps, scratch);
     }
 
@@ -2487,7 +2501,15 @@ namespace keisan {
 
         const std::size_t in_axis_dim = (axis_idx == 0) ? dim_x : ((axis_idx == 1) ? dim_y : dim_z);
         const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
+        if (od > std::numeric_limits<std::size_t>::max() / in_axis_dim) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_rectangular operator dimensions overflow");
+            return;
+        }
         const std::size_t op_elems = od * in_axis_dim;
+        if (op_elems > std::numeric_limits<std::size_t>::max() / sizeof(MatT)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_rectangular operator byte size overflow");
+            return;
+        }
         const bool aliased =
             detail::memory_ranges_overlap(in_tensor, in_total * sizeof(InT), out_tensor, out_total * sizeof(OutT)) ||
             detail::memory_ranges_overlap(op_matrix, op_elems * sizeof(MatT), out_tensor, out_total * sizeof(OutT));
