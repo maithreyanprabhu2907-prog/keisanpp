@@ -3359,6 +3359,141 @@ void test_issues_39_40_44() {
         TEST_ASSERT(keisan::sum_compensated(runtime_overflow) == std::numeric_limits<double>::infinity());
     }
 }
+
+void test_issues_47_51() {
+    using namespace keisan;
+
+    // Issue #47: gmres_solve must not silently corrupt b when x aliases b across restart cycles
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    {
+        constexpr std::size_t n = 20;
+        constexpr std::size_t restart = 5;
+        aligned_vector<std::size_t> rp(n + 1, 0);
+        aligned_vector<std::size_t> ci;
+        aligned_vector<double> vals;
+        for (std::size_t r = 0; r < n; ++r) {
+            if (r > 0) {
+                ci.push_back(r - 1);
+                vals.push_back(-1.0);
+            }
+            ci.push_back(r);
+            vals.push_back(4.0);
+            if (r + 1 < n) {
+                ci.push_back(r + 1);
+                vals.push_back(-0.5);
+            }
+            rp[r + 1] = ci.size();
+        }
+        CsrMatrix<double> A(n, n, std::move(rp), std::move(ci), std::move(vals));
+        std::vector<double> b(n, 1.0);
+        std::vector<double> scratch(gmres_scratch_size(n, restart), 0.0);
+
+        bool threw = false;
+        try {
+            (void)gmres_solve(A, std::span<const double>(b), std::span<double>(b), std::span<double>(scratch), restart, 1e-10, 50);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        WorkspaceArena arena((gmres_scratch_size(n, restart) + 16) * sizeof(double));
+        threw = false;
+        try {
+            (void)gmres_solve(A, std::span<const double>(b), std::span<double>(b), arena, restart, 1e-10, 50);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+#endif
+
+    // Issue #51 (1): spmv rejects output_vec aliasing matrix.values(), matrix.row_ptr(), or matrix.col_idx()
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    {
+        std::vector<std::size_t> rp{0, 2, 4};
+        std::vector<std::size_t> ci{0, 1, 0, 1};
+        std::vector<double> vals{1.0, 2.0, 3.0, 4.0};
+        std::vector<double> x{1.0, 1.0};
+
+        CsrMatrixView<double, std::size_t> A_mut(2, 2, rp.data(), ci.data(), vals.data());
+        bool threw = false;
+        try {
+            spmv(A_mut, std::span<const double>(x), std::span<double>(vals.data(), 2));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        std::vector<std::size_t> x_idx{1, 1};
+        threw = false;
+        try {
+            spmv(A_mut, std::span<const std::size_t>(x_idx), std::span<std::size_t>(rp.data(), 2));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            spmv(A_mut, std::span<const std::size_t>(x_idx), std::span<std::size_t>(ci.data(), 2));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+#endif
+
+    // Issue #51 (2): spmv with rows > 0 && cols == 0 zeroes output_vec
+    {
+        std::array<std::size_t, 4> rp{0, 0, 0, 0};
+        CsrMatrixView<const double, std::size_t> A(3, 0, rp.data(), nullptr, nullptr);
+        std::vector<double> x;
+        std::vector<double> y{1.5, -2.5, 3.5};
+        spmv(A, std::span<const double>(x), std::span<double>(y));
+        TEST_ASSERT(y[0] == 0.0 && y[1] == 0.0 && y[2] == 0.0);
+    }
+
+    // Issue #51 (3a): cg_solve with max_iters == 0 returns max_iterations without calling preconditioner
+    {
+        CsrMatrix<double> A(2, 2, {0, 1, 2}, {0, 1}, {2.0, 3.0});
+        std::vector<double> b{2.0, 3.0};
+        std::vector<double> x{0.0, 0.0};
+        std::vector<double> scratch(cg_preconditioned_scratch_size(2), 0.0);
+        int precond_calls = 0;
+        auto precond = [&](std::span<const double> in, std::span<double> out) {
+            ++precond_calls;
+            for (std::size_t i = 0; i < in.size(); ++i) out[i] = in[i];
+        };
+        auto res = cg_solve(A, std::span<const double>(b), std::span<double>(x), std::span<double>(scratch), precond, 1e-10, 0);
+        TEST_ASSERT(!res.converged);
+        TEST_ASSERT(res.status == KrylovStatus::max_iterations);
+        TEST_ASSERT(res.iterations == 0);
+        TEST_ASSERT(precond_calls == 0);
+    }
+
+    // Issue #51 (3b): BlockJacobiPreconditioner::setup falls back to identity when block has NaN off-diagonal
+    {
+        const double qnan = std::numeric_limits<double>::quiet_NaN();
+        // Below-diagonal NaN
+        {
+            CsrMatrix<double> A(2, 2, {0, 2, 4}, {0, 1, 0, 1}, {2.0, 0.5, qnan, 3.0});
+            BlockJacobiPreconditioner<double> precond(A, 2);
+            std::array<double, 2> in{1.5, -2.5};
+            std::array<double, 2> out{0.0, 0.0};
+            precond.apply(std::span<const double>(in), std::span<double>(out));
+            TEST_ASSERT(out[0] == 1.5 && out[1] == -2.5);
+        }
+        // Above-diagonal NaN
+        {
+            CsrMatrix<double> A(2, 2, {0, 2, 4}, {0, 1, 0, 1}, {2.0, qnan, 0.5, 3.0});
+            BlockJacobiPreconditioner<double> precond(A, 2);
+            std::array<double, 2> in{1.5, -2.5};
+            std::array<double, 2> out{0.0, 0.0};
+            precond.apply(std::span<const double>(in), std::span<double>(out));
+            TEST_ASSERT(out[0] == 1.5 && out[1] == -2.5);
+        }
+    }
+}
 } // namespace
 
 int main() {
@@ -3403,6 +3538,7 @@ int main() {
     test_issue_36_37_43_regressions();
     test_sparse_validation_and_safety();
     test_issues_39_40_44();
+    test_issues_47_51();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;
