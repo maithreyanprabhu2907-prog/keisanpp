@@ -605,44 +605,32 @@ namespace keisan {
             bool idx_overlaps,
             std::span<T> scratch
         ) {
+            auto run_scatter = [&](const IndexT* idx_ptr) {
+                if (src_overlaps) {
+                    detail::with_overlap_scratch<T, 1024>(
+                        count, scratch, "scatter_add",
+                        [&](T* tmp) {
+                            for (std::size_t i = 0; i < count; ++i) tmp[i] = static_cast<T>(src[i]);
+                        },
+                        [&](const T* tmp) {
+                            for (std::size_t i = 0; i < count; ++i) dst[idx_ptr[i]] += tmp[i];
+                        }
+                    );
+                } else {
+                    for (std::size_t i = 0; i < count; ++i) dst[idx_ptr[i]] += static_cast<T>(src[i]);
+                }
+            };
+
             if (idx_overlaps) {
                 detail::with_overlap_scratch<IndexT, 1024>(
                     count, std::span<IndexT>{}, "scatter_add",
                     [&](IndexT* idx_tmp) {
                         for (std::size_t i = 0; i < count; ++i) idx_tmp[i] = indices[i];
                     },
-                    [&](const IndexT* idx_tmp) {
-                        if (src_overlaps) {
-                            detail::with_overlap_scratch<T, 1024>(
-                                count, scratch, "scatter_add",
-                                [&](T* tmp) {
-                                    for (std::size_t i = 0; i < count; ++i) tmp[i] = static_cast<T>(src[i]);
-                                },
-                                [&](const T* tmp) {
-                                    for (std::size_t i = 0; i < count; ++i) dst[idx_tmp[i]] += tmp[i];
-                                }
-                            );
-                        } else {
-                            for (std::size_t i = 0; i < count; ++i) dst[idx_tmp[i]] += static_cast<T>(src[i]);
-                        }
-                    }
+                    run_scatter
                 );
-                return;
-            }
-            if (src_overlaps) {
-                detail::with_overlap_scratch<T, 1024>(
-                    count, scratch, "scatter_add",
-                    [&](T* tmp) {
-                        for (std::size_t i = 0; i < count; ++i) tmp[i] = static_cast<T>(src[i]);
-                    },
-                    [&](const T* tmp) {
-                        for (std::size_t i = 0; i < count; ++i) dst[indices[i]] += tmp[i];
-                    }
-                );
-                return;
-            }
-            for (std::size_t i = 0; i < count; ++i) {
-                dst[indices[i]] += static_cast<T>(src[i]);
+            } else {
+                run_scatter(indices);
             }
         }
     } // namespace detail
@@ -1959,6 +1947,53 @@ namespace keisan {
                 }
             }
         }
+
+        KEISAN_HOST_DEVICE inline bool validate_transpose_span(
+            std::size_t src_size,
+            std::size_t dst_size,
+            std::size_t num_tuples,
+            std::size_t tuple_size,
+            std::size_t& total_out,
+            const char* dim_overflow_msg,
+            const char* span_small_msg
+        ) {
+            if (num_tuples == 0 || tuple_size == 0) return false;
+            if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, dim_overflow_msg);
+                return false;
+            }
+            total_out = num_tuples * tuple_size;
+            if (src_size < total_out || dst_size < total_out) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, span_small_msg);
+                return false;
+            }
+            return true;
+        }
+
+        template<typename SrcT, typename DstT, typename KernelFn>
+        KEISAN_HOST_DEVICE inline void transpose_mixed_fallback(
+            const SrcT* src,
+            DstT* dst,
+            std::size_t total,
+            std::span<DstT> scratch,
+            const char* alias_err_msg,
+            KernelFn&& kernel
+        ) {
+            if (detail::memory_ranges_overlap(src, total * sizeof(SrcT), dst, total * sizeof(DstT))) {
+                detail::with_overlap_scratch<DstT, 1024>(
+                    total, scratch,
+                    alias_err_msg,
+                    [&](DstT* buf) { kernel(buf); },
+                    [&](const DstT* buf) {
+                        for (std::size_t i = 0; i < total; ++i) {
+                            dst[i] = buf[i];
+                        }
+                    }
+                );
+                return;
+            }
+            kernel(dst);
+        }
     } // namespace detail
 
     template<typename T>
@@ -2006,43 +2041,27 @@ namespace keisan {
         std::size_t tuple_size,
         std::span<DstT> scratch = {}
     ) {
-        if (num_tuples == 0 || tuple_size == 0) return;
-        if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_aos_to_soa dimensions overflow");
-            return;
-        }
-        const std::size_t total = num_tuples * tuple_size;
-        if (src_aos.size() < total || dst_soa.size() < total) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: transpose_aos_to_soa span size too small");
+        std::size_t total = 0;
+        if (!detail::validate_transpose_span(
+                src_aos.size(), dst_soa.size(), num_tuples, tuple_size, total,
+                "keisan: transpose_aos_to_soa dimensions overflow",
+                "keisan: transpose_aos_to_soa span size too small")) {
             return;
         }
         if constexpr (std::is_same_v<std::remove_const_t<SrcT>, DstT>) {
             transpose_aos_to_soa<DstT>(src_aos.data(), dst_soa.data(), num_tuples, tuple_size, scratch);
         } else {
-            if (detail::memory_ranges_overlap(src_aos.data(), total * sizeof(SrcT), dst_soa.data(), total * sizeof(DstT))) {
-                detail::with_overlap_scratch<DstT, 1024>(
-                    total, scratch,
-                    "keisan: transpose_aos_to_soa aliasing scratch/buffer error",
-                    [&](DstT* buf) {
-                        for (std::size_t i = 0; i < num_tuples; ++i) {
-                            for (std::size_t v = 0; v < tuple_size; ++v) {
-                                buf[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
-                            }
-                        }
-                    },
-                    [&](const DstT* buf) {
-                        for (std::size_t i = 0; i < total; ++i) {
-                            dst_soa[i] = buf[i];
+            detail::transpose_mixed_fallback<SrcT, DstT>(
+                src_aos.data(), dst_soa.data(), total, scratch,
+                "keisan: transpose_aos_to_soa aliasing scratch/buffer error",
+                [&](DstT* out) {
+                    for (std::size_t i = 0; i < num_tuples; ++i) {
+                        for (std::size_t v = 0; v < tuple_size; ++v) {
+                            out[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
                         }
                     }
-                );
-                return;
-            }
-            for (std::size_t i = 0; i < num_tuples; ++i) {
-                for (std::size_t v = 0; v < tuple_size; ++v) {
-                    dst_soa[v * num_tuples + i] = static_cast<DstT>(src_aos[i * tuple_size + v]);
                 }
-            }
+            );
         }
     }
 
@@ -2199,43 +2218,27 @@ namespace keisan {
         std::size_t tuple_size,
         std::span<DstT> scratch = {}
     ) {
-        if (num_tuples == 0 || tuple_size == 0) return;
-        if (num_tuples > std::numeric_limits<std::size_t>::max() / tuple_size) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: transpose_soa_to_aos dimensions overflow");
-            return;
-        }
-        const std::size_t total = num_tuples * tuple_size;
-        if (src_soa.size() < total || dst_aos.size() < total) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: transpose_soa_to_aos span size too small");
+        std::size_t total = 0;
+        if (!detail::validate_transpose_span(
+                src_soa.size(), dst_aos.size(), num_tuples, tuple_size, total,
+                "keisan: transpose_soa_to_aos dimensions overflow",
+                "keisan: transpose_soa_to_aos span size too small")) {
             return;
         }
         if constexpr (std::is_same_v<std::remove_const_t<SrcT>, DstT>) {
             transpose_soa_to_aos<DstT>(src_soa.data(), dst_aos.data(), num_tuples, tuple_size, scratch);
         } else {
-            if (detail::memory_ranges_overlap(src_soa.data(), total * sizeof(SrcT), dst_aos.data(), total * sizeof(DstT))) {
-                detail::with_overlap_scratch<DstT, 1024>(
-                    total, scratch,
-                    "keisan: transpose_soa_to_aos aliasing scratch/buffer error",
-                    [&](DstT* buf) {
-                        for (std::size_t i = 0; i < num_tuples; ++i) {
-                            for (std::size_t v = 0; v < tuple_size; ++v) {
-                                buf[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
-                            }
-                        }
-                    },
-                    [&](const DstT* buf) {
-                        for (std::size_t i = 0; i < total; ++i) {
-                            dst_aos[i] = buf[i];
+            detail::transpose_mixed_fallback<SrcT, DstT>(
+                src_soa.data(), dst_aos.data(), total, scratch,
+                "keisan: transpose_soa_to_aos aliasing scratch/buffer error",
+                [&](DstT* out) {
+                    for (std::size_t i = 0; i < num_tuples; ++i) {
+                        for (std::size_t v = 0; v < tuple_size; ++v) {
+                            out[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
                         }
                     }
-                );
-                return;
-            }
-            for (std::size_t i = 0; i < num_tuples; ++i) {
-                for (std::size_t v = 0; v < tuple_size; ++v) {
-                    dst_aos[i * tuple_size + v] = static_cast<DstT>(src_soa[v * num_tuples + i]);
                 }
-            }
+            );
         }
     }
 
@@ -2600,6 +2603,90 @@ namespace keisan {
             op_matrix.data(), in_tensor.data(), out_tensor.data(), dim, dim_x, dim_y, dim_z, scratch);
     }
 
+    namespace detail {
+        struct BatchedContractMeta {
+            std::size_t in_elem = 0;
+            std::size_t out_elem = 0;
+            std::size_t total_in = 0;
+            std::size_t total_out = 0;
+            std::size_t op_elems = 0;
+            bool op_aliased = false;
+            bool aliased = false;
+            bool in_place_stack = false;
+        };
+
+        template<auto AxisDir, std::size_t OutDim, std::size_t InDim, typename MatT, typename InT, typename OutT>
+        KEISAN_HOST_DEVICE inline bool compute_batched_contract_dims(
+            std::size_t out_axis_dim,
+            std::size_t dim_x,
+            std::size_t dim_y,
+            std::size_t dim_z,
+            std::size_t batch_size,
+            BatchedContractMeta& meta,
+            const char* dim_overflow_msg,
+            const char* batch_overflow_msg
+        ) {
+            constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+            const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
+            const std::size_t in_dim = (InDim > 0) ? InDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
+            const std::size_t out_nx = (axis_idx == 0) ? od : dim_x;
+            const std::size_t out_ny = (axis_idx == 1) ? od : dim_y;
+            const std::size_t out_nz = (axis_idx == 2) ? od : dim_z;
+
+            if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, meta.in_elem) ||
+                !detail::checked_tensor_elements(out_nx, out_ny, out_nz, meta.out_elem) ||
+                od > std::numeric_limits<std::size_t>::max() / in_dim) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, dim_overflow_msg);
+                return false;
+            }
+            if (batch_size > std::numeric_limits<std::size_t>::max() / meta.in_elem ||
+                batch_size > std::numeric_limits<std::size_t>::max() / meta.out_elem) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, batch_overflow_msg);
+                return false;
+            }
+            meta.total_in = batch_size * meta.in_elem;
+            meta.total_out = batch_size * meta.out_elem;
+            meta.op_elems = od * in_dim;
+            if (meta.total_in > std::numeric_limits<std::size_t>::max() / sizeof(InT) ||
+                meta.total_out > std::numeric_limits<std::size_t>::max() / sizeof(OutT) ||
+                meta.op_elems > std::numeric_limits<std::size_t>::max() / sizeof(MatT)) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched byte size overflow");
+                return false;
+            }
+            return true;
+        }
+
+        template<auto AxisDir, std::size_t OutDim, std::size_t InDim, std::size_t StackCap = 1024,
+                 typename MatT, typename InT, typename OutT>
+        KEISAN_HOST_DEVICE inline bool compute_batched_contract_meta(
+            const MatT* op_matrix,
+            const InT* in_tensor,
+            const OutT* out_tensor,
+            std::size_t out_axis_dim,
+            std::size_t dim_x,
+            std::size_t dim_y,
+            std::size_t dim_z,
+            std::size_t batch_size,
+            BatchedContractMeta& meta
+        ) {
+            if (!compute_batched_contract_dims<AxisDir, OutDim, InDim, MatT, InT, OutT>(
+                    out_axis_dim, dim_x, dim_y, dim_z, batch_size, meta,
+                    "keisan: contract_axis_batched dimensions overflow",
+                    "keisan: contract_axis_batched batch size overflow")) {
+                return false;
+            }
+            meta.op_aliased = detail::memory_ranges_overlap(
+                op_matrix, meta.op_elems * sizeof(MatT), out_tensor, meta.total_out * sizeof(OutT));
+            meta.aliased = detail::memory_ranges_overlap(
+                in_tensor, meta.total_in * sizeof(InT), out_tensor, meta.total_out * sizeof(OutT)) || meta.op_aliased;
+            meta.in_place_stack = !meta.op_aliased &&
+                static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
+                sizeof(OutT) <= sizeof(InT) &&
+                meta.in_elem == meta.out_elem && meta.out_elem <= StackCap;
+            return true;
+        }
+    } // namespace detail
+
     // Batched rectangular 3D tensor contraction across batch_size elements.
     template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0, typename MatT, typename InT, typename OutT>
     KEISAN_HOST_DEVICE inline void contract_axis_batched(
@@ -2635,41 +2722,18 @@ namespace keisan {
             KEISAN_DEVICE_ASSERT(dim_z == InDim, "keisan: dim_z must match InDim for Axis 2 batched contraction");
         }
 
-        const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
-        const std::size_t out_nx = (axis_idx == 0) ? od : dim_x;
-        const std::size_t out_ny = (axis_idx == 1) ? od : dim_y;
-        const std::size_t out_nz = (axis_idx == 2) ? od : dim_z;
+        constexpr std::size_t STACK_TOTAL_CAP = 1024;
+        detail::BatchedContractMeta meta;
+        if (!detail::compute_batched_contract_meta<AxisDir, OutDim, InDim, STACK_TOTAL_CAP>(
+                op_matrix, in_tensor, out_tensor, out_axis_dim, dim_x, dim_y, dim_z, batch_size, meta)) {
+            return;
+        }
+        const std::size_t in_elem = meta.in_elem;
+        const std::size_t out_elem = meta.out_elem;
+        const std::size_t total_out = meta.total_out;
 
-        std::size_t in_elem = 0;
-        std::size_t out_elem = 0;
-        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, in_elem) ||
-            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_elem)) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched dimensions overflow");
-            return;
-        }
-        if (batch_size > std::numeric_limits<std::size_t>::max() / in_elem ||
-            batch_size > std::numeric_limits<std::size_t>::max() / out_elem) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched batch size overflow");
-            return;
-        }
-        const std::size_t total_in = batch_size * in_elem;
-        const std::size_t total_out = batch_size * out_elem;
-        if (total_in > std::numeric_limits<std::size_t>::max() / sizeof(InT) ||
-            total_out > std::numeric_limits<std::size_t>::max() / sizeof(OutT)) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched byte size overflow");
-            return;
-        }
-
-        const std::size_t in_axis_dim = (axis_idx == 0) ? dim_x : ((axis_idx == 1) ? dim_y : dim_z);
-        const std::size_t op_elems = od * in_axis_dim;
-        const bool op_aliased = detail::memory_ranges_overlap(op_matrix, op_elems * sizeof(MatT), out_tensor, total_out * sizeof(OutT));
-        const bool aliased = detail::memory_ranges_overlap(in_tensor, total_in * sizeof(InT), out_tensor, total_out * sizeof(OutT)) || op_aliased;
-        if (aliased) {
-            constexpr std::size_t STACK_TOTAL_CAP = 1024;
-            if (!op_aliased &&
-                static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
-                sizeof(OutT) <= sizeof(InT) &&
-                in_elem == out_elem && out_elem <= STACK_TOTAL_CAP) {
+        if (meta.aliased) {
+            if (meta.in_place_stack) {
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
                 #pragma omp parallel for schedule(static) if(batch_size >= 64 && total_out >= 4096)
                 for (std::ptrdiff_t b_s = 0; b_s < static_cast<std::ptrdiff_t>(batch_size); ++b_s) {
@@ -2742,29 +2806,14 @@ namespace keisan {
         std::span<OutT> scratch = {}
     ) {
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0 || out_axis_dim == 0) return;
-        constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
-        const std::size_t in_dim = (InDim > 0) ? InDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
-        const std::size_t od = (OutDim > 0) ? OutDim : out_axis_dim;
-        const std::size_t out_nx = (axis_idx == 0) ? od : dim_x;
-        const std::size_t out_ny = (axis_idx == 1) ? od : dim_y;
-        const std::size_t out_nz = (axis_idx == 2) ? od : dim_z;
-
-        std::size_t in_elem = 0;
-        std::size_t out_elem = 0;
-        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, in_elem) ||
-            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_elem) ||
-            od > std::numeric_limits<std::size_t>::max() / in_dim) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched span dimensions overflow");
+        detail::BatchedContractMeta meta;
+        if (!detail::compute_batched_contract_dims<AxisDir, OutDim, InDim, MatT, InT, OutT>(
+                out_axis_dim, dim_x, dim_y, dim_z, batch_size, meta,
+                "keisan: contract_axis_batched span dimensions overflow",
+                "keisan: contract_axis_batched span batch overflow")) {
             return;
         }
-        if (batch_size > std::numeric_limits<std::size_t>::max() / in_elem ||
-            batch_size > std::numeric_limits<std::size_t>::max() / out_elem) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched span batch overflow");
-            return;
-        }
-        const std::size_t total_in = batch_size * in_elem;
-        const std::size_t total_out = batch_size * out_elem;
-        if (op_matrix.size() < od * in_dim || in_tensor.size() < total_in || out_tensor.size() < total_out) [[unlikely]] {
+        if (op_matrix.size() < meta.op_elems || in_tensor.size() < meta.total_in || out_tensor.size() < meta.total_out) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_axis_batched span size too small");
             return;
         }
@@ -2803,33 +2852,15 @@ namespace keisan {
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
-        std::size_t elem = 0;
-        if (!detail::checked_tensor_elements(dim_x, dim_y, dim_z, elem) ||
-            dim > std::numeric_limits<std::size_t>::max() / dim) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched dimensions overflow");
-            return;
-        }
-        if (batch_size > std::numeric_limits<std::size_t>::max() / elem) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched batch size overflow");
-            return;
-        }
-        const std::size_t total_out = batch_size * elem;
-        const std::size_t op_elems = dim * dim;
-        if (total_out > std::numeric_limits<std::size_t>::max() / sizeof(InT) ||
-            total_out > std::numeric_limits<std::size_t>::max() / sizeof(OutT) ||
-            op_elems > std::numeric_limits<std::size_t>::max() / sizeof(MatT)) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched byte size overflow");
-            return;
-        }
-        const bool op_aliased = detail::memory_ranges_overlap(op_matrix, op_elems * sizeof(MatT), out_tensor, total_out * sizeof(OutT));
-        const bool aliased = detail::memory_ranges_overlap(in_tensor, total_out * sizeof(InT), out_tensor, total_out * sizeof(OutT)) || op_aliased;
         constexpr std::size_t STACK_TOTAL_CAP = 1024;
-        const bool in_place_stack = !op_aliased &&
-            static_cast<const void*>(in_tensor) == static_cast<const void*>(out_tensor) &&
-            sizeof(OutT) <= sizeof(InT) && elem <= STACK_TOTAL_CAP;
-        if (aliased && !in_place_stack && total_out > STACK_TOTAL_CAP) {
+        detail::BatchedContractMeta meta;
+        if (!detail::compute_batched_contract_meta<AxisDir, AxisDim, AxisDim, STACK_TOTAL_CAP>(
+                op_matrix, in_tensor, out_tensor, dim, dim_x, dim_y, dim_z, batch_size, meta)) {
+            return;
+        }
+        if (meta.aliased && !meta.in_place_stack && meta.total_out > STACK_TOTAL_CAP) {
             auto scope = arena.scope();
-            auto scratch = arena.allocate<OutT>(total_out);
+            auto scratch = arena.allocate<OutT>(meta.total_out);
             contract_axis_batched<AxisDir, AxisDim>(op_matrix, in_tensor, out_tensor, dim_x, dim_y, dim_z, batch_size, scratch);
             return;
         }
@@ -2851,19 +2882,14 @@ namespace keisan {
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
-        if (dim_x > std::numeric_limits<std::size_t>::max() / dim_y ||
-            (dim_x * dim_y) > std::numeric_limits<std::size_t>::max() / dim_z ||
-            dim > std::numeric_limits<std::size_t>::max() / dim) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched span dimensions overflow");
+        detail::BatchedContractMeta meta;
+        if (!detail::compute_batched_contract_dims<AxisDir, AxisDim, AxisDim, MatT, InT, OutT>(
+                dim, dim_x, dim_y, dim_z, batch_size, meta,
+                "keisan: contract_axis_batched span dimensions overflow",
+                "keisan: contract_axis_batched span batch overflow")) {
             return;
         }
-        const std::size_t elem = dim_x * dim_y * dim_z;
-        if (batch_size > std::numeric_limits<std::size_t>::max() / elem) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched span batch overflow");
-            return;
-        }
-        const std::size_t total = batch_size * elem;
-        if (op_matrix.size() < dim * dim || in_tensor.size() < total || out_tensor.size() < total) [[unlikely]] {
+        if (op_matrix.size() < meta.op_elems || in_tensor.size() < meta.total_in || out_tensor.size() < meta.total_out) [[unlikely]] {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_axis_batched span size too small");
             return;
         }
