@@ -329,9 +329,9 @@ namespace keisan {
     ) {
         KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.cols(), "keisan: spmv input_vec size mismatch with matrix.cols()");
         KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.rows(), "keisan: spmv output_vec size mismatch with matrix.rows()");
-        if (matrix.empty()) return;
-
         const std::size_t rows = matrix.rows();
+        if (rows == 0) return;
+
         const std::size_t nnz = matrix.nnz();
         const IndexT* KEISAN_RESTRICT row_ptr = matrix.row_ptr();
         const IndexT* KEISAN_RESTRICT col_idx = matrix.col_idx();
@@ -341,10 +341,21 @@ namespace keisan {
 
 #if !defined(KEISAN_NO_CHECKS)
         detail::validate_csr_structure(rows, matrix.cols(), row_ptr, col_idx);
-        if (detail::memory_ranges_overlap(x, matrix.cols() * sizeof(VecInT), y, rows * sizeof(VecOutT))) {
+        const std::size_t y_bytes = rows * sizeof(VecOutT);
+        if (detail::memory_ranges_overlap(x, matrix.cols() * sizeof(VecInT), y, y_bytes)) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv input_vec and output_vec must not alias");
         }
+        if (detail::memory_ranges_overlap(vals, nnz * sizeof(MatT), y, y_bytes) ||
+            detail::memory_ranges_overlap(row_ptr, (rows + 1) * sizeof(IndexT), y, y_bytes) ||
+            detail::memory_ranges_overlap(col_idx, nnz * sizeof(IndexT), y, y_bytes)) {
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv output_vec must not alias matrix storage");
+        }
 #endif
+
+        if (matrix.cols() == 0 || nnz == 0) {
+            std::fill_n(y, rows, VecOutT{0});
+            return;
+        }
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
         #pragma omp parallel for schedule(static) if(rows >= 1024 || nnz >= 4096)
@@ -609,17 +620,27 @@ namespace keisan {
 
                 // Gauss-Jordan inversion with partial pivoting
                 bool singular = false;
-                for (std::size_t col = 0; col < bs; ++col) {
+                for (std::size_t i = 0; i < bs * bs; ++i) {
+                    if (!std::isfinite(std::abs(work[i]))) {
+                        singular = true;
+                        break;
+                    }
+                }
+                for (std::size_t col = 0; !singular && col < bs; ++col) {
                     std::size_t piv = col;
                     RealT best = std::abs(work[col * bs + col]);
                     for (std::size_t r = col + 1; r < bs; ++r) {
                         const RealT cand = std::abs(work[r * bs + col]);
+                        if (!std::isfinite(cand)) {
+                            singular = true;
+                            break;
+                        }
                         if (cand > best) {
                             best = cand;
                             piv = r;
                         }
                     }
-                    if (!(best > RealT{0}) || !std::isfinite(best)) {
+                    if (singular || !(best > RealT{0}) || !std::isfinite(best)) {
                         singular = true;
                         break;
                     }
@@ -1233,6 +1254,9 @@ namespace keisan {
             if (r_norm <= tol_abs) {
                 return KrylovResult<RealT>{true, 0, r_norm, false, KrylovStatus::converged};
             }
+            if (max_iters == 0) {
+                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::max_iterations};
+            }
 
             if constexpr (HasPrecond) {
                 apply_precond(std::span<const VecT>(r.data(), n), z);
@@ -1593,6 +1617,11 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: gmres_solve requires a square matrix");
             KEISAN_CHECK_SIZE_EQ(b.size(), n, "keisan: gmres_solve b size mismatch");
             KEISAN_CHECK_SIZE_EQ(x.size(), n, "keisan: gmres_solve x size mismatch");
+#if !defined(KEISAN_NO_CHECKS)
+            if (detail::memory_ranges_overlap(b.data(), n * sizeof(B_T), x.data(), n * sizeof(VecT))) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gmres_solve b and x must not alias");
+            }
+#endif
             if (restart == 0) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gmres_solve restart must be >= 1");
             }
@@ -1829,7 +1858,7 @@ namespace keisan {
         }
     } // namespace detail
 
-    // Zero-malloc Restarted GMRES(m) (requires scratch.size() >= gmres_scratch_size(A.rows(), restart))
+    // Zero-malloc Restarted GMRES(m) (requires scratch.size() >= gmres_scratch_size(A.rows(), restart); b and x must not alias)
     template<typename MatT, typename IndexT, typename B_T, typename VecT>
         requires (!std::is_const_v<VecT>)
     inline KrylovResult<real_of_t<VecT>> gmres_solve(
@@ -2192,6 +2221,9 @@ namespace keisan {
             }
             if (r_norm <= tol_abs) {
                 return KrylovResult<RealT>{true, 0, r_norm, false, KrylovStatus::converged};
+            }
+            if (max_iters == 0) {
+                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::max_iterations};
             }
 
             assign_into(r_hat.data(), n, std::span<const VecT>(r.data(), n));
