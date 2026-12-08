@@ -32,6 +32,14 @@
 #undef assert
 #define assert(expr) TEST_ASSERT(expr)
 
+#if defined(__SANITIZE_THREAD__)
+#define KEISAN_TEST_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define KEISAN_TEST_TSAN 1
+#endif
+#endif
+
 inline std::atomic<bool> g_track_allocs{false};
 inline std::atomic<std::size_t> g_alloc_count{0};
 
@@ -41,13 +49,19 @@ struct ZeroMallocGuard {
 
     explicit ZeroMallocGuard(const char* n) noexcept
         : name(n), start(g_alloc_count.load(std::memory_order_acquire)) {
+#if !defined(KEISAN_TEST_TSAN)
         g_track_allocs.store(true, std::memory_order_release);
+#else
+        (void)name;
+        (void)start;
+#endif
     }
 
     ZeroMallocGuard(const ZeroMallocGuard&) = delete;
     ZeroMallocGuard& operator=(const ZeroMallocGuard&) = delete;
 
     ~ZeroMallocGuard() {
+#if !defined(KEISAN_TEST_TSAN)
         g_track_allocs.store(false, std::memory_order_release);
         const std::size_t delta = g_alloc_count.load(std::memory_order_acquire) - start;
         if (delta != 0) {
@@ -55,9 +69,11 @@ struct ZeroMallocGuard {
                       << delta << "\n";
             std::abort();
         }
+#endif
     }
 };
 
+#if !defined(KEISAN_TEST_TSAN)
 namespace keisan_test_detail {
 
 inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
@@ -181,3 +197,4 @@ void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcep
 void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
     keisan_test_detail::free_aligned_impl(ptr);
 }
+#endif // !defined(KEISAN_TEST_TSAN)
