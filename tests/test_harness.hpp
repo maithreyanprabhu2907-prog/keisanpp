@@ -87,7 +87,7 @@ inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
 }
 
 inline void free_aligned_impl(void* ptr) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 inline void* alloc_unaligned(std::size_t size) noexcept {
@@ -151,19 +151,19 @@ void* operator new[](std::size_t size, std::align_val_t al, const std::nothrow_t
 }
 
 void operator delete(void* ptr) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 void operator delete(void* ptr, std::size_t) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 void operator delete[](void* ptr) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 void operator delete[](void* ptr, std::size_t) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 void operator delete(void* ptr, std::align_val_t) noexcept {
@@ -183,11 +183,11 @@ void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept {
 }
 
 void operator delete(void* ptr, const std::nothrow_t&) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
-    std::free(ptr);
+    std::free(ptr); // NOLINT(clang-analyzer-unix.MismatchedDeallocator)
 }
 
 void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
