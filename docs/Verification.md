@@ -168,3 +168,21 @@ Sparse categories are instantiated for both `double` (with `std::size_t` or both
 | `sparse_csr_edge_cases_and_spmv_overloads` | `CsrMatrix::from_dense` (`0×0`, `0×5`, `5×0` empty), raw-ptr `CsrMatrixView` ctor, implicit `CsrMatrix` → `CsrMatrixView` conversion, mutable `values()`, mixed `float`-matrix × `double`-vector `spmv`, `std::complex<double>` `spmv` | `Eigen::SparseMatrix * x` (with `.cast<double>()` for mixed, real/imag split for `complex<double>`) | `double` (`std::size_t`), `float` (`std::uint32_t`), `std::complex<double>`; `11×7` with even rows all-zero (`y` untouched on `5×0`); `Tolerance::for_type<T>()` / `{1e-12, 1e-12}` |
 | `sparse_preconditioner_edge_cases` | `JacobiPreconditioner` default ctor, `setup()` (`CsrMatrix` & `CsrMatrixView`), `inv_diagonal()`, `inv_diagonal_span()`; `BlockJacobiPreconditioner` default ctor, `setup()`, `bs = 2`, `bs = n`, singular block fallback, `inv_blocks()`, `inv_blocks_span()`; `Ilu0Preconditioner` `analyze()`, `factorize()`, `update(CsrMatrixView)`, `lu_values()`, `lu_values_span()` on general non-tridiagonal sparse matrices | `1 / A(i,i)`, `Eigen::SparseLU` (for `bs = n`), independent reference ILU(0) on CSR pattern + `Eigen::SparseLU` on GMRES solve | `double` (`std::size_t`), `float` (`std::uint32_t`); `5×5` 2D nonsym conv-diff with fill-in; `4×4` singular block `[0..1]`; `Tolerance::for_type<T>()` / `solver_tol<T>()` |
 | `sparse_all_solver_overloads_and_edges` | All 16 overloads each of `cg_solve`, `gmres_solve`, and `bicgstab_solve` (`CsrMatrix`/`CsrMatrixView` × `scratch`/`WorkspaceArena` × unpreconditioned/`JacobiPreconditioner` × no-observer/observer), `cg_preconditioned_scratch_size`, `gmres_preconditioned_scratch_size`, `bicgstab_preconditioned_scratch_size`, `KrylovStatus::max_iterations` | `Eigen::SparseLU` (`solve_with_eigen_lu`) | `double` (`std::size_t`), `float` (`std::uint32_t`); `6×6` SPD & nonsym grids (`n = 36`); `n = 0`, `n = 1` (`1×1`), `restart = 1`, `max_iters = 1` returning `KrylovStatus::max_iterations`; `solver_tol<T>()` |
+
+---
+
+## Formal Assurance Suite (`verification/`)
+
+In addition to the Eigen 5.0.0 differential suite in `tools/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([Formal-Proof-Plan.md](Formal-Proof-Plan.md), [ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
+
+```bash
+bash verification/scripts/run_all.sh
+```
+
+- **SeaHorn (LLVM IR, Podman):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` (`Proved`).
+- **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 theorems, zero `sorry` (`Proved`).
+- **Alive2 (`verification/alive2/`):** `<4 x double>` LLVM-IR equivalence (`Equivalence-Checked`).
+- **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
+- **CTest Macro Matrix & Fuzz Replay:** `Tested`.
+
+Machine-readable gate summary: [`verification/reports/assurance-report.json`](../verification/reports/assurance-report.json).

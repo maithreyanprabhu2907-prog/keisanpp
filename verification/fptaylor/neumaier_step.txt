@@ -1,0 +1,13 @@
+Variables
+  real s in [-1e6, 1e6];
+  real c in [-1e-6, 1e-6];
+  real x in [-1e3, 1e3];
+
+Definitions
+  t rnd64= s + x;
+  c_hi rnd64= (s - t) + x;
+  s_next rnd64= t;
+  c_next rnd64= c + c_hi;
+
+Expressions
+  step_err = (s_next + c_next) - (s + c + x);

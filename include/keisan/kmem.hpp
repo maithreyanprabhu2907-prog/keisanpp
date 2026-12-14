@@ -193,6 +193,41 @@ namespace keisan {
         std::size_t stride_;
     };
 
+    namespace detail {
+        enum class ArenaAllocStatus : unsigned char { ok = 0, overflow, capacity_exceeded };
+
+        struct ArenaAllocPlan {
+            ArenaAllocStatus status;
+            std::size_t aligned_offset;
+            std::size_t next_offset;
+        };
+
+        [[nodiscard]] constexpr ArenaAllocPlan plan_arena_allocate(
+            std::size_t offset,
+            std::size_t capacity,
+            std::size_t count,
+            std::size_t elem_size,
+            std::size_t alignment = 64
+        ) noexcept {
+            if (count == 0) {
+                return {ArenaAllocStatus::ok, offset, offset};
+            }
+            if (elem_size != 0 && count > std::numeric_limits<std::size_t>::max() / elem_size) {
+                return {ArenaAllocStatus::overflow, offset, offset};
+            }
+            const std::size_t bytes = count * elem_size;
+            if (offset > capacity) {
+                return {ArenaAllocStatus::capacity_exceeded, offset, offset};
+            }
+            const std::size_t mask = alignment - 1;
+            const std::size_t aligned_offset = (offset + mask) & ~mask;
+            if (aligned_offset < offset || aligned_offset > capacity || bytes > capacity - aligned_offset) {
+                return {ArenaAllocStatus::capacity_exceeded, offset, offset};
+            }
+            return {ArenaAllocStatus::ok, aligned_offset, aligned_offset + bytes};
+        }
+    } // namespace detail
+
     // ============================================================================
     // WorkspaceArena (64B-Aligned Bump Allocator)
     // ============================================================================
@@ -241,27 +276,23 @@ namespace keisan {
             constexpr std::size_t alignment = 64;
             static_assert(alignof(T) <= alignment, "keisan: WorkspaceArena does not support over-aligned types (> 64 bytes)");
             static_assert(std::is_trivially_destructible_v<T>, "keisan: WorkspaceArena only supports trivially destructible types");
-            if (count == 0) {
-                return {};
-            }
-            if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) [[unlikely]] {
+            const detail::ArenaAllocPlan plan = detail::plan_arena_allocate(offset_, capacity_, count, sizeof(T), alignment);
+            if (plan.status == detail::ArenaAllocStatus::overflow) [[unlikely]] {
                 KEISAN_THROW_OR_ABORT(std::length_error, "keisan: WorkspaceArena allocation size overflow");
                 return {};
             }
-            const std::size_t bytes = count * sizeof(T);
-            if (offset_ > capacity_) [[unlikely]] {
+            if (plan.status == detail::ArenaAllocStatus::capacity_exceeded) [[unlikely]] {
                 KEISAN_THROW_OR_ABORT(std::length_error, "keisan: WorkspaceArena capacity exceeded");
                 return {};
             }
-            const std::size_t aligned_offset = (offset_ + alignment - 1) & ~(alignment - 1);
-            if (aligned_offset < offset_ || aligned_offset > capacity_ || bytes > capacity_ - aligned_offset) [[unlikely]] {
-                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: WorkspaceArena capacity exceeded");
+            if (count == 0) {
                 return {};
             }
-            offset_ = aligned_offset + bytes;
+            const std::size_t aligned_offset = plan.aligned_offset;
+            offset_ = plan.next_offset;
 #if defined(__has_feature)
 #if __has_feature(type_sanitizer)
-            __builtin_memset(buffer_ + aligned_offset, 0, bytes);
+            __builtin_memset(buffer_ + aligned_offset, 0, count * sizeof(T));
 #endif
 #endif
 #if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L

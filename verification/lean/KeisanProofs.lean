@@ -1,0 +1,32 @@
+import KeisanProofs.OverflowAndCsr
+import KeisanProofs.ReductionTree
+import KeisanProofs.SolverStates
+import KeisanProofs.KCoreAst
+import KeisanProofs.KSimdRefinement
+import KeisanProofs.KTensorOps
+import KeisanProofs.SparseKrylov
+
+#print axioms KeisanProofs.tensor3d_plane_stride_no_overflow
+#print axioms KeisanProofs.tensor3d_span_no_overflow
+#print axioms KeisanProofs.csr_row_ptr_monotone_le
+#print axioms KeisanProofs.csr_structure_safe
+#print axioms KeisanProofs.reproducible_tree_visits_all_once
+#print axioms KeisanProofs.ilu0_failed_reanalysis_never_stale
+#print axioms KeisanProofs.block_jacobi_singular_is_identity
+#print axioms KeisanProofs.soa_singular_lane_untouched
+#print axioms KeisanProofs.krylov_converged_implies_finite_and_tol
+#print axioms KeisanProofs.combineOverlap_comm
+#print axioms KeisanProofs.combineOverlap_assoc
+#print axioms KeisanProofs.classifyOverlap_none_disjoint
+#print axioms KeisanProofs.classifyOverlap_not_partial_in_place_safe
+#print axioms KeisanProofs.simd_lane_bijection
+#print axioms KeisanProofs.simd_tail_coverage
+#print axioms KeisanProofs.matvec_index_in_bounds
+#print axioms KeisanProofs.contract_axis_bijection
+#print axioms KeisanProofs.aos_soa_in_bounds
+#print axioms KeisanProofs.aos_soa_bijection
+#print axioms KeisanProofs.lu_singular_no_write
+#print axioms KeisanProofs.lu_min_failed_index
+#print axioms KeisanProofs.spmv_row_reads_in_bounds
+#print axioms KeisanProofs.spmv_disjoint_row_writes
+#print axioms KeisanProofs.krylov_step_status_sound

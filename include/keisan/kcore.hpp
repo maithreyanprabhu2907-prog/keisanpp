@@ -26,11 +26,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wpass-failed"
-#endif
-
 namespace keisan::simd {
 
     template<typename T>
@@ -3089,7 +3084,3 @@ namespace keisan {
     auto pow(Base&&, Exp&&) = delete;
 
 } // namespace keisan
-
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif

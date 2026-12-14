@@ -104,7 +104,7 @@
 
 #ifndef KEISAN_PRAGMA_SIMD
 #if defined(__clang__)
-#define KEISAN_PRAGMA_SIMD _Pragma("clang loop vectorize(assume_safety)")
+#define KEISAN_PRAGMA_SIMD
 #elif defined(__GNUC__)
 #define KEISAN_PRAGMA_SIMD _Pragma("GCC ivdep")
 #elif defined(_OPENMP)
@@ -116,13 +116,13 @@
 
 #if defined(__SYCL_DEVICE_ONLY__)
 #define KEISAN_SYCL_TRAP() do { if (!std::is_constant_evaluated()) { __builtin_trap(); } } while (false)
-#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
-#define KEISAN_THROW_BAD_ALLOC(msg) do { assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
-#define KEISAN_DEVICE_ASSERT(cond, msg) do { if (!(cond)) [[unlikely]] { assert(false && (msg)); KEISAN_SYCL_TRAP(); } } while (false)
+#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { (void)(msg); assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
+#define KEISAN_THROW_BAD_ALLOC(msg) do { (void)(msg); assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
+#define KEISAN_DEVICE_ASSERT(cond, msg) do { (void)(msg); if (!(cond)) [[unlikely]] { assert(false && (msg)); KEISAN_SYCL_TRAP(); } } while (false)
 #elif defined(KEISAN_NO_EXCEPTIONS)
-#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { assert(false && (msg)); std::abort(); } while (false)
-#define KEISAN_THROW_BAD_ALLOC(msg) do { assert(false && (msg)); std::abort(); } while (false)
-#define KEISAN_DEVICE_ASSERT(cond, msg) do { if (!(cond)) { assert(false && (msg)); std::abort(); } } while (false)
+#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { (void)(msg); assert(false && (msg)); std::abort(); } while (false)
+#define KEISAN_THROW_BAD_ALLOC(msg) do { (void)(msg); assert(false && (msg)); std::abort(); } while (false)
+#define KEISAN_DEVICE_ASSERT(cond, msg) do { (void)(msg); if (!(cond)) { assert(false && (msg)); std::abort(); } } while (false)
 #else
 #define KEISAN_THROW_OR_ABORT(exc_type, msg) throw exc_type(msg)
 #define KEISAN_THROW_BAD_ALLOC(msg) throw std::bad_alloc()

@@ -41,12 +41,110 @@
 namespace keisan {
 
     namespace detail {
+        enum class ViewCheckStatus : unsigned char {
+            ok = 0,
+            overflow,
+            size_too_small,
+            out_of_range,
+            invalid_stride,
+            not_contiguous
+        };
+
         [[nodiscard]] constexpr std::size_t normalize_unit_stride(
             std::size_t dim,
             std::size_t stride,
             std::size_t min_non_zero_stride
         ) noexcept {
             return (dim <= 1 && stride == 0) ? (std::max<std::size_t>)(1, min_non_zero_stride) : stride;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_matrix_span_bounds(
+            std::size_t rows, std::size_t cols, std::size_t buffer_size
+        ) noexcept {
+            if (rows == 0 || cols == 0) {
+                return ViewCheckStatus::ok;
+            }
+            if (rows > std::numeric_limits<std::size_t>::max() / cols) {
+                return ViewCheckStatus::overflow;
+            }
+            if (buffer_size < rows * cols) {
+                return ViewCheckStatus::size_too_small;
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_matrix_mdspan_strides(
+            std::size_t rows, std::size_t cols, std::size_t row_stride, std::size_t col_stride
+        ) noexcept {
+            if (rows > 0 && cols > 0 && col_stride != 1) {
+                return ViewCheckStatus::invalid_stride;
+            }
+            if (rows > 1 && row_stride < cols) {
+                return ViewCheckStatus::invalid_stride;
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_matrix_subview(
+            std::size_t rows, std::size_t cols,
+            std::size_t row_offset, std::size_t col_offset,
+            std::size_t num_rows, std::size_t num_cols
+        ) noexcept {
+            if (row_offset > rows || num_rows > rows - row_offset ||
+                col_offset > cols || num_cols > cols - col_offset) {
+                return ViewCheckStatus::out_of_range;
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_tensor3d_span_bounds(
+            std::size_t nx, std::size_t ny, std::size_t nz, std::size_t buffer_size
+        ) noexcept {
+            if (nx == 0 || ny == 0 || nz == 0) {
+                return ViewCheckStatus::ok;
+            }
+            constexpr std::size_t max_sz = std::numeric_limits<std::size_t>::max();
+            if (nx > max_sz / ny || (nx * ny) > max_sz / nz) {
+                return ViewCheckStatus::overflow;
+            }
+            if (buffer_size < nx * ny * nz) {
+                return ViewCheckStatus::size_too_small;
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_tensor3d_mdspan_strides(
+            std::size_t nx, std::size_t ny, std::size_t nz,
+            std::size_t stride_x, std::size_t stride_y, std::size_t stride_z
+        ) noexcept {
+            if (nx > 0 && ny > 0 && nz > 0 && stride_x != 1) {
+                return ViewCheckStatus::invalid_stride;
+            }
+            if (ny > 1 && stride_y < nx) {
+                return ViewCheckStatus::invalid_stride;
+            }
+            if (ny > 0 && stride_y > std::numeric_limits<std::size_t>::max() / ny) {
+                return ViewCheckStatus::overflow;
+            }
+            const std::size_t plane_stride = ny * stride_y;
+            const std::size_t min_stride_z = (nx > plane_stride) ? nx : plane_stride;
+            if (nz > 1 && stride_z < min_stride_z) {
+                return ViewCheckStatus::invalid_stride;
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_tensor3d_subview(
+            std::size_t nx, std::size_t ny, std::size_t nz,
+            std::size_t x_offset, std::size_t y_offset, std::size_t z_offset,
+            std::size_t sub_nx, std::size_t sub_ny, std::size_t sub_nz
+        ) noexcept {
+            if (x_offset > nx || sub_nx > nx - x_offset ||
+                y_offset > ny || sub_ny > ny - y_offset ||
+                z_offset > nz || sub_nz > nz - z_offset) {
+                return ViewCheckStatus::out_of_range;
+            }
+            return ViewCheckStatus::ok;
         }
     } // namespace detail
 
@@ -87,7 +185,10 @@ namespace keisan {
             : data_(buffer.data()), rows_(Rows), cols_(Cols), row_stride_(Cols) {
 #if !defined(KEISAN_NO_CHECKS)
             if constexpr (N == std::dynamic_extent) {
-                if (Rows > 0 && Cols > 0 && buffer.size() < Rows * Cols) {
+                const detail::ViewCheckStatus st = detail::check_matrix_span_bounds(Rows, Cols, buffer.size());
+                if (st == detail::ViewCheckStatus::overflow) {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView dimensions overflow");
+                } else if (st == detail::ViewCheckStatus::size_too_small) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView span size smaller than Rows * Cols");
                 }
             }
@@ -127,13 +228,11 @@ namespace keisan {
             assert((Cols == std::dynamic_extent || cols == Cols) &&
                    "keisan: MatrixView dynamic cols must match static Cols");
 #if !defined(KEISAN_NO_CHECKS)
-            if (rows > 0 && cols > 0) {
-                if (rows > std::size_t(-1) / cols) {
-                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView dimensions overflow");
-                }
-                if (buffer.size() < rows * cols) {
-                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView span size smaller than rows * cols");
-                }
+            const detail::ViewCheckStatus st = detail::check_matrix_span_bounds(rows, cols, buffer.size());
+            if (st == detail::ViewCheckStatus::overflow) {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView dimensions overflow");
+            } else if (st == detail::ViewCheckStatus::size_too_small) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView span size smaller than rows * cols");
             }
 #endif
         }
@@ -167,11 +266,12 @@ namespace keisan {
             assert((Cols == std::dynamic_extent || cols_ == Cols) &&
                    "keisan: MatrixView mdspan cols must match static Cols");
 #if !defined(KEISAN_NO_CHECKS)
-            if (rows_ > 0 && cols_ > 0 && m.stride(1) != 1) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView requires unit column stride from mdspan");
-            }
-            if (rows_ > 1 && row_stride_ < cols_) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView mdspan row_stride must be >= cols");
+            if (detail::check_matrix_mdspan_strides(rows_, cols_, row_stride_, m.stride(1)) != detail::ViewCheckStatus::ok) {
+                if (rows_ > 0 && cols_ > 0 && m.stride(1) != 1) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView requires unit column stride from mdspan");
+                } else {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView mdspan row_stride must be >= cols");
+                }
             }
 #endif
         }
@@ -229,8 +329,7 @@ namespace keisan {
             std::size_t num_cols
         ) const {
 #if !defined(KEISAN_NO_CHECKS)
-            if (row_offset > rows() || num_rows > rows() - row_offset ||
-                col_offset > cols() || num_cols > cols() - col_offset) {
+            if (detail::check_matrix_subview(rows(), cols(), row_offset, col_offset, num_rows, num_cols) != detail::ViewCheckStatus::ok) {
                 KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: MatrixView subview out of range");
             }
 #endif
@@ -317,7 +416,10 @@ namespace keisan {
             : data_(buffer.data()), nx_(Nx), ny_(Ny), nz_(Nz), stride_y_(Nx), stride_z_(Nx * Ny) {
 #if !defined(KEISAN_NO_CHECKS)
             if constexpr (N == std::dynamic_extent) {
-                if (Nx > 0 && Ny > 0 && Nz > 0 && buffer.size() < Nx * Ny * Nz) {
+                const detail::ViewCheckStatus st = detail::check_tensor3d_span_bounds(Nx, Ny, Nz, buffer.size());
+                if (st == detail::ViewCheckStatus::overflow) {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorView3D dimensions overflow");
+                } else if (st == detail::ViewCheckStatus::size_too_small) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D span size smaller than Nx * Ny * Nz");
                 }
             }
@@ -374,13 +476,11 @@ namespace keisan {
             assert((Nz == std::dynamic_extent || nz == Nz) &&
                    "keisan: TensorView3D dynamic nz must match static Nz");
 #if !defined(KEISAN_NO_CHECKS)
-            if (nx > 0 && ny > 0 && nz > 0) {
-                if (nx > std::size_t(-1) / ny || (nx * ny) > std::size_t(-1) / nz) {
-                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorView3D dimensions overflow");
-                }
-                if (buffer.size() < nx * ny * nz) {
-                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D span size smaller than nx * ny * nz");
-                }
+            const detail::ViewCheckStatus st = detail::check_tensor3d_span_bounds(nx, ny, nz, buffer.size());
+            if (st == detail::ViewCheckStatus::overflow) {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorView3D dimensions overflow");
+            } else if (st == detail::ViewCheckStatus::size_too_small) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D span size smaller than nx * ny * nz");
             }
 #endif
         }
@@ -426,14 +526,19 @@ namespace keisan {
             assert((Nx == std::dynamic_extent || nx_ == Nx) &&
                    "keisan: TensorView3D mdspan nx must match static Nx");
 #if !defined(KEISAN_NO_CHECKS)
-            if (nx_ > 0 && ny_ > 0 && nz_ > 0 && m.stride(2) != 1) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D requires unit X stride from mdspan(z, y, x)");
-            }
-            if (ny_ > 1 && stride_y_ < nx_) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D mdspan stride_y must be >= nx");
-            }
-            if (nz_ > 1 && stride_z_ < (std::max)(nx_, ny_ * stride_y_)) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D mdspan stride_z must be >= max(nx, ny * stride_y)");
+            const detail::ViewCheckStatus st = detail::check_tensor3d_mdspan_strides(
+                nx_, ny_, nz_, m.stride(2), stride_y_, stride_z_
+            );
+            if (st == detail::ViewCheckStatus::overflow) {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorView3D dimensions overflow");
+            } else if (st != detail::ViewCheckStatus::ok) {
+                if (nx_ > 0 && ny_ > 0 && nz_ > 0 && m.stride(2) != 1) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D requires unit X stride from mdspan(z, y, x)");
+                } else if (ny_ > 1 && stride_y_ < nx_) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D mdspan stride_y must be >= nx");
+                } else {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D mdspan stride_z must be >= max(nx, ny * stride_y)");
+                }
             }
 #endif
         }
@@ -515,9 +620,9 @@ namespace keisan {
             std::size_t sub_nz
         ) const {
 #if !defined(KEISAN_NO_CHECKS)
-            if (x_offset > nx() || sub_nx > nx() - x_offset ||
-                y_offset > ny() || sub_ny > ny() - y_offset ||
-                z_offset > nz() || sub_nz > nz() - z_offset) {
+            if (detail::check_tensor3d_subview(
+                    nx(), ny(), nz(), x_offset, y_offset, z_offset, sub_nx, sub_ny, sub_nz
+                ) != detail::ViewCheckStatus::ok) {
                 KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: TensorView3D subview out of range");
             }
 #endif

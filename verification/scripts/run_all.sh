@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPORT_DIR="${ROOT_DIR}/verification/reports"
+REPORT_JSON="${REPORT_DIR}/assurance-report.json"
+mkdir -p "${REPORT_DIR}"
+
+export PATH="${HOME}/.local/bin:${HOME}/.elan/bin:${PATH}"
+
+status_seahorn="Uncovered"
+status_lean="Uncovered"
+status_ctest="Uncovered"
+status_mpfr="Uncovered"
+status_fptaylor="Uncovered"
+status_alive2="Uncovered"
+
+# 1. SeaHorn (Podman)
+if bash "${ROOT_DIR}/verification/scripts/run_seahorn.sh"; then
+  status_seahorn="Proved"
+else
+  status_seahorn="Uncovered"
+fi
+
+# 2. Lean 4 (lake build)
+if command -v lake >/dev/null 2>&1; then
+  if (cd "${ROOT_DIR}/verification/lean" && lake build) > "${REPORT_DIR}/lean_build.log" 2>&1; then
+    if grep -q "sorry" "${REPORT_DIR}/lean_build.log"; then
+      status_lean="Uncovered"
+    else
+      status_lean="Proved"
+    fi
+  fi
+fi
+
+# 3. CMake + CTest (Macro Matrix + 256-bit MPFR + Fuzz Replay)
+BUILD_DIR="${ROOT_DIR}/build-assurance"
+if cmake -B "${BUILD_DIR}" -S "${ROOT_DIR}" -G Ninja \
+  -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
+  -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON \
+  -DKEISAN_BUILD_MPFR_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF \
+  -DKEISAN_BUILD_EXAMPLES=OFF > "${REPORT_DIR}/cmake_configure.log" 2>&1 && \
+  cmake --build "${BUILD_DIR}" > "${REPORT_DIR}/cmake_build.log" 2>&1 && \
+  ctest --test-dir "${BUILD_DIR}" --output-on-failure > "${REPORT_DIR}/ctest.log" 2>&1; then
+  status_ctest="Tested"
+  if grep -q "mpfr_oracle_test .*Passed" "${REPORT_DIR}/ctest.log"; then
+    status_mpfr="Round-Off Bounded"
+  fi
+fi
+rm -rf "${BUILD_DIR}"
+
+# 4. FPTaylor (local CLI or Podman keisanpp/fptaylor:latest; fail-closed if absent)
+if command -v fptaylor >/dev/null 2>&1; then
+  if fptaylor "${ROOT_DIR}/verification/fptaylor/op_fma.txt" \
+    "${ROOT_DIR}/verification/fptaylor/neumaier_step.txt" \
+    "${ROOT_DIR}/verification/fptaylor/fast_reduce_4.txt" > "${REPORT_DIR}/fptaylor.log" 2>&1; then
+    status_fptaylor="Round-Off Bounded"
+  fi
+elif command -v podman >/dev/null 2>&1 && podman image exists keisanpp/fptaylor:latest; then
+  if podman run --rm -v "${ROOT_DIR}:/work:ro" keisanpp/fptaylor:latest \
+    bash -lc 'eval $(opam env) && fptaylor /work/verification/fptaylor/op_fma.txt /work/verification/fptaylor/neumaier_step.txt /work/verification/fptaylor/fast_reduce_4.txt' \
+    > "${REPORT_DIR}/fptaylor.log" 2>&1; then
+    status_fptaylor="Round-Off Bounded"
+  fi
+fi
+
+# 5. Alive2 (live LLVM-IR equivalence on ksimd_equiv.cpp; fail-closed if absent)
+if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; then
+  ALIVE_LL="${REPORT_DIR}/ksimd_equiv.ll"
+  if clang++ -std=c++20 -O2 -emit-llvm -S -fno-fast-math -ffp-contract=off -fno-strict-aliasing \
+    -mavx2 -mfma -DKEISAN_NO_STD_SIMD -I"${ROOT_DIR}/include" \
+    "${ROOT_DIR}/verification/alive2/ksimd_equiv.cpp" -o "${ALIVE_LL}" > "${REPORT_DIR}/alive2.log" 2>&1 && \
+    alive-tv --smt-to=30000 "${ALIVE_LL}" >> "${REPORT_DIR}/alive2.log" 2>&1; then
+    if grep -q "0 incorrect transformations" "${REPORT_DIR}/alive2.log" && \
+       grep -q "0 failed-to-prove transformations" "${REPORT_DIR}/alive2.log" && \
+       grep -q "0 Alive2 errors" "${REPORT_DIR}/alive2.log"; then
+      status_alive2="Equivalence-Checked"
+    fi
+  fi
+  rm -f "${ALIVE_LL}"
+fi
+
+cat > "${REPORT_JSON}" <<EOF
+{
+  "generated_at": "$(date -Iseconds)",
+  "fail_closed": true,
+  "gates": {
+    "seahorn_llvm_ir": "${status_seahorn}",
+    "lean4_deductive": "${status_lean}",
+    "mpfr_256bit_oracle": "${status_mpfr}",
+    "ctest_macro_matrix_and_fuzz": "${status_ctest}",
+    "fptaylor_cli": "${status_fptaylor}",
+    "alive2_cli": "${status_alive2}"
+  }
+}
+EOF
+
+echo "[run_all] Wrote ${REPORT_JSON}"
+cat "${REPORT_JSON}"
+
+# Fail closed if core local gates (SeaHorn, Lean 4, CTest, MPFR) did not pass
+if [[ "${status_seahorn}" != "Proved" || "${status_lean}" != "Proved" || "${status_ctest}" != "Tested" || "${status_mpfr}" != "Round-Off Bounded" ]]; then
+  echo "[run_all] FAIL-CLOSED: One or more required assurance gates are Uncovered." >&2
+  exit 1
+fi

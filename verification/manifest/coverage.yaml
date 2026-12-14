@@ -1,0 +1,93 @@
+schema_version: 1
+release_baseline:
+  os: "archlinux (pinned digest per release)"
+  clang: "23.1.4 (libstdc++ / libc++ + libomp)"
+  gcc: "16.2.1 (Tested tier)"
+  fp_flags: "-fno-fast-math -ffp-contract=off (round-to-nearest-even, no FTZ/DAZ)"
+
+modules:
+  kmem:
+    - symbol: "keisan::detail::plan_arena_allocate"
+      tier: "Proved"
+      evidence: ["verification/seahorn/seahorn_kmem.cpp (sea pf)"]
+  views:
+    - symbol: "keisan::detail::check_matrix_mdspan_strides / check_matrix_subview / check_tensor3d_subview"
+      tier: "Proved"
+      evidence: ["verification/seahorn/seahorn_views.cpp (sea pf)"]
+    - symbol: "keisan::detail::check_matrix_span_bounds / check_tensor3d_span_bounds / check_tensor3d_mdspan_strides"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_views_bv.cpp (sea bpf)"
+        - "verification/lean/KeisanProofs/OverflowAndCsr.lean"
+  kcore:
+    - symbol: "keisan::detail::addr_ranges_overlap / checked_tensor_elements"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_kcore.cpp (sea pf)"
+        - "verification/seahorn/seahorn_views_bv.cpp (sea bpf)"
+    - symbol: "keisan::detail::OverlapKind / combine_overlap / classify_overlap / CoreExpr AST"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_kcore_overlap.cpp (sea pf)"
+        - "verification/lean/KeisanProofs/KCoreAst.lean"
+    - symbol: "keisan::fma (OpFma)"
+      tier: "Round-Off Bounded"
+      evidence:
+        - "verification/fptaylor/op_fma.txt"
+        - "tests/mpfr_oracle_test.cpp (256-bit MPFR)"
+    - symbol: "std::<fn> libm transcendentals"
+      tier: "Tested"
+      evidence: ["tests/vector_math_test.cpp", "tests/audit_math.cpp"]
+  kreduce:
+    - symbol: "REPRODUCIBLE pairwise tree (MAX_DEPTH=7)"
+      tier: "Proved"
+      evidence:
+        - "verification/lean/KeisanProofs/ReductionTree.lean"
+        - "tests/mpfr_oracle_test.cpp"
+    - symbol: "FAST / COMPENSATED (NeumaierAcc)"
+      tier: "Round-Off Bounded"
+      evidence:
+        - "verification/fptaylor/neumaier_step.txt"
+        - "verification/fptaylor/fast_reduce_4.txt"
+        - "tests/mpfr_oracle_test.cpp (256-bit MPFR)"
+  ksimd:
+    - symbol: "SimdVec / SimdMask lane bijection & tail-mask coverage (W in {1,2,4,8,16})"
+      tier: "Proved"
+      evidence: ["verification/lean/KeisanProofs/KSimdRefinement.lean"]
+    - symbol: "std::simd (KEISAN_HAS_STD_SIMD)"
+      tier: "Tested"
+      evidence: ["tests/vector_math_test.cpp", "CMakeLists.txt (KEISAN_NO_STD_SIMD matrix)"]
+  ktensor:
+    - symbol: "try_solve_batched_soa_impl / try_lu_factor_batched_soa_impl singular-lane no-write & min-failed-index"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_ktensor_lu.cpp (sea bpf --bmc=opsem --bound=9)"
+        - "verification/lean/KeisanProofs/SolverStates.lean"
+        - "verification/lean/KeisanProofs/KTensorOps.lean"
+    - symbol: "matvec / contract_axis_batched / transpose_aos_to_soa / transpose_soa_to_aos index bounds & bijections"
+      tier: "Proved"
+      evidence: ["verification/lean/KeisanProofs/KTensorOps.lean"]
+    - symbol: "run_batched_soa_kernel chunk/tail partitioning & BatchSolveResult min-failed-index"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_ktensor_bounds.cpp (sea bpf --bmc=opsem --bound=9)"
+        - "verification/lean/KeisanProofs/KSimdRefinement.lean"
+    - symbol: "solve_batched_soa_scalar_elem vs simd_chunk (<4 x double>)"
+      tier: "Equivalence-Checked"
+      evidence: ["verification/alive2/soa_chunk_equiv.cpp"]
+  sparse:
+    - symbol: "checked_add_size_leaf / checked_mul_size_leaf / validate_csr_*"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_sparse.cpp (sea bpf --bound=8)"
+        - "verification/lean/KeisanProofs/OverflowAndCsr.lean"
+    - symbol: "spmv CSR bounds safety & disjoint-row OpenMP write partitioning"
+      tier: "Proved"
+      evidence:
+        - "verification/seahorn/seahorn_sparse_spmv.cpp (sea bpf --bound=9)"
+        - "verification/lean/KeisanProofs/SparseKrylov.lean"
+    - symbol: "Ilu0Preconditioner / BlockJacobiPreconditioner / Krylov status & termination invariants"
+      tier: "Proved"
+      evidence:
+        - "verification/lean/KeisanProofs/SolverStates.lean"
+        - "verification/lean/KeisanProofs/SparseKrylov.lean"

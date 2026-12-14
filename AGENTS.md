@@ -20,6 +20,10 @@ Commits run `.githooks/pre-commit` (configured via `git config core.hooksPath .g
 
 If `git commit` fails with `[AGENT_ACTION_REQUIRED]`, read the inline diagnostic block (and `.git/keisan-precommit-last-report.md` for full details), fix the root cause, re-stage, and re-run `git commit`. Never bypass with `--no-verify`.
 
+### Warning & analyzer integrity
+
+Never suppress compiler warnings or static-analyzer diagnostics (`#pragma GCC diagnostic ignored`, `#pragma clang diagnostic ignored`, `-Wno-*` flags, or `NOLINT` comments). Fix the underlying code instead. `.githooks/pre-commit` enforces this deterministically on every staged diff.
+
 ### Pre-push gate
 
 Pushes run `.githooks/pre-push` (via `core.hooksPath .githooks`), which runs local CI checks (GCC Release, differential `-O0`/`-O3`/`-O3 no-alias` oracle, Eigen 5.0.0 suite, ASan+UBSan+LSan + `fuzz_replay_*`, and full 18-target macro-matrix). If any check fails, the push is aborted with `[AGENT_ACTION_REQUIRED]` and `.git/keisan-prepush-last-report.md`. Never bypass with `--no-verify`.
