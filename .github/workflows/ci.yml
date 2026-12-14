@@ -292,8 +292,7 @@ jobs:
             -DLIBCXX_INCLUDE_TESTS=OFF \
             -DLIBCXXABI_INCLUDE_TESTS=OFF
           cmake --build /tmp/llvm-msan-build --target cxx cxxabi cxx_experimental
-          cmake --install /tmp/llvm-msan-build --component cxx
-          cmake --install /tmp/llvm-msan-build --component cxxabi
+          cmake --install /tmp/llvm-msan-build
       - name: Build and Test with MSan
         run: |
           cmake -B build-msan -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=memory -fsanitize-memory-track-origins=2 -nostdinc++ -cxx-isystem /tmp/msan-libcxx/include/c++/v1 -O1 -g -fno-omit-frame-pointer" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=memory -stdlib=libc++ -L/tmp/msan-libcxx/lib -Wl,-rpath,/tmp/msan-libcxx/lib -lc++ -lc++abi" -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
