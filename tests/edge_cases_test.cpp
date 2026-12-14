@@ -24,6 +24,9 @@
 #if !defined(NDEBUG) && defined(__unix__)
 #include <csignal>
 #include <cstdio>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -2244,9 +2247,9 @@ void test_views_and_sparse_krylov() {
         for (std::size_t E : {std::size_t{1}, std::size_t{5}}) {
             using Ws = SoaLuWorkspace<N, float, std::uint64_t>;
             const std::size_t req = Ws::required_bytes(E);
-            std::vector<std::uint64_t> backing((req + sizeof(float) + sizeof(std::uint64_t) - 1) / sizeof(std::uint64_t), 0);
-            // Offset by sizeof(float) so arena.data() is 4-byte aligned but NOT 8-byte aligned.
-            std::span<std::byte> arena(reinterpret_cast<std::byte*>(backing.data()) + sizeof(float), req);
+            aligned_vector<std::byte> backing(req + sizeof(float), std::byte{0});
+            // Offset by sizeof(float) so arena.data() is 4-byte aligned (backing is 64-byte aligned) but NOT 8-byte aligned.
+            std::span<std::byte> arena(backing.data() + sizeof(float), req);
 
             std::vector<float> A(N * N * E, 0.0f), b(N * E, 0.0f), x(N * E, 0.0f);
             for (std::size_t e = 0; e < E; ++e) {
@@ -2673,6 +2676,10 @@ void test_issue_41_and_45_regressions() {
             pid_t pid = ::fork();
             TEST_ASSERT(pid >= 0);
             if (pid == 0) {
+#if defined(__linux__)
+                // Prevent systemd-coredump from walking ~86 TB of sanitizer shadow VMAs on SIGABRT.
+                ::prctl(PR_SET_DUMPABLE, 0);
+#endif
                 fn();
                 ::_exit(0);
             }
@@ -2792,14 +2799,20 @@ void test_issue_36_37_43_regressions() {
         std::vector<double> w_ref(w_B * w_nx * w_ny * w_nz, 0.0);
         contract_axis_batched<Axis::X>(w_op.data(), w_in_ref.data(), w_ref.data(), w_nx, w_ny, w_nz, w_B);
 
-        std::vector<double> shared_buf(w_B * w_nx * w_ny * w_nz, 0.0);
-        float* shared_in = reinterpret_cast<float*>(shared_buf.data());
+        aligned_vector<std::byte> shared_buf(w_B * w_nx * w_ny * w_nz * sizeof(double), std::byte{0});
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+        float* shared_in = std::start_lifetime_as_array<float>(
+            static_cast<void*>(shared_buf.data()), w_in_ref.size());
+#else
+        float* shared_in = ::new (static_cast<void*>(shared_buf.data())) float[w_in_ref.size()];
+#endif
         for (std::size_t i = 0; i < w_in_ref.size(); ++i) {
             shared_in[i] = w_in_ref[i];
         }
-        contract_axis_batched<Axis::X>(w_op.data(), shared_in, shared_buf.data(), w_nx, w_ny, w_nz, w_B);
+        auto* shared_out = reinterpret_cast<double*>(shared_buf.data());
+        contract_axis_batched<Axis::X>(w_op.data(), shared_in, shared_out, w_nx, w_ny, w_nz, w_B);
         for (std::size_t i = 0; i < w_ref.size(); ++i) {
-            TEST_ASSERT(approx_eq(shared_buf[i], w_ref[i]));
+            TEST_ASSERT(approx_eq(shared_out[i], w_ref[i]));
         }
 
 #if !defined(KEISAN_NO_EXCEPTIONS)
@@ -2860,8 +2873,8 @@ void test_issue_36_37_43_regressions() {
         // 1. SoaLuWorkspace<2, float, std::size_t> on a 4-byte-aligned (non-8-byte-aligned) span
         using Ws = SoaLuWorkspace<2, float, std::size_t>;
         const std::size_t req = Ws::required_bytes(4);
-        std::vector<std::size_t> backing((req + sizeof(float) + sizeof(std::size_t) - 1) / sizeof(std::size_t), 0);
-        std::span<std::byte> arena_4b(reinterpret_cast<std::byte*>(backing.data()) + sizeof(float), req);
+        aligned_vector<std::byte> backing(req + sizeof(float), std::byte{0});
+        std::span<std::byte> arena_4b(backing.data() + sizeof(float), req);
         Ws ws(arena_4b, 4);
         const auto piv_addr = reinterpret_cast<std::uintptr_t>(ws.pivot_indices().data());
         TEST_ASSERT(piv_addr % alignof(std::size_t) == 0);
@@ -4090,6 +4103,10 @@ void test_issue_59_alias_assertions() {
             pid_t pid = ::fork();
             TEST_ASSERT(pid >= 0);
             if (pid == 0) {
+#if defined(__linux__)
+                // Prevent systemd-coredump from walking ~86 TB of sanitizer shadow VMAs on SIGABRT.
+                ::prctl(PR_SET_DUMPABLE, 0);
+#endif
                 fn();
                 ::_exit(0);
             }

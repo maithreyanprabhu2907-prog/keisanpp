@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <new>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
@@ -927,7 +929,12 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaLuWorkspace arena buffer misaligned for T");
             }
 #endif
-            T* lu_ptr = reinterpret_cast<T*>(arena.data());
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+            T* lu_ptr = std::start_lifetime_as_array<T>(
+                static_cast<void*>(arena.data()), required_lu_elements(batch_size));
+#else
+            T* lu_ptr = ::new (static_cast<void*>(arena.data())) T[required_lu_elements(batch_size)];
+#endif
             PivotIndexT* piv_ptr = nullptr;
             if constexpr (pivot_components > 0) {
                 const std::uintptr_t base_addr = reinterpret_cast<std::uintptr_t>(arena.data());
@@ -935,7 +942,13 @@ namespace keisan {
                 constexpr std::size_t piv_align = alignof(PivotIndexT);
                 const std::uintptr_t piv_addr = (base_addr + lu_bytes + piv_align - 1) & ~(piv_align - 1);
                 const std::size_t piv_offset = static_cast<std::size_t>(piv_addr - base_addr);
-                piv_ptr = reinterpret_cast<PivotIndexT*>(arena.data() + piv_offset);
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+                piv_ptr = std::start_lifetime_as_array<PivotIndexT>(
+                    static_cast<void*>(arena.data() + piv_offset), required_pivot_elements(batch_size));
+#else
+                piv_ptr = ::new (static_cast<void*>(arena.data() + piv_offset))
+                    PivotIndexT[required_pivot_elements(batch_size)];
+#endif
             }
             lu_factors_ = SoaBatchView<T, lu_components>(lu_ptr, batch_size);
             pivot_indices_ = SoaBatchView<PivotIndexT, pivot_components>(piv_ptr, batch_size);
@@ -2599,7 +2612,11 @@ namespace keisan {
                 },
                 [&](const OutT* buf) {
                     for (std::size_t idx = 0; idx < out_total; ++idx) {
-                        out_tensor[idx] = buf[idx];
+                        if constexpr (!std::is_same_v<InT, OutT> && std::is_trivially_destructible_v<OutT>) {
+                            ::new (static_cast<void*>(out_tensor + idx)) OutT(buf[idx]);
+                        } else {
+                            out_tensor[idx] = buf[idx];
+                        }
                     }
                 }
             );
@@ -2842,7 +2859,11 @@ namespace keisan {
                     OutT* out_b = out_tensor + b * out_elem;
                     detail::contract_axis_rect_noalias<AxisDir, OutDim, InDim>(op_matrix, in_b, local_buf, out_axis_dim, dim_x, dim_y, dim_z);
                     for (std::size_t idx = 0; idx < out_elem; ++idx) {
-                        out_b[idx] = local_buf[idx];
+                        if constexpr (!std::is_same_v<InT, OutT> && std::is_trivially_destructible_v<OutT>) {
+                            ::new (static_cast<void*>(out_b + idx)) OutT(local_buf[idx]);
+                        } else {
+                            out_b[idx] = local_buf[idx];
+                        }
                     }
                 }
 #else
@@ -2852,7 +2873,11 @@ namespace keisan {
                     OutT* out_b = out_tensor + b * out_elem;
                     detail::contract_axis_rect_noalias<AxisDir, OutDim, InDim>(op_matrix, in_b, local_buf, out_axis_dim, dim_x, dim_y, dim_z);
                     for (std::size_t idx = 0; idx < out_elem; ++idx) {
-                        out_b[idx] = local_buf[idx];
+                        if constexpr (!std::is_same_v<InT, OutT> && std::is_trivially_destructible_v<OutT>) {
+                            ::new (static_cast<void*>(out_b + idx)) OutT(local_buf[idx]);
+                        } else {
+                            out_b[idx] = local_buf[idx];
+                        }
                     }
                 }
 #endif
@@ -2869,7 +2894,11 @@ namespace keisan {
                 },
                 [&](const OutT* buf) {
                     for (std::size_t idx = 0; idx < total_out; ++idx) {
-                        out_tensor[idx] = buf[idx];
+                        if constexpr (!std::is_same_v<InT, OutT> && std::is_trivially_destructible_v<OutT>) {
+                            ::new (static_cast<void*>(out_tensor + idx)) OutT(buf[idx]);
+                        } else {
+                            out_tensor[idx] = buf[idx];
+                        }
                     }
                 }
             );
