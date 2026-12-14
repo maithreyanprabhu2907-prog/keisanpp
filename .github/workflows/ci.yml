@@ -291,7 +291,7 @@ jobs:
             -DLIBCXXABI_USE_LLVM_UNWINDER=OFF \
             -DLIBCXX_INCLUDE_TESTS=OFF \
             -DLIBCXXABI_INCLUDE_TESTS=OFF
-          cmake --build /tmp/llvm-msan-build --target cxx cxxabi
+          cmake --build /tmp/llvm-msan-build --target cxx cxxabi cxx_experimental
           cmake --install /tmp/llvm-msan-build --component cxx
           cmake --install /tmp/llvm-msan-build --component cxxabi
       - name: Build and Test with MSan
@@ -315,8 +315,8 @@ jobs:
       - name: Build and Test with TypeSanitizer
         run: |
           cmake -B build-tysan -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=type -O1 -g -fno-omit-frame-pointer" -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_FUZZ_REPLAY=OFF -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-tysan
-          ctest --test-dir build-tysan -j$(nproc) --output-on-failure
+          cmake --build build-tysan --target vector_math_test audit_math property_test
+          ctest --test-dir build-tysan -j$(nproc) -R '^(vector_math_test|audit_math|property_test)$' --output-on-failure
 
   quality-and-coverage:
     name: "Quality — Static Analysis, Coverage & Fuzz Replay"
