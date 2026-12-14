@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+IMAGE="${KEISAN_SEAHORN_IMAGE:-docker.io/seahorn/seahorn-llvm14:nightly}"
+OUT_DIR="${ROOT_DIR}/verification/reports"
+mkdir -p "${OUT_DIR}"
+
+if ! command -v podman >/dev/null 2>&1; then
+  echo "podman not found; SeaHorn checks uncovered" >&2
+  exit 2
+fi
+
+run_case() {
+  local name="$1"
+  local src="$2"
+  local mode="$3"
+  local extra="$4"
+  local cxx_extra="${5:-}"
+
+  echo "[seahorn] Running ${name} (${mode})..."
+  local t0 t1 elapsed rc=0
+  t0="$(date +%s.%N)"
+  podman run --rm \
+    -v "${ROOT_DIR}:/work:ro" \
+    -w /tmp \
+    "${IMAGE}" \
+    bash -lc "clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness.bc && ${mode} ${extra} /tmp/harness.bc" \
+    > "${OUT_DIR}/seahorn_${name}.log" 2>&1 || rc=$?
+  t1="$(date +%s.%N)"
+  elapsed="$(awk "BEGIN {printf \"%.3f\", ${t1} - ${t0}}")"
+
+  if [[ "${rc}" -eq 0 ]] && grep -qE "^unsat$" "${OUT_DIR}/seahorn_${name}.log"; then
+    echo "  PASS (${name}): unsat in ${elapsed}s"
+  else
+    echo "  FAIL (${name}): rc=${rc} in ${elapsed}s (see ${OUT_DIR}/seahorn_${name}.log)"
+    cat "${OUT_DIR}/seahorn_${name}.log"
+    return 1
+  fi
+}
+
+run_case "kmem" "verification/seahorn/seahorn_kmem.cpp" "sea pf" ""
+run_case "views" "verification/seahorn/seahorn_views.cpp" "sea pf" ""
+run_case "views_bv" "verification/seahorn/seahorn_views_bv.cpp" "sea bpf" ""
+run_case "sparse" "verification/seahorn/seahorn_sparse.cpp" "sea bpf" "--bmc=opsem --bound=8"
+run_case "kcore" "verification/seahorn/seahorn_kcore.cpp" "sea pf" ""
+run_case "kcore_overlap" "verification/seahorn/seahorn_kcore_overlap.cpp" "sea pf" ""
+run_case "ktensor_bounds" "verification/seahorn/seahorn_ktensor_bounds.cpp" "sea bpf" "--bmc=opsem --bound=9"
+run_case "ktensor_lu" "verification/seahorn/seahorn_ktensor_lu.cpp" "sea bpf" "--bmc=opsem --bound=9"
+run_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-DKEISAN_NO_CHECKS -fno-builtin"
+
+echo "[seahorn] All 9 SeaHorn verification suites passed (unsat)."

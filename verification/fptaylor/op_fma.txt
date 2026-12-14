@@ -1,0 +1,12 @@
+Variables
+  real a in [-1e6, 1e6];
+  real b in [-1e6, 1e6];
+  real c in [-1e6, 1e6];
+
+Definitions
+  fma_hw rnd64= fma(a, b, c);
+  fma_unfused rnd64= a * b + c;
+
+Expressions
+  err_hw = fma_hw - (a * b + c);
+  err_unfused = fma_unfused - (a * b + c);

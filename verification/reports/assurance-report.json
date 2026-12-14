@@ -1,0 +1,12 @@
+{
+  "generated_at": "2026-12-15T00:33:15+05:30",
+  "fail_closed": true,
+  "gates": {
+    "seahorn_llvm_ir": "Proved",
+    "lean4_deductive": "Proved",
+    "mpfr_256bit_oracle": "Round-Off Bounded",
+    "ctest_macro_matrix_and_fuzz": "Tested",
+    "fptaylor_cli": "Round-Off Bounded",
+    "alive2_cli": "Equivalence-Checked"
+  }
+}

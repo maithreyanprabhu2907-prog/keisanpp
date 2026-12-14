@@ -74,6 +74,21 @@ while IFS= read -r file; do
     fi
 done <<< "${STAGED_FILES}"
 
+# ----------------------------------------------------------------------------
+# Gate 1b: Forbid adding compiler/analyzer warning suppressions or NOLINT
+# ----------------------------------------------------------------------------
+while IFS= read -r file; do
+    [[ -f "${REPO_ROOT}/${file}" ]] || continue
+    case "${file}" in
+        *.h|*.hpp|*.c|*.cpp|*.cc|*.cxx|CMakeLists.txt|*.cmake)
+            if git diff --cached -U0 -- "${file}" | grep -E '^\+.*(#pragma[[:space:]]+(GCC|clang)[[:space:]]+diagnostic[[:space:]]+ignored|-Wno-|NOLINT)' >> "${LOG_FILE}" 2>&1; then
+                echo "Forbidden warning/analyzer suppression in staged diff: ${file}" >> "${LOG_FILE}"
+                write_agent_failure "Gate 1b: Static Hygiene (No Warning Suppressions / NOLINT)" "git diff --cached -- ${file}"
+            fi
+            ;;
+    esac
+done <<< "${STAGED_FILES}"
+
 # Skip C++/CMake gates when only docs or non-C++ files are staged
 CPP_STAGED="$(printf '%s\n' "${STAGED_FILES}" | grep -E '\.(h|hpp|c|cpp|cc|cxx)$|CMakeLists\.txt$|\.cmake$' || true)"
 if [[ -z "${CPP_STAGED}" ]]; then

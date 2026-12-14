@@ -30,26 +30,26 @@ Every run checks:
 
 | Benchmark | Speed | Notes |
 |---|---:|---|
-| `PEAK_GFLOPS` (hardware ceiling) | **54.29 GFLOPS** | 8×4 AVX2 FMA lanes |
-| `PEAK_COPY_GBPS` (STREAM copy) | **25.73 GB/s** | RAM-bound |
-| `STREAM_AXPY` | **40.20 GB/s** | 2 reads + 1 write |
-| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **38.20 GB/s** | Skips cache on huge writes |
-| `DOT_PAR` (12 threads, OpenMP) | **29.19 GB/s** | Multi-core RAM-saturated |
-| `DOT_REPRO` | **15.58 GB/s** | Bit-identical order |
-| `MATVEC_NP64` | **24.48 GFLOPS** | Runtime size |
-| `MATVEC_FIXED_NP20` | **21.43 GFLOPS** | Compile-time size |
-| `SOLVE3_MELEM_S` (`solve_batched_soa<3>`) | **207.62 MElem/s** | Batched 3×3 solves |
-| `SOLVE4_MELEM_S` (`solve_batched_soa<4>`) | **61.68 MElem/s** | Batched 4×4 solves |
-| `SOLVE6_MELEM_S` (`solve_batched_soa<6>`) | **15.57 MElem/s** | Batched 6×6 solves |
+| `PEAK_GFLOPS` (hardware ceiling) | **54.14 GFLOPS** | 8×4 AVX2 FMA lanes |
+| `PEAK_COPY_GBPS` (STREAM copy) | **11.38 GB/s** | RAM-bound (spread 1.13) |
+| `STREAM_AXPY` | **26.18 GB/s** | 2 reads + 1 write (spread 1.22) |
+| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **26.74 GB/s** | Skips cache on huge writes (spread 1.06) |
+| `DOT_PAR` (12 threads, OpenMP) | **11.96 GB/s** | 1-thread `DOT_GBPS` = 25.96 GB/s |
+| `DOT_REPRO` | **15.26 GB/s** | Bit-identical order (spread 1.10) |
+| `MATVEC_NP64` | **0.017 GFLOPS** | Runtime size (UNSTABLE, spread 1.89) |
+| `MATVEC_FIXED_NP20` | **1.71 GFLOPS** | Compile-time size (spread 1.03) |
+| `SOLVE3_MELEM_S` (`solve_batched_soa<3>`) | **40.01 MElem/s** | Batched 3×3 solves (spread 1.15) |
+| `SOLVE4_MELEM_S` (`solve_batched_soa<4>`) | **35.29 MElem/s** | Batched 4×4 solves (spread 1.35) |
+| `SOLVE6_MELEM_S` (`solve_batched_soa<6>`) | **24.96 MElem/s** | Batched 6×6 solves (spread 1.22) |
 
 ### Quick Run (L3-cache-bound)
 
 | Benchmark | Speed | Notes |
 |---|---:|---|
-| `PEAK_GFLOPS` (hardware ceiling) | **54.41 GFLOPS** | 8×4 AVX2 FMA lanes |
-| `STREAM_AXPY` | **86.61 GB/s** | Fits in L3 cache |
-| `DOT_PAR` (12 threads, OpenMP) | **211.53 GB/s** | Multi-core in L3 cache |
-| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **2.66 GB/s** | Don't use `assign_stream` for small arrays |
+| `PEAK_GFLOPS` (hardware ceiling) | **54.23 GFLOPS** | 8×4 AVX2 FMA lanes |
+| `STREAM_AXPY` | **40.04 GB/s** | Fits in L3 cache (spread 1.24) |
+| `DOT_PAR` (12 threads, OpenMP) | **3.00 GB/s** | 1-thread `DOT_GBPS` = 34.97 GB/s |
+| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **2.67 GB/s** | Don't use `assign_stream` for small arrays |
 
 ---
 

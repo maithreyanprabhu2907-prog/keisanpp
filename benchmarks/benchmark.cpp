@@ -1,7 +1,3 @@
-#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 11)
-#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-#endif
-
 #include <keisan/keisan.hpp>
 
 using namespace keisan;
@@ -36,7 +32,7 @@ namespace {
     std::size_t g_alloc_bytes = 0;
 }
 
-void* operator new(std::size_t size) {
+KEISAN_NOINLINE void* operator new(std::size_t size) {
     if (g_track_allocs) {
         ++g_alloc_count;
         g_alloc_bytes += size;
@@ -46,19 +42,19 @@ void* operator new(std::size_t size) {
     return p;
 }
 
-void* operator new[](std::size_t size) {
+KEISAN_NOINLINE void* operator new[](std::size_t size) {
     return ::operator new(size);
 }
 
-void operator delete(void* ptr) noexcept {
+KEISAN_NOINLINE void operator delete(void* ptr) noexcept {
     std::free(ptr);
 }
 
-void operator delete(void* ptr, std::size_t) noexcept {
+KEISAN_NOINLINE void operator delete(void* ptr, std::size_t) noexcept {
     std::free(ptr);
 }
 
-void operator delete[](void* ptr) noexcept {
+KEISAN_NOINLINE void operator delete[](void* ptr) noexcept {
     std::free(ptr);
 }
 

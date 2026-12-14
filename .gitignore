@@ -60,3 +60,7 @@ benchmark_results.md
 
 # Standalone comparison tools build directory
 tools/build/
+
+# Formal verification build/log artifacts
+verification/lean/.lake/
+verification/reports/*.log
