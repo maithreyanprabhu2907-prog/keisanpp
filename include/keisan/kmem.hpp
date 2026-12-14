@@ -259,6 +259,11 @@ namespace keisan {
                 return {};
             }
             offset_ = aligned_offset + bytes;
+#if defined(__has_feature)
+#if __has_feature(type_sanitizer)
+            __builtin_memset(buffer_ + aligned_offset, 0, bytes);
+#endif
+#endif
 #if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
             T* ptr = std::start_lifetime_as_array<T>(buffer_ + aligned_offset, count);
 #else
