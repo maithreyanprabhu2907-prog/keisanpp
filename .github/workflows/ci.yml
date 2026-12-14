@@ -287,7 +287,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/tmp/msan-libcxx \
             -DLIBCXX_ENABLE_SHARED=ON \
-            -DLIBCXXABI_ENABLE_SHARED=ON
+            -DLIBCXXABI_ENABLE_SHARED=ON \
+            -DLIBCXXABI_USE_LLVM_UNWINDER=OFF
           cmake --build /tmp/llvm-msan-build --target cxx cxxabi
           cmake --install /tmp/llvm-msan-build --component cxx
           cmake --install /tmp/llvm-msan-build --component cxxabi

@@ -287,11 +287,19 @@ namespace keisan::simd {
     }
 
     template<typename T>
-        requires (std::is_same_v<T, float> || std::is_same_v<T, double>) &&
-                 detail_std_simd::has_adl_sqrt<typename SimdVec<T>::raw_type>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> sqrt(const SimdVec<T>& a) noexcept {
-        using std::sqrt;
-        return SimdVec<T>(sqrt(a.v_));
+        if constexpr (detail_std_simd::has_adl_sqrt<typename SimdVec<T>::raw_type>) {
+            using std::sqrt;
+            return SimdVec<T>(sqrt(a.v_));
+        } else {
+            alignas(64) T buf[SimdVec<T>::width];
+            a.storeu(buf);
+            for (std::size_t i = 0; i < SimdVec<T>::width; ++i) {
+                buf[i] = std::sqrt(buf[i]);
+            }
+            return SimdVec<T>::loadu(buf);
+        }
     }
 
     template<typename T>
