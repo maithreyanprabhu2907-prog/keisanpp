@@ -259,7 +259,12 @@ namespace keisan {
                 return {};
             }
             offset_ = aligned_offset + bytes;
-            return std::span<T>(reinterpret_cast<T*>(buffer_ + aligned_offset), count);
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+            T* ptr = std::start_lifetime_as_array<T>(buffer_ + aligned_offset, count);
+#else
+            T* ptr = ::new (static_cast<void*>(buffer_ + aligned_offset)) T[count];
+#endif
+            return std::span<T>(ptr, count);
         }
 
         void reset() noexcept {

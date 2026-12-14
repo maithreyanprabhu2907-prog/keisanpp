@@ -26,9 +26,9 @@
 namespace {
 
 constexpr std::uint64_t kMasterSeed = 0x5EED1234CAFEBEEFULL;
-constexpr std::array<std::size_t, 8> kPrimeOddLengths = {0, 1, 3, 7, 13, 31, 127, 1021};
-constexpr std::array<std::size_t, 8> kUniversalLengths = {1, 3, 7, 13, 31, 63, 127, 257};
-constexpr std::array<std::size_t, 3> kNonUnitStrides = {2, 3, 5};
+constexpr std::size_t kPrimeOddLengths[] = {0, 1, 3, 7, 13, 31, 127, 1021};
+constexpr std::size_t kUniversalLengths[] = {1, 3, 7, 13, 31, 63, 127, 257};
+constexpr std::size_t kNonUnitStrides[] = {2, 3, 5};
 
 inline std::string format_oracle_label(const char* fmt, ...) {
     char buf[128];
