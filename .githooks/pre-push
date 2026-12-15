@@ -142,6 +142,12 @@ if [[ -f "${MATRIX_DIR}/CMakeCache.txt" ]]; then
         write_push_failure "Pre-Push 5: Macro-Matrix Tests" "ctest --test-dir ${MATRIX_DIR} --output-on-failure"
 fi
 
+# 6. Formal Assurance Suite (SeaHorn + Lean 4 + Alive2 + FPTaylor + 256-bit MPFR)
+if [[ -x "verification/scripts/run_all.sh" ]]; then
+    bash verification/scripts/run_all.sh > "${LOG_FILE}" 2>&1 || \
+        write_push_failure "Pre-Push 6: Formal Assurance Suite" "bash verification/scripts/run_all.sh"
+fi
+
 rm -f "${REPORT_FILE}"
 echo "[pre-push] All local CI checks passed."
 exit 0

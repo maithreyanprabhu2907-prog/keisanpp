@@ -173,3 +173,27 @@ extern "C" float tgt_ksimd_fmul8_lane3(
     (V::loadu(a) * V::loadu(b)).storeu(out);
     return out[3];
 }
+
+// --- <8 x float> masked select ---
+extern "C" float src_ksimd_fselect8_lane4(
+    float a0, float a1, float a2, float a3, float a4, float a5, float a6, float a7,
+    float b0, float b1, float b2, float b3, float b4, float b5, float b6, float b7
+) noexcept {
+    (void)a0; (void)a1; (void)a2; (void)a3; (void)a5; (void)a6; (void)a7;
+    (void)b0; (void)b1; (void)b2; (void)b3; (void)b5; (void)b6; (void)b7;
+    return (a4 > b4) ? a4 : b4;
+}
+
+extern "C" float tgt_ksimd_fselect8_lane4(
+    float a0, float a1, float a2, float a3, float a4, float a5, float a6, float a7,
+    float b0, float b1, float b2, float b3, float b4, float b5, float b6, float b7
+) noexcept {
+    using V = keisan::simd::SimdVec<float>;
+    const float a[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
+    const float b[8] = {b0, b1, b2, b3, b4, b5, b6, b7};
+    float out[8];
+    const V va = V::loadu(a);
+    const V vb = V::loadu(b);
+    keisan::simd::select(va > vb, va, vb).storeu(out);
+    return out[4];
+}

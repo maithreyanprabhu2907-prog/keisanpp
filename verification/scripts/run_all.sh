@@ -85,10 +85,21 @@ if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; th
   rm -f "${ALIVE_KSIMD_LL}" "${ALIVE_SOA_LL}"
 fi
 
+clang_ver="$(clang++ --version 2>/dev/null | head -n 1 || echo unknown)"
+lean_ver="$(lean --version 2>/dev/null | head -n 1 || echo unknown)"
+alive_ver="$(alive-tv --version 2>&1 | tr '\n' ' ' | sed 's/  */ /g; s/ $//' || echo unknown)"
+seahorn_img="${KEISAN_SEAHORN_IMAGE:-docker.io/seahorn/seahorn-llvm14@sha256:c5c595f833045d5d46bd9b7822810def65a16e97099330e4983978fce5df1d44}"
+
 cat > "${REPORT_JSON}" <<EOF
 {
   "generated_at": "$(date -Iseconds)",
   "fail_closed": true,
+  "toolchain": {
+    "clang": "${clang_ver}",
+    "lean": "${lean_ver}",
+    "alive2": "${alive_ver}",
+    "seahorn_image": "${seahorn_img}"
+  },
   "gates": {
     "seahorn_llvm_ir": "${status_seahorn}",
     "lean4_deductive": "${status_lean}",

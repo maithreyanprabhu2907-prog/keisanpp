@@ -365,3 +365,34 @@ jobs:
               print(f"ERROR: Branch coverage {branch_pct:.2f}% is below 50.0% threshold", file=sys.stderr)
               sys.exit(1)
           PY
+
+  formal-assurance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MPFR + Clang + Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build libmpfr-dev
+      - name: Build & Run Macro-Matrix + 256-bit MPFR Oracle
+        run: |
+          cmake -B build-assurance -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON \
+            -DKEISAN_BUILD_MPFR_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-assurance
+          ctest --test-dir build-assurance --output-on-failure
+      - name: Install Lean 4 (elan) & Verify Deductive Proofs
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd verification/lean
+          lake build | tee lean_build.log
+          if grep -q "sorry" lean_build.log; then
+            echo "ERROR: sorry detected in Lean proof build" >&2
+            exit 1
+          fi
+      - name: Run SeaHorn LLVM-IR Verification (Docker)
+        run: |
+          bash verification/scripts/run_seahorn.sh
