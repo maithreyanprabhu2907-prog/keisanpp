@@ -2,13 +2,20 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-IMAGE="${KEISAN_SEAHORN_IMAGE:-docker.io/seahorn/seahorn-llvm14:nightly}"
+IMAGE="${KEISAN_SEAHORN_IMAGE:-docker.io/seahorn/seahorn-llvm14@sha256:c5c595f833045d5d46bd9b7822810def65a16e97099330e4983978fce5df1d44}"
 OUT_DIR="${ROOT_DIR}/verification/reports"
 mkdir -p "${OUT_DIR}"
 
-if ! command -v podman >/dev/null 2>&1; then
-  echo "podman not found; SeaHorn checks uncovered" >&2
-  exit 2
+CONTAINER_RT="${KEISAN_CONTAINER_RT:-}"
+if [[ -z "${CONTAINER_RT}" ]]; then
+  if command -v podman >/dev/null 2>&1; then
+    CONTAINER_RT="podman"
+  elif command -v docker >/dev/null 2>&1; then
+    CONTAINER_RT="docker"
+  else
+    echo "podman/docker not found; SeaHorn checks uncovered" >&2
+    exit 2
+  fi
 fi
 
 run_case() {
@@ -21,7 +28,7 @@ run_case() {
   echo "[seahorn] Running ${name} (${mode})..."
   local t0 t1 elapsed rc=0
   t0="$(date +%s.%N)"
-  podman run --rm \
+  "${CONTAINER_RT}" run --rm \
     -v "${ROOT_DIR}:/work:ro" \
     -w /tmp \
     "${IMAGE}" \

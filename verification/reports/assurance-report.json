@@ -1,6 +1,12 @@
 {
-  "generated_at": "2026-12-15T16:45:10+05:30",
+  "generated_at": "2026-12-15T16:56:16+05:30",
   "fail_closed": true,
+  "toolchain": {
+    "clang": "clang version 23.1.4",
+    "lean": "Lean (version 4.15.0, x86_64-unknown-linux-gnu, commit 11651562caae, Release)",
+    "alive2": "LLVM (http://llvm.org/): LLVM version 23.1.4 Optimized build.",
+    "seahorn_image": "docker.io/seahorn/seahorn-llvm14@sha256:c5c595f833045d5d46bd9b7822810def65a16e97099330e4983978fce5df1d44"
+  },
   "gates": {
     "seahorn_llvm_ir": "Proved",
     "lean4_deductive": "Proved",
