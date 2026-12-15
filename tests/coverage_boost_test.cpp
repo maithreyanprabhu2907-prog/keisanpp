@@ -1,4 +1,5 @@
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -182,11 +183,69 @@ void test_sparse_branches() {
     }
 }
 
+void test_bug_hunter_regressions() {
+    // 1. hunter-mem:BUG-1: OpenMP narrowing in-place batched contraction (double -> float)
+    {
+        constexpr std::size_t batch_size = 64;
+        constexpr std::size_t dim = 4; // in_elem = out_elem = 64 <= 1024, total_out = 4096
+        std::vector<float> op(dim * dim, 0.0f);
+        for (std::size_t i = 0; i < dim; ++i) {
+            op[i * dim + i] = 2.0f;
+        }
+        std::vector<double> in_ref(batch_size * 64);
+        for (std::size_t i = 0; i < in_ref.size(); ++i) {
+            in_ref[i] = static_cast<double>((i % 13) + 1);
+        }
+        std::vector<float> out_ref(batch_size * 64, 0.0f);
+        keisan::contract_axis_batched<0>(op.data(), in_ref.data(), out_ref.data(), dim, dim, dim, dim, batch_size);
+
+        std::vector<double> in_place_buf = in_ref;
+        float* out_aliased = reinterpret_cast<float*>(in_place_buf.data());
+        keisan::contract_axis_batched<0>(op.data(), in_place_buf.data(), out_aliased, dim, dim, dim, dim, batch_size);
+        for (std::size_t i = 0; i < out_ref.size(); ++i) {
+            require(out_aliased[i] == out_ref[i], "narrowing in-place contract_axis_batched matches non-aliased reference");
+        }
+    }
+
+    // 2. hunter-core:BUG-1: simd::abs(complex<T>) NaN propagation in norm_inf / norm_l1
+    {
+        const double qnan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+        std::vector<std::complex<double>> vec(11, {1.0, 2.0});
+        vec[1] = {qnan, 3.0};
+        require(std::isnan(keisan::norm_inf(vec)), "norm_inf complex(NaN, finite) returns NaN");
+        require(std::isnan(keisan::norm_l1(vec)), "norm_l1 complex(NaN, finite) returns NaN");
+
+        std::vector<std::complex<double>> vec_inf(11, {1.0, 2.0});
+        vec_inf[2] = {inf, qnan};
+        require(std::isinf(keisan::norm_inf(vec_inf)), "norm_inf complex(inf, NaN) returns +inf");
+    }
+
+    // 3. hunter-core:BUG-2: norm_l2 complex(NaN, 0.0) NaN propagation
+    {
+        const double qnan = std::numeric_limits<double>::quiet_NaN();
+        std::vector<std::complex<double>> vec(8, {0.0, 0.0});
+        vec[3] = {qnan, 0.0};
+        require(std::isnan(keisan::norm_l2(vec)), "norm_l2 complex(NaN, 0.0) returns NaN");
+    }
+
+    // 4. hunter-core:BUG-3: OpAbs(-0.0) returns +0.0 consistently across SIMD and scalar tail
+    {
+        std::vector<double> in(17, -0.0);
+        std::vector<double> out(17, -1.0);
+        keisan::assign(out, keisan::abs(in));
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            require(out[i] == 0.0 && !std::signbit(out[i]), "abs(-0.0) clears sign bit on SIMD and scalar tail");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     test_kmem_branches();
     test_views_branches();
     test_sparse_branches();
+    test_bug_hunter_regressions();
     return 0;
 }

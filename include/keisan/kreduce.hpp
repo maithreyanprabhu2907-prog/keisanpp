@@ -922,7 +922,7 @@ namespace keisan {
                 const auto v = op_ref[i];
                 const ResType ar = static_cast<ResType>(std::abs(static_cast<ResType>(v.real())));
                 const ResType ai = static_cast<ResType>(std::abs(static_cast<ResType>(v.imag())));
-                const ResType m = ar > ai ? ar : ai;
+                const ResType m = (std::isnan(ar) || ar > ai) ? ar : ai;
                 if (std::isnan(m) || m > scale) { scale = m; }
             }
             if (scale == ResType{0} || !std::isfinite(scale)) {

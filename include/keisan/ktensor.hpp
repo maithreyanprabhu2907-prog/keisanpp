@@ -2851,7 +2851,7 @@ namespace keisan {
         if (meta.aliased) {
             if (meta.in_place_stack) {
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-                #pragma omp parallel for schedule(static) if(batch_size >= 64 && total_out >= 4096)
+                #pragma omp parallel for schedule(static) if(sizeof(OutT) == sizeof(InT) && batch_size >= 64 && total_out >= 4096)
                 for (std::ptrdiff_t b_s = 0; b_s < static_cast<std::ptrdiff_t>(batch_size); ++b_s) {
                     const std::size_t b = static_cast<std::size_t>(b_s);
                     OutT local_buf[STACK_TOTAL_CAP];
