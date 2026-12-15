@@ -56,5 +56,8 @@ int main() {
         }
     }
 
+#ifdef KEISAN_VACUITY_CHECK
+    sassert(false);
+#endif
     return 0;
 }

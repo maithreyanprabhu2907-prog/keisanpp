@@ -179,9 +179,9 @@ In addition to the Eigen 5.0.0 differential suite in `tools/`, `verification/` i
 bash verification/scripts/run_all.sh
 ```
 
-- **SeaHorn (LLVM IR, Podman):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` (`Proved`).
+- **SeaHorn (LLVM IR, Podman):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`, `Proved`).
 - **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 theorems, zero `sorry` (`Proved`).
-- **Alive2 (`verification/alive2/`):** `<4 x double>` LLVM-IR equivalence (`Equivalence-Checked`).
+- **Alive2 (`verification/alive2/`):** `ksimd_equiv.cpp` (8/8 `<4 x double>` and `<8 x float>` ops) and `soa_chunk_equiv.cpp` (2/2 SoA singular-lane preservation & `first_true_lane` min-failed-index) (`Equivalence-Checked`).
 - **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
 - **CTest Macro Matrix & Fuzz Replay:** `Tested`.
 

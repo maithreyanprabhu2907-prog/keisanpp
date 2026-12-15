@@ -54,6 +54,9 @@ modules:
     - symbol: "SimdVec / SimdMask lane bijection & tail-mask coverage (W in {1,2,4,8,16})"
       tier: "Proved"
       evidence: ["verification/lean/KeisanProofs/KSimdRefinement.lean"]
+    - symbol: "SimdVec<double> (<4 x double> add/sub/mul/select) & SimdVec<float> (<8 x float> add/sub/mul) scalar equivalence"
+      tier: "Equivalence-Checked"
+      evidence: ["verification/alive2/ksimd_equiv.cpp"]
     - symbol: "std::simd (KEISAN_HAS_STD_SIMD)"
       tier: "Tested"
       evidence: ["tests/vector_math_test.cpp", "CMakeLists.txt (KEISAN_NO_STD_SIMD matrix)"]
@@ -72,7 +75,7 @@ modules:
       evidence:
         - "verification/seahorn/seahorn_ktensor_bounds.cpp (sea bpf --bmc=opsem --bound=9)"
         - "verification/lean/KeisanProofs/KSimdRefinement.lean"
-    - symbol: "solve_batched_soa_scalar_elem vs simd_chunk (<4 x double>)"
+    - symbol: "SoA singular-lane no-write preservation & SimdMask::first_true_lane min-failed-index (<4 x double>)"
       tier: "Equivalence-Checked"
       evidence: ["verification/alive2/soa_chunk_equiv.cpp"]
   sparse:

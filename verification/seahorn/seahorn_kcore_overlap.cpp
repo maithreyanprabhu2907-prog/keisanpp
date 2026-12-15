@@ -74,5 +74,8 @@ int main() {
         sassert(kind == OverlapKind::Partial);
     }
 
+#ifdef KEISAN_VACUITY_CHECK
+    sassert(false);
+#endif
     return 0;
 }

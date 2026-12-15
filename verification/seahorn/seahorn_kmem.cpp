@@ -33,5 +33,8 @@ int main() {
         sassert(plan.aligned_offset == offset);
         sassert(plan.next_offset == offset);
     }
+#ifdef KEISAN_VACUITY_CHECK
+    sassert(false);
+#endif
     return 0;
 }
