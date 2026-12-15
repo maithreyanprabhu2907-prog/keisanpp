@@ -2422,14 +2422,14 @@ namespace keisan {
                 const std::span<const VecT> p_dir = HasPrecond
                     ? std::span<const VecT>(z_pre.data(), n)
                     : std::span<const VecT>(p.data(), n);
-                // Stage half-step candidate in v (v is unused after s = r - alpha * v)
-                assign_into(v.data(), n, std::span<const VecT>(x.data(), n) + alpha * p_dir);
-                if (!std::isfinite(norm_l2(v))) {
+                // Stage half-step candidate in r (r is unused after s = r - alpha * v; keep v = A*p_dir intact for next iter)
+                assign_into(r.data(), n, std::span<const VecT>(x.data(), n) + alpha * p_dir);
+                if (!std::isfinite(norm_l2(r))) {
                     return KrylovResult<RealT>{false, iter, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
                 }
 
                 if (s_norm <= tol_abs) {
-                    assign_into(x.data(), n, std::span<const VecT>(v.data(), n));
+                    assign_into(x.data(), n, std::span<const VecT>(r.data(), n));
                     r_norm = s_norm;
                     if constexpr (HasObserver) {
                         observer(iter, r_norm);
@@ -2473,18 +2473,19 @@ namespace keisan {
                 const std::span<const VecT> s_dir = HasPrecond
                     ? std::span<const VecT>(z_pre.data(), n)
                     : std::span<const VecT>(s.data(), n);
-                // Stage full-step r and x candidates before committing to x
-                assign_into(r.data(), n, std::span<const VecT>(s.data(), n) - omega * std::span<const VecT>(t.data(), n));
+                // Stage full-step r_new in t and x_cand in s before committing to x and r (keeping v = A*p_dir intact)
+                assign_into(t.data(), n, std::span<const VecT>(s.data(), n) - omega * std::span<const VecT>(t.data(), n));
 
-                r_norm = norm_l2(r);
+                r_norm = norm_l2(t);
                 if (!std::isfinite(r_norm)) {
                     return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
-                assign_into(t.data(), n, std::span<const VecT>(v.data(), n) + omega * s_dir);
-                if (!std::isfinite(norm_l2(t))) {
+                assign_into(s.data(), n, std::span<const VecT>(r.data(), n) + omega * s_dir);
+                if (!std::isfinite(norm_l2(s))) {
                     return KrylovResult<RealT>{false, iter, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
                 }
-                assign_into(x.data(), n, std::span<const VecT>(t.data(), n));
+                assign_into(x.data(), n, std::span<const VecT>(s.data(), n));
+                assign_into(r.data(), n, std::span<const VecT>(t.data(), n));
                 if constexpr (HasObserver) {
                     observer(iter, r_norm);
                 }
