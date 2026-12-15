@@ -25,13 +25,15 @@ run_case() {
     -v "${ROOT_DIR}:/work:ro" \
     -w /tmp \
     "${IMAGE}" \
-    bash -lc "clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness.bc && ${mode} ${extra} /tmp/harness.bc" \
+    bash -lc "clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness.bc && ${mode} ${extra} /tmp/harness.bc && echo '---VACUITY---' && clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -DKEISAN_VACUITY_CHECK -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness_vac.bc && ${mode} ${extra} /tmp/harness_vac.bc" \
     > "${OUT_DIR}/seahorn_${name}.log" 2>&1 || rc=$?
   t1="$(date +%s.%N)"
   elapsed="$(awk "BEGIN {printf \"%.3f\", ${t1} - ${t0}}")"
 
-  if [[ "${rc}" -eq 0 ]] && grep -qE "^unsat$" "${OUT_DIR}/seahorn_${name}.log"; then
-    echo "  PASS (${name}): unsat in ${elapsed}s"
+  if [[ "${rc}" -eq 0 ]] && \
+     awk '/^---VACUITY---$/{exit} {print}' "${OUT_DIR}/seahorn_${name}.log" | grep -qE "^unsat$" && \
+     awk 'found{print} /^---VACUITY---$/{found=1}' "${OUT_DIR}/seahorn_${name}.log" | grep -qE "^sat$"; then
+    echo "  PASS (${name}): unsat + non-vacuous (sat) in ${elapsed}s"
   else
     echo "  FAIL (${name}): rc=${rc} in ${elapsed}s (see ${OUT_DIR}/seahorn_${name}.log)"
     cat "${OUT_DIR}/seahorn_${name}.log"
@@ -47,6 +49,6 @@ run_case "kcore" "verification/seahorn/seahorn_kcore.cpp" "sea pf" ""
 run_case "kcore_overlap" "verification/seahorn/seahorn_kcore_overlap.cpp" "sea pf" ""
 run_case "ktensor_bounds" "verification/seahorn/seahorn_ktensor_bounds.cpp" "sea bpf" "--bmc=opsem --bound=9"
 run_case "ktensor_lu" "verification/seahorn/seahorn_ktensor_lu.cpp" "sea bpf" "--bmc=opsem --bound=9"
-run_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-DKEISAN_NO_CHECKS -fno-builtin"
+run_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-fno-builtin"
 
 echo "[seahorn] All 9 SeaHorn verification suites passed (unsat)."

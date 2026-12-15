@@ -52,5 +52,8 @@ int main() {
         sassert(oz <= nz && sz <= nz - oz);
     }
 
+#ifdef KEISAN_VACUITY_CHECK
+    sassert(false);
+#endif
     return 0;
 }

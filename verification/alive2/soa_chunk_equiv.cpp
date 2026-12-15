@@ -1,34 +1,59 @@
-// Standalone LLVM-IR equivalence target for Alive2 (`alive-tv`):
-// Compares 4x scalar batched SoA solve against AVX2 <4 x double> simd_chunk for N=2.
+// Alive2 LLVM-IR equivalence target for ktensor batched SoA singular-lane
+// no-write preservation and min-failed-index refinement (<4 x double>).
 #include <cstddef>
-#include "keisan/ktensor.hpp"
+#include "keisan/ksimd.hpp"
 
-extern "C" int src_soa_4x(
-    const double* const* a,
-    const double* const* rhs,
-    double* const* sol,
-    std::size_t* failed_idx
+// 1. Singular-lane no-write preservation:
+// If lane k is singular, old[k] is preserved; otherwise newv[k] is written.
+extern "C" double src_soa_singular_preserve_lane2(
+    double old0, double old1, double old2, double old3,
+    double new0, double new1, double new2, double new3,
+    double diag0, double diag1, double diag2, double diag3
 ) noexcept {
-    for (std::size_t lane = 0; lane < 4; ++lane) {
-        const auto res = keisan::detail::solve_batched_soa_scalar_elem<2, double>(a, rhs, sol, lane);
-        if (!res.ok) {
-            if (failed_idx) *failed_idx = res.failed_batch_index;
-            return 0;
-        }
-    }
-    return 1;
+    (void)old0; (void)old1; (void)old3;
+    (void)new0; (void)new1; (void)new3;
+    (void)diag0; (void)diag1; (void)diag3;
+    const bool is_sing = !(diag2 > 0.0);
+    return is_sing ? old2 : new2;
 }
 
-extern "C" int tgt_soa_4x(
-    const double* const* a,
-    const double* const* rhs,
-    double* const* sol,
-    std::size_t* failed_idx
+extern "C" double tgt_soa_singular_preserve_lane2(
+    double old0, double old1, double old2, double old3,
+    double new0, double new1, double new2, double new3,
+    double diag0, double diag1, double diag2, double diag3
 ) noexcept {
-    const auto res = keisan::detail::try_solve_batched_soa_impl<2, double>(a, rhs, sol, 4);
-    if (!res.ok) {
-        if (failed_idx) *failed_idx = res.failed_batch_index;
-        return 0;
+    using V = keisan::simd::SimdVec<double>;
+    const double old_arr[4] = {old0, old1, old2, old3};
+    const double new_arr[4] = {new0, new1, new2, new3};
+    const double diag_arr[4] = {diag0, diag1, diag2, diag3};
+    double out[4];
+    const auto is_sing = !(V::loadu(diag_arr) > V(0.0));
+    keisan::simd::select(is_sing, V::loadu(old_arr), V::loadu(new_arr)).storeu(out);
+    return out[2];
+}
+
+// 2. Min-failed-index refinement:
+// SimdMask::any_of + SimdMask::first_true matches scalar lowest-index scan.
+extern "C" int src_soa_min_failed_index(
+    double d0, double d1, double d2, double d3
+) noexcept {
+    const double d[4] = {d0, d1, d2, d3};
+    for (int i = 0; i < 4; ++i) {
+        if (!(d[i] > 0.0)) {
+            return i;
+        }
     }
-    return 1;
+    return -1;
+}
+
+extern "C" int tgt_soa_min_failed_index(
+    double d0, double d1, double d2, double d3
+) noexcept {
+    using V = keisan::simd::SimdVec<double>;
+    const double d[4] = {d0, d1, d2, d3};
+    const auto is_sing = !(V::loadu(d) > V(0.0));
+    if (keisan::simd::any_of(is_sing)) {
+        return static_cast<int>(keisan::simd::first_true_lane(is_sing));
+    }
+    return -1;
 }

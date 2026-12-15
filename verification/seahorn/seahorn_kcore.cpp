@@ -21,5 +21,8 @@ int main() {
     const bool ba = keisan::detail::addr_ranges_overlap(b_beg, b_end, a_beg, a_end);
     sassert(ab == ba);
     sassert(keisan::detail::addr_ranges_overlap(a_beg, a_end, a_beg, a_end));
+#ifdef KEISAN_VACUITY_CHECK
+    sassert(false);
+#endif
     return 0;
 }
