@@ -185,14 +185,16 @@ namespace keisan::simd {
         const V ai = abs(a.im_);
         const V inf_v(std::numeric_limits<T>::infinity());
         const auto is_inf = (ar == inf_v) || (ai == inf_v);
+        const auto is_nan = (ar != ar) || (ai != ai);
         const V m = max(ar, ai);
         const V mn = min(ar, ai);
         const auto is_zero = (ar == V(T{0})) && (ai == V(T{0}));
-        const auto special = is_zero || is_inf;
+        const auto special = is_zero || is_inf || is_nan;
         const V safe_m = select(special, V(T{1}), m);
         const V r = mn / safe_m;
         const V hyp = m * sqrt(V(T{1}) + r * r);
-        const V special_val = select(is_inf, inf_v, V(T{0}));
+        const V nan_v(std::numeric_limits<T>::quiet_NaN());
+        const V special_val = select(is_inf, inf_v, select(is_nan, nan_v, V(T{0})));
         return select(special, special_val, hyp);
     }
 
@@ -426,7 +428,9 @@ namespace keisan {
                     using std::abs;
                     return abs(x);
                 } else if constexpr (std::is_floating_point_v<T>) {
-                    return x < static_cast<T>(0) ? -x : x;
+                    return x == static_cast<T>(0)
+                        ? static_cast<T>(0)
+                        : (x < static_cast<T>(0) ? -x : x);
                 } else if constexpr (std::is_signed_v<T>) {
                     using U = std::make_unsigned_t<T>;
                     return x < static_cast<T>(0)
