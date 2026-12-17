@@ -5,6 +5,7 @@ inductive SolverStatus where
   | converged
   | max_iterations
   | stagnated
+  | breakdown
   | non_finite
   deriving DecidableEq, Repr
 
@@ -46,8 +47,8 @@ def applyLaneWrite {α : Type} (oldVal newVal : α) (st : LaneStatus) : α :=
 theorem soa_singular_lane_untouched {α : Type} (oldVal newVal : α) :
     applyLaneWrite oldVal newVal .singular = oldVal := rfl
 
-/-- Krylov state transition invariant: `converged` implies residual finite & within tolerance,
-    while `non_finite` makes no finiteness promise on `x` (`Ticket 02`). -/
+/-- Krylov state transition invariant: `converged` implies residual finite & within tolerance;
+    `non_finite` preserves the last committed finite iterate (`Ticket 02`, staged Option B). -/
 structure KrylovPost (status : SolverStatus) where
   resFinite : Bool
   withinTol : Bool
@@ -58,7 +59,8 @@ def krylovContract (st : SolverStatus) : KrylovPost st :=
   | .converged => ⟨true, true, true⟩
   | .max_iterations => ⟨true, false, true⟩
   | .stagnated => ⟨true, false, true⟩
-  | .non_finite => ⟨false, false, false⟩
+  | .breakdown => ⟨true, false, true⟩
+  | .non_finite => ⟨false, false, true⟩
 
 theorem krylov_converged_implies_finite_and_tol :
     (krylovContract .converged).resFinite = true ∧

@@ -34,4 +34,7 @@ Solver status indicating progress stalled before reaching tolerance; the last co
 Solver status indicating a NaN or infinity was encountered during iteration; candidate updates are staged and validated before committing so the output vector retains the last finite iterate.
 
 ### Singular (`singular`)
-Factorization or preconditioner status indicating a zero or non-finite pivot or matrix entry; in batched SoA operations, failing lanes leave their output untouched while prior non-singular lanes commit, whereas block-Jacobi preconditioner setup substitutes an identity block.
+Factorization or preconditioner status indicating a zero or non-finite pivot or matrix entry; in batched SoA operations, failing lanes leave their output untouched while prior non-singular lanes commit, whereas Jacobi preconditioner setup substitutes `1.0` and block-Jacobi setup substitutes an identity block for singular or non-finite diagonals or blocks.
+
+### Uninitialized (`uninitialized`)
+Preconditioner status indicating `setup()`/`analyze()`/`factorize()` has not completed successfully; `apply()` rejects this state with `std::logic_error`.

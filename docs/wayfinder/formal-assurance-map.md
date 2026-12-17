@@ -19,7 +19,7 @@ A locked, decision-complete **Stage 0–1 Assurance Specification & Hybrid Archi
 <!-- One line per resolved ticket: - [<title>](tickets/<file>.md): <one-line gist> -->
 
 - [Pin Linux, Compiler, libm, and CPU Release Matrix](tickets/01-pin-release-matrix.md): Arch Linux (pinned digest), Clang IR-checked + GCC tested, scalar/SSE2/AVX2+FMA runtime-required (AVX-512/NEON fail-closed), `-fno-fast-math -ffp-contract=off` round-to-nearest-even.
-- [Decide Krylov `non_finite` Output State Policy](tickets/02-krylov-non-finite-policy.md): Document current behavior—`x` is unspecified on `non_finite` (callers check `res.status`); no `O(n)` staging rollback.
+- [Decide Krylov `non_finite` Output State Policy](tickets/02-krylov-non-finite-policy.md): Stage candidate `x` updates in caller-provided scratch so the last finite iterate is preserved on `non_finite` (Option B, superseding the earlier Option A decision).
 - [Lock Batched SoA Partial-Write Failure Contract](tickets/03-batched-soa-failure-contract.md): Document actual per-element/per-lane staging—singular lanes untouched, prior non-singular elements committed.
 - [Crystallize Evidence-Tier & Solver-State Glossary](tickets/04-evidence-tier-glossary.md): Locked 5 evidence tiers and 5 solver/preconditioner states in root `GLOSSARY.md`.
 - [Stage 1 Pilot: SeaHorn & Alive2 on Core Seams](tickets/05-seahorn-alive2-pilot.md): `sea pf` proved `WorkspaceArena::allocate` (`unsat`, `0.102s`), `sea bpf --bound=8` checked `validate_csr_structure` (`0.168s`; unbounded `sea pf` timed out `>3m23s`), `simd_chunk` lowers to pure `<4 x double>` IR (Alive2 requires source build—no prebuilt container).

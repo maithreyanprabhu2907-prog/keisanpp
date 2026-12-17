@@ -1117,10 +1117,37 @@ namespace keisan {
         KEISAN_HOST_DEVICE_INLINE bool memory_ranges_overlap(const void* a, std::size_t a_bytes, const void* b, std::size_t b_bytes) noexcept {
             if (!a || !b || a_bytes == 0 || b_bytes == 0) return false;
             const auto a_beg = reinterpret_cast<std::uintptr_t>(a);
-            const auto a_end = a_beg + static_cast<std::uintptr_t>(a_bytes);
             const auto b_beg = reinterpret_cast<std::uintptr_t>(b);
-            const auto b_end = b_beg + static_cast<std::uintptr_t>(b_bytes);
+            constexpr auto kMaxAddr = std::numeric_limits<std::uintptr_t>::max();
+            const auto a_len = static_cast<std::uintptr_t>(a_bytes);
+            const auto b_len = static_cast<std::uintptr_t>(b_bytes);
+            const auto a_end = (a_len > kMaxAddr - a_beg) ? kMaxAddr : a_beg + a_len;
+            const auto b_end = (b_len > kMaxAddr - b_beg) ? kMaxAddr : b_beg + b_len;
             return addr_ranges_overlap(a_beg, a_end, b_beg, b_end);
+        }
+
+        [[nodiscard]] KEISAN_HOST_DEVICE constexpr bool checked_size_add(
+            std::size_t a,
+            std::size_t b,
+            std::size_t& out
+        ) noexcept {
+            if (a > std::numeric_limits<std::size_t>::max() - b) {
+                return false;
+            }
+            out = a + b;
+            return true;
+        }
+
+        [[nodiscard]] KEISAN_HOST_DEVICE constexpr bool checked_size_mul(
+            std::size_t a,
+            std::size_t b,
+            std::size_t& out
+        ) noexcept {
+            if (a != 0 && b > std::numeric_limits<std::size_t>::max() / a) {
+                return false;
+            }
+            out = a * b;
+            return true;
         }
 
 #if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
@@ -1141,7 +1168,7 @@ namespace keisan {
     do { (void)(ptr1); (void)(bytes1); (void)(ptr2); (void)(bytes2); } while (false)
 #endif
 
-        KEISAN_HOST_DEVICE_INLINE bool checked_tensor_elements(
+        [[nodiscard]] KEISAN_HOST_DEVICE constexpr bool checked_tensor_elements(
             std::size_t nx,
             std::size_t ny,
             std::size_t nz,

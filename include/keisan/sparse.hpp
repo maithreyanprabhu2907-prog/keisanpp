@@ -3,8 +3,9 @@
 /*
  * keisan/sparse.hpp
  *
- * Zero-allocation Compressed Sparse Row (CSR) matrix views, owning container,
- * OpenMP-accelerated SpMV, and zero-allocation Krylov solvers (CG & GMRES(m)).
+ * Zero-allocation apply paths for Compressed Sparse Row (CSR) matrix views, owning
+ * container, OpenMP-accelerated SpMV, and Krylov solvers (CG, GMRES, BiCGSTAB) that
+ * consume caller-provided scratch spans or WorkspaceArena storage.
  */
 
 #include "kcore.hpp"
@@ -259,8 +260,13 @@ namespace keisan {
 
         [[nodiscard]] constexpr std::size_t rows() const noexcept { return rows_; }
         [[nodiscard]] constexpr std::size_t cols() const noexcept { return cols_; }
-        [[nodiscard]] constexpr std::size_t nnz() const noexcept {
+        [[nodiscard]] constexpr std::size_t nnz() const {
+#if !defined(KEISAN_NO_CHECKS)
+            if (rows_ == 0) return 0;
+            return detail::validate_csr_row_ptr(rows_, row_ptr_);
+#else
             return (rows_ > 0 && row_ptr_ != nullptr) ? static_cast<std::size_t>(row_ptr_[rows_]) : 0;
+#endif
         }
         [[nodiscard]] constexpr bool empty() const noexcept { return rows_ == 0 || cols_ == 0; }
 
@@ -268,17 +274,23 @@ namespace keisan {
         [[nodiscard]] constexpr const IndexT* col_idx() const noexcept { return col_idx_; }
         [[nodiscard]] constexpr T* values() const noexcept { return values_; }
 
-        [[nodiscard]] constexpr std::span<const IndexT> row_ptrs_span() const noexcept {
-            return (rows_ > 0 && row_ptr_ != nullptr)
-                ? std::span<const IndexT>(row_ptr_, rows_ + 1)
-                : std::span<const IndexT>();
+        [[nodiscard]] constexpr std::span<const IndexT> row_ptrs_span() const {
+            if (rows_ == 0 || row_ptr_ == nullptr) {
+                return {};
+            }
+            std::size_t count = 0;
+            if (!detail::checked_size_add(rows_, 1, count)) {
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: CsrMatrixView row_ptrs_span size overflow");
+                return {};
+            }
+            return std::span<const IndexT>(row_ptr_, count);
         }
 
-        [[nodiscard]] constexpr std::span<const IndexT> col_indices_span() const noexcept {
+        [[nodiscard]] constexpr std::span<const IndexT> col_indices_span() const {
             return std::span<const IndexT>(col_idx_, nnz());
         }
 
-        [[nodiscard]] constexpr std::span<T> values_span() const noexcept {
+        [[nodiscard]] constexpr std::span<T> values_span() const {
             return std::span<T>(values_, nnz());
         }
 
@@ -317,7 +329,8 @@ namespace keisan {
               values_(std::move(values)) {
 #if !defined(KEISAN_NO_CHECKS)
             if (rows_ > 0) {
-                if (row_ptr_.size() != rows_ + 1) {
+                const std::size_t expected_rp = detail::checked_add_size(rows_, 1, "keisan: CsrMatrix row_ptr size overflow");
+                if (row_ptr_.size() != expected_rp) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix row_ptr.size() must equal rows + 1");
                 }
                 const std::size_t num_nz = detail::validate_csr_row_ptr(rows_, row_ptr_.data());
@@ -335,15 +348,24 @@ namespace keisan {
             std::size_t cols,
             real_of_t<T> drop_tol = real_of_t<T>{0}
         ) {
-            aligned_vector<IndexT> row_ptr(rows + 1, IndexT{0});
+            const std::size_t row_ptr_len = detail::checked_add_size(
+                rows, 1, "keisan: CsrMatrix::from_dense row_ptr size overflow"
+            );
+            if (rows != 0 && cols != 0) {
+                if (dense == nullptr) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix::from_dense null pointer");
+                }
+                (void)detail::checked_mul_size(
+                    rows, cols, "keisan: CsrMatrix::from_dense element count overflow"
+                );
+            }
+
+            aligned_vector<IndexT> row_ptr(row_ptr_len, IndexT{0});
             aligned_vector<IndexT> col_idx;
             aligned_vector<T> values;
 
             if (rows == 0 || cols == 0) {
                 return CsrMatrix(rows, cols, std::move(row_ptr), std::move(col_idx), std::move(values));
-            }
-            if (dense == nullptr) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: CsrMatrix::from_dense null pointer");
             }
 
             constexpr std::size_t kMaxIndex = static_cast<std::size_t>(std::numeric_limits<IndexT>::max());
@@ -352,9 +374,9 @@ namespace keisan {
             }
 
             std::size_t count = 0;
+            const T* row_data = dense;
             for (std::size_t r = 0; r < rows; ++r) {
                 row_ptr[r] = static_cast<IndexT>(count);
-                const T* row_data = dense + r * cols;
                 for (std::size_t c = 0; c < cols; ++c) {
                     const T& val = row_data[c];
                     const bool keep = (drop_tol == real_of_t<T>{0})
@@ -369,6 +391,7 @@ namespace keisan {
                         ++count;
                     }
                 }
+                row_data += cols;
             }
             row_ptr[rows] = static_cast<IndexT>(count);
             return CsrMatrix(rows, cols, std::move(row_ptr), std::move(col_idx), std::move(values));
@@ -423,29 +446,49 @@ namespace keisan {
         const std::size_t rows = matrix.rows();
         if (rows == 0) return;
 
-        const std::size_t nnz = matrix.nnz();
         const IndexT* KEISAN_RESTRICT row_ptr = matrix.row_ptr();
         const IndexT* KEISAN_RESTRICT col_idx = matrix.col_idx();
         const MatT* KEISAN_RESTRICT vals = matrix.values();
         const VecInT* KEISAN_RESTRICT x = input_vec.data();
         VecOutT* KEISAN_RESTRICT y = output_vec.data();
 
+        std::size_t nnz = 0;
 #if !defined(KEISAN_NO_CHECKS)
-        detail::validate_csr_structure(rows, matrix.cols(), row_ptr, col_idx);
-        const std::size_t y_bytes = rows * sizeof(VecOutT);
-        if (detail::memory_ranges_overlap(x, matrix.cols() * sizeof(VecInT), y, y_bytes)) {
+        nnz = detail::validate_csr_row_ptr(rows, row_ptr);
+        detail::validate_csr_col_idx(nnz, matrix.cols(), col_idx);
+#else
+        nnz = matrix.nnz();
+#endif
+        std::size_t y_bytes = 0;
+        std::size_t x_bytes = 0;
+        std::size_t vals_bytes = 0;
+        std::size_t rp_count = 0;
+        std::size_t rp_bytes = 0;
+        std::size_t col_bytes = 0;
+        if (!detail::checked_size_mul(rows, sizeof(VecOutT), y_bytes) ||
+            !detail::checked_size_mul(matrix.cols(), sizeof(VecInT), x_bytes) ||
+            !detail::checked_size_mul(nnz, sizeof(MatT), vals_bytes) ||
+            !detail::checked_size_add(rows, 1, rp_count) ||
+            !detail::checked_size_mul(rp_count, sizeof(IndexT), rp_bytes) ||
+            !detail::checked_size_mul(nnz, sizeof(IndexT), col_bytes)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: spmv byte size overflow");
+            return;
+        }
+
+#if !defined(KEISAN_NO_CHECKS)
+        if (detail::memory_ranges_overlap(x, x_bytes, y, y_bytes)) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv input_vec and output_vec must not alias");
         }
-        if (detail::memory_ranges_overlap(vals, nnz * sizeof(MatT), y, y_bytes) ||
-            detail::memory_ranges_overlap(row_ptr, (rows + 1) * sizeof(IndexT), y, y_bytes) ||
-            detail::memory_ranges_overlap(col_idx, nnz * sizeof(IndexT), y, y_bytes)) {
+        if (detail::memory_ranges_overlap(vals, vals_bytes, y, y_bytes) ||
+            detail::memory_ranges_overlap(row_ptr, rp_bytes, y, y_bytes) ||
+            detail::memory_ranges_overlap(col_idx, col_bytes, y, y_bytes)) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv output_vec must not alias matrix storage");
         }
 #endif
-        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), x, matrix.cols() * sizeof(VecInT));
-        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), vals, nnz * sizeof(MatT));
-        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), row_ptr, (rows + 1) * sizeof(IndexT));
-        KEISAN_ASSERT_NO_ALIAS(y, rows * sizeof(VecOutT), col_idx, nnz * sizeof(IndexT));
+        KEISAN_ASSERT_NO_ALIAS(y, y_bytes, x, x_bytes);
+        KEISAN_ASSERT_NO_ALIAS(y, y_bytes, vals, vals_bytes);
+        KEISAN_ASSERT_NO_ALIAS(y, y_bytes, row_ptr, rp_bytes);
+        KEISAN_ASSERT_NO_ALIAS(y, y_bytes, col_idx, col_bytes);
 
         if (matrix.cols() == 0 || nnz == 0) {
             std::fill_n(y, rows, VecOutT{0});
@@ -492,6 +535,13 @@ namespace keisan {
     // Preconditioners
     // ============================================================================
 
+    enum class PreconditionerStatus : unsigned char {
+        ok = 0,
+        singular,
+        non_finite,
+        uninitialized
+    };
+
     template<typename T, typename IndexT = std::size_t>
     class JacobiPreconditioner {
     public:
@@ -516,21 +566,36 @@ namespace keisan {
         template<typename MatT>
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void setup(CsrMatrixView<MatT, IndexT> A) {
+            initialized_ = false;
+            singular_diagonals_ = 0;
+            non_finite_diagonals_ = 0;
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: JacobiPreconditioner requires a square matrix");
             const std::size_t n = A.rows();
 #if !defined(KEISAN_NO_CHECKS)
             detail::validate_csr_structure(n, A.cols(), A.row_ptr(), A.col_idx());
 #endif
             inv_diag_.assign(n, T{1});
-            if (n == 0) return;
+            if (n == 0) {
+                initialized_ = true;
+                return;
+            }
 
             const IndexT* KEISAN_RESTRICT row_ptr = A.row_ptr();
             const IndexT* KEISAN_RESTRICT col_idx = A.col_idx();
             const MatT* KEISAN_RESTRICT vals = A.values();
             T* KEISAN_RESTRICT inv_d = inv_diag_.data();
+            auto finite_val = [](const T& val) noexcept {
+                if constexpr (detail::is_complex_v<T>) {
+                    return std::isfinite(std::real(val)) && std::isfinite(std::imag(val));
+                } else {
+                    return std::isfinite(val);
+                }
+            };
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
-            #pragma omp parallel for schedule(static) if(n >= 4096)
+            std::size_t singular_count = 0;
+            std::size_t non_finite_count = 0;
+            #pragma omp parallel for schedule(static) reduction(+:singular_count, non_finite_count) if(n >= 4096)
             for (std::ptrdiff_t r_signed = 0; r_signed < static_cast<std::ptrdiff_t>(n); ++r_signed) {
                 const std::size_t r = static_cast<std::size_t>(r_signed);
                 const std::size_t row_start = static_cast<std::size_t>(row_ptr[r]);
@@ -541,10 +606,24 @@ namespace keisan {
                         diag_val += static_cast<T>(vals[k]);
                     }
                 }
-                if (diag_val != T{0}) {
-                    inv_d[r] = T{1} / diag_val;
+                if (!finite_val(diag_val)) {
+                    ++non_finite_count;
+                    inv_d[r] = T{1};
+                } else if (diag_val == T{0}) {
+                    ++singular_count;
+                    inv_d[r] = T{1};
+                } else {
+                    const T inv = T{1} / diag_val;
+                    if (!finite_val(inv)) {
+                        ++non_finite_count;
+                        inv_d[r] = T{1};
+                    } else {
+                        inv_d[r] = inv;
+                    }
                 }
             }
+            singular_diagonals_ = singular_count;
+            non_finite_diagonals_ = non_finite_count;
 #else
             for (std::size_t r = 0; r < n; ++r) {
                 const std::size_t row_start = static_cast<std::size_t>(row_ptr[r]);
@@ -555,11 +634,24 @@ namespace keisan {
                         diag_val += static_cast<T>(vals[k]);
                     }
                 }
-                if (diag_val != T{0}) {
-                    inv_d[r] = T{1} / diag_val;
+                if (!finite_val(diag_val)) {
+                    ++non_finite_diagonals_;
+                    inv_d[r] = T{1};
+                } else if (diag_val == T{0}) {
+                    ++singular_diagonals_;
+                    inv_d[r] = T{1};
+                } else {
+                    const T inv = T{1} / diag_val;
+                    if (!finite_val(inv)) {
+                        ++non_finite_diagonals_;
+                        inv_d[r] = T{1};
+                    } else {
+                        inv_d[r] = inv;
+                    }
                 }
             }
 #endif
+            initialized_ = true;
         }
 
         template<typename MatT>
@@ -571,6 +663,9 @@ namespace keisan {
         template<typename VecInT, typename VecOutT>
             requires (!std::is_const_v<VecOutT>)
         void apply(std::span<VecInT> in, std::span<VecOutT> out) const {
+            if (!initialized_) {
+                KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: JacobiPreconditioner::apply called before setup");
+            }
             const std::size_t n = inv_diag_.size();
             KEISAN_CHECK_SIZE_EQ(in.size(), n, "keisan: JacobiPreconditioner::apply input size mismatch");
             KEISAN_CHECK_SIZE_EQ(out.size(), n, "keisan: JacobiPreconditioner::apply output size mismatch");
@@ -578,7 +673,7 @@ namespace keisan {
 
             const bool exact_inplace =
                 (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
-                && (sizeof(VecInT) == sizeof(VecOutT));
+                && std::is_same_v<std::remove_cv_t<VecInT>, std::remove_cv_t<VecOutT>>;
 #if !defined(KEISAN_NO_CHECKS)
             if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n * sizeof(VecInT), out.data(), n * sizeof(VecOutT))) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: JacobiPreconditioner::apply input and output must not partially overlap");
@@ -602,6 +697,16 @@ namespace keisan {
         [[nodiscard]] const aligned_vector<T>& inv_diagonal() const noexcept { return inv_diag_; }
         [[nodiscard]] std::span<const T> inv_diagonal_span() const noexcept {
             return std::span<const T>(inv_diag_.data(), inv_diag_.size());
+        }
+        [[nodiscard]] std::size_t singular_diagonals() const noexcept { return singular_diagonals_; }
+        [[nodiscard]] std::size_t non_finite_diagonals() const noexcept { return non_finite_diagonals_; }
+        [[nodiscard]] bool has_singular_diagonals() const noexcept { return singular_diagonals_ > 0; }
+        [[nodiscard]] bool has_non_finite_diagonals() const noexcept { return non_finite_diagonals_ > 0; }
+        [[nodiscard]] PreconditionerStatus status() const noexcept {
+            if (!initialized_) return PreconditionerStatus::uninitialized;
+            if (non_finite_diagonals_ > 0) return PreconditionerStatus::non_finite;
+            if (singular_diagonals_ > 0) return PreconditionerStatus::singular;
+            return PreconditionerStatus::ok;
         }
 
     private:
@@ -635,6 +740,9 @@ namespace keisan {
 #endif
         }
         aligned_vector<T> inv_diag_;
+        std::size_t singular_diagonals_ = 0;
+        std::size_t non_finite_diagonals_ = 0;
+        bool initialized_ = false;
     };
 
     template<typename T, typename IndexT = std::size_t>
@@ -661,6 +769,7 @@ namespace keisan {
         template<typename MatT>
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void setup(CsrMatrixView<MatT, IndexT> A, std::size_t block_size) {
+            initialized_ = false;
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: BlockJacobiPreconditioner requires a square matrix");
             if (block_size == 0) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: BlockJacobiPreconditioner block_size must be >= 1");
@@ -670,27 +779,51 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: BlockJacobiPreconditioner matrix size must be divisible by block_size");
             }
 
-            n_ = n;
-            block_size_ = block_size;
-            num_blocks_ = n / block_size;
+            singular_blocks_ = 0;
+            non_finite_blocks_ = 0;
+            const std::size_t num_blocks = n / block_size;
             if (n == 0) {
+                n_ = 0;
+                block_size_ = block_size;
+                num_blocks_ = 0;
                 inv_blocks_.clear();
+                initialized_ = true;
                 return;
             }
 #if !defined(KEISAN_NO_CHECKS)
             detail::validate_csr_structure(n, A.cols(), A.row_ptr(), A.col_idx());
 #endif
             const std::size_t bs_sq = detail::checked_mul_size(block_size, block_size, "keisan: BlockJacobiPreconditioner block_size overflow");
-            const std::size_t total_inv = detail::checked_mul_size(num_blocks_, bs_sq, "keisan: BlockJacobiPreconditioner storage size overflow");
-            inv_blocks_.assign(total_inv, T{0});
+            const std::size_t total_inv = detail::checked_mul_size(num_blocks, bs_sq, "keisan: BlockJacobiPreconditioner storage size overflow");
 
             const IndexT* KEISAN_RESTRICT row_ptr = A.row_ptr();
             const IndexT* KEISAN_RESTRICT col_idx = A.col_idx();
             const MatT* KEISAN_RESTRICT vals = A.values();
 
-            aligned_vector<T> work(block_size * block_size, T{0});
+            constexpr std::size_t kStackWorkElems = 256;
+            T stack_work[kStackWorkElems] = {};
+            T* work = stack_work;
+#if defined(KEISAN_STRICT_ZERO_MALLOC)
+            if (bs_sq > kStackWorkElems) {
+                KEISAN_THROW_BAD_ALLOC("keisan: BlockJacobiPreconditioner block too large for stack work buffer");
+            }
+#else
+            aligned_vector<T> heap_work;
+            if (bs_sq > kStackWorkElems) {
+                heap_work.assign(bs_sq, T{0});
+                work = heap_work.data();
+            }
+#endif
+            // Commit persistent storage and dimensions only after validation and work setup succeed.
+            inv_blocks_.assign(total_inv, T{0});
+            n_ = n;
+            block_size_ = block_size;
+            num_blocks_ = num_blocks;
             const std::size_t bs = block_size;
             using RealT = real_of_t<T>;
+            auto is_finite_entry = [](const T& val) noexcept {
+                return std::isfinite(std::abs(val));
+            };
 
             auto set_identity = [&](T* blk) noexcept {
                 std::fill_n(blk, bs * bs, T{0});
@@ -702,7 +835,7 @@ namespace keisan {
             for (std::size_t b = 0; b < num_blocks_; ++b) {
                 const std::size_t row_base = b * bs;
                 T* inv_blk = inv_blocks_.data() + b * bs * bs;
-                std::fill_n(work.data(), bs * bs, T{0});
+                std::fill_n(work, bs * bs, T{0});
                 set_identity(inv_blk);
 
                 for (std::size_t r = 0; r < bs; ++r) {
@@ -719,9 +852,11 @@ namespace keisan {
 
                 // Gauss-Jordan inversion with partial pivoting
                 bool singular = false;
+                bool non_finite = false;
                 for (std::size_t i = 0; i < bs * bs; ++i) {
-                    if (!std::isfinite(std::abs(work[i]))) {
+                    if (!is_finite_entry(work[i])) {
                         singular = true;
+                        non_finite = true;
                         break;
                     }
                 }
@@ -736,6 +871,9 @@ namespace keisan {
                         }
                     }
                     if (!(best > RealT{0}) || !std::isfinite(best)) {
+                        if (!std::isfinite(best)) {
+                            non_finite = true;
+                        }
                         singular = true;
                         break;
                     }
@@ -746,6 +884,11 @@ namespace keisan {
                         }
                     }
                     const T inv_piv = T{1} / work[col * bs + col];
+                    if (!is_finite_entry(inv_piv)) {
+                        non_finite = true;
+                        singular = true;
+                        break;
+                    }
                     for (std::size_t c = 0; c < bs; ++c) {
                         work[col * bs + c] *= inv_piv;
                         inv_blk[col * bs + c] *= inv_piv;
@@ -760,10 +903,24 @@ namespace keisan {
                         }
                     }
                 }
+                if (!singular) {
+                    for (std::size_t i = 0; i < bs * bs; ++i) {
+                        if (!is_finite_entry(work[i]) || !is_finite_entry(inv_blk[i])) {
+                            singular = true;
+                            non_finite = true;
+                            break;
+                        }
+                    }
+                }
                 if (singular) {
                     set_identity(inv_blk);
+                    ++singular_blocks_;
+                    if (non_finite) {
+                        ++non_finite_blocks_;
+                    }
                 }
             }
+            initialized_ = true;
         }
 
         template<typename MatT>
@@ -775,6 +932,9 @@ namespace keisan {
         template<typename VecInT, typename VecOutT>
             requires (!std::is_const_v<VecOutT>)
         void apply(std::span<VecInT> in, std::span<VecOutT> out) const {
+            if (!initialized_) {
+                KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: BlockJacobiPreconditioner::apply called before setup");
+            }
             KEISAN_CHECK_SIZE_EQ(in.size(), n_, "keisan: BlockJacobiPreconditioner::apply input size mismatch");
             KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: BlockJacobiPreconditioner::apply output size mismatch");
             if (n_ == 0) return;
@@ -782,7 +942,7 @@ namespace keisan {
             const std::size_t bs = block_size_;
             const bool exact_inplace = (bs == 1)
                 && (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
-                && (sizeof(VecInT) == sizeof(VecOutT));
+                && std::is_same_v<std::remove_cv_t<VecInT>, std::remove_cv_t<VecOutT>>;
 
 #if !defined(KEISAN_NO_CHECKS)
             if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n_ * sizeof(VecInT), out.data(), n_ * sizeof(VecOutT))) {
@@ -809,6 +969,16 @@ namespace keisan {
         [[nodiscard]] const aligned_vector<T>& inv_blocks() const noexcept { return inv_blocks_; }
         [[nodiscard]] std::span<const T> inv_blocks_span() const noexcept {
             return std::span<const T>(inv_blocks_.data(), inv_blocks_.size());
+        }
+        [[nodiscard]] std::size_t singular_blocks() const noexcept { return singular_blocks_; }
+        [[nodiscard]] std::size_t non_finite_blocks() const noexcept { return non_finite_blocks_; }
+        [[nodiscard]] bool has_singular_blocks() const noexcept { return singular_blocks_ > 0; }
+        [[nodiscard]] bool has_non_finite_blocks() const noexcept { return non_finite_blocks_ > 0; }
+        [[nodiscard]] PreconditionerStatus status() const noexcept {
+            if (!initialized_) return PreconditionerStatus::uninitialized;
+            if (non_finite_blocks_ > 0) return PreconditionerStatus::non_finite;
+            if (singular_blocks_ > 0) return PreconditionerStatus::singular;
+            return PreconditionerStatus::ok;
         }
 
     private:
@@ -855,6 +1025,9 @@ namespace keisan {
         std::size_t n_ = 0;
         std::size_t block_size_ = 0;
         std::size_t num_blocks_ = 0;
+        std::size_t singular_blocks_ = 0;
+        std::size_t non_finite_blocks_ = 0;
+        bool initialized_ = false;
         aligned_vector<T> inv_blocks_;
     };
 
@@ -883,17 +1056,22 @@ namespace keisan {
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void analyze(CsrMatrixView<MatT, IndexT> A) {
             analyzed_ = false;
+            factorized_ = false;
+            singular_diagonals_ = 0;
+            non_finite_entries_ = 0;
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: Ilu0Preconditioner requires a square matrix");
             const std::size_t n = A.rows();
-            n_ = n;
-            expected_a_nnz_ = A.nnz();
-            row_ptr_.assign(n + 1, IndexT{0});
-            col_idx_.clear();
-            diag_idx_.assign(n, IndexT{0});
-            a_to_lu_.assign(expected_a_nnz_, IndexT{0});
-            col_marker_.assign(n, kInvalidIndex);
-            lu_vals_.clear();
             if (n == 0) {
+                n_ = 0;
+                expected_a_nnz_ = 0;
+                row_ptr_.assign(1, IndexT{0});
+                col_idx_.clear();
+                diag_idx_.clear();
+                a_to_lu_.clear();
+                col_marker_.clear();
+                orig_row_ptr_.assign(1, IndexT{0});
+                orig_col_idx_.clear();
+                lu_vals_.clear();
                 analyzed_ = true;
                 return;
             }
@@ -901,24 +1079,38 @@ namespace keisan {
             const IndexT* a_row_ptr = A.row_ptr();
             const IndexT* a_col_idx = A.col_idx();
             const std::size_t validated_nnz = detail::validate_csr_row_ptr(n, a_row_ptr);
-            if (validated_nnz != expected_a_nnz_) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner row_ptr[rows] mismatch with nnz");
-            }
-            if (expected_a_nnz_ > 0 && a_col_idx == nullptr) {
+            if (validated_nnz > 0 && a_col_idx == nullptr) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner null col_idx for nnz > 0");
+            }
+            detail::validate_csr_col_idx(validated_nnz, A.cols(), a_col_idx);
+
+            const std::size_t row_ptr_len = detail::checked_add_size(
+                n, 1, "keisan: Ilu0Preconditioner row_ptr size overflow");
+            const std::size_t reserve_size = detail::checked_add_size(
+                validated_nnz, n, "keisan: Ilu0Preconditioner storage size overflow");
+
+            aligned_vector<IndexT> row_ptr(row_ptr_len, IndexT{0});
+            aligned_vector<IndexT> col_idx;
+            aligned_vector<IndexT> diag_idx(n, IndexT{0});
+            aligned_vector<IndexT> a_to_lu(validated_nnz, IndexT{0});
+            aligned_vector<IndexT> col_marker(n, kInvalidIndex);
+            aligned_vector<IndexT> orig_row_ptr(a_row_ptr, a_row_ptr + row_ptr_len);
+            aligned_vector<IndexT> orig_col_idx;
+            if (validated_nnz > 0) {
+                orig_col_idx.assign(a_col_idx, a_col_idx + validated_nnz);
             }
 
             constexpr std::size_t kMaxValidPos = static_cast<std::size_t>(kInvalidIndex);
-            col_idx_.reserve(expected_a_nnz_ + n);
+            col_idx.reserve(reserve_size);
 
             for (std::size_t r = 0; r < n; ++r) {
                 const std::size_t r_start = static_cast<std::size_t>(a_row_ptr[r]);
                 const std::size_t r_end = static_cast<std::size_t>(a_row_ptr[r + 1]);
-                const std::size_t lu_row_start = col_idx_.size();
+                const std::size_t lu_row_start = col_idx.size();
                 if (lu_row_start >= kMaxValidPos) {
                     KEISAN_THROW_OR_ABORT(std::length_error, "keisan: Ilu0Preconditioner IndexT capacity exceeded");
                 }
-                row_ptr_[r] = static_cast<IndexT>(lu_row_start);
+                row_ptr[r] = static_cast<IndexT>(lu_row_start);
 
                 bool has_diag = false;
                 for (std::size_t k = r_start; k < r_end; ++k) {
@@ -927,45 +1119,56 @@ namespace keisan {
                         KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: Ilu0Preconditioner column index out of range");
                     }
                     const std::size_t c = static_cast<std::size_t>(raw_c);
-                    if (col_marker_[c] == kInvalidIndex) {
-                        col_marker_[c] = IndexT{1};
-                        if (col_idx_.size() >= kMaxValidPos) {
+                    if (col_marker[c] == kInvalidIndex) {
+                        col_marker[c] = IndexT{1};
+                        if (col_idx.size() >= kMaxValidPos) {
                             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: Ilu0Preconditioner IndexT capacity exceeded");
                         }
-                        col_idx_.push_back(static_cast<IndexT>(c));
+                        col_idx.push_back(static_cast<IndexT>(c));
                         if (c == r) has_diag = true;
                     }
                 }
                 if (!has_diag) {
-                    if (col_idx_.size() >= kMaxValidPos) {
+                    if (col_idx.size() >= kMaxValidPos) {
                         KEISAN_THROW_OR_ABORT(std::length_error, "keisan: Ilu0Preconditioner IndexT capacity exceeded");
                     }
-                    col_idx_.push_back(static_cast<IndexT>(r));
+                    col_idx.push_back(static_cast<IndexT>(r));
                 }
 
-                const std::size_t lu_row_end = col_idx_.size();
+                const std::size_t lu_row_end = col_idx.size();
                 std::sort(
-                    col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_start),
-                    col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_end)
+                    col_idx.begin() + static_cast<std::ptrdiff_t>(lu_row_start),
+                    col_idx.begin() + static_cast<std::ptrdiff_t>(lu_row_end)
                 );
 
                 // Reset markers for row r
                 for (std::size_t k = r_start; k < r_end; ++k) {
-                    col_marker_[static_cast<std::size_t>(a_col_idx[k])] = kInvalidIndex;
+                    col_marker[static_cast<std::size_t>(a_col_idx[k])] = kInvalidIndex;
                 }
 
-                auto row_begin_it = col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_start);
-                auto row_end_it = col_idx_.begin() + static_cast<std::ptrdiff_t>(lu_row_end);
+                auto row_begin_it = col_idx.begin() + static_cast<std::ptrdiff_t>(lu_row_start);
+                auto row_end_it = col_idx.begin() + static_cast<std::ptrdiff_t>(lu_row_end);
                 auto diag_it = std::lower_bound(row_begin_it, row_end_it, static_cast<IndexT>(r));
-                diag_idx_[r] = static_cast<IndexT>(static_cast<std::size_t>(diag_it - col_idx_.begin()));
+                diag_idx[r] = static_cast<IndexT>(static_cast<std::size_t>(diag_it - col_idx.begin()));
 
                 for (std::size_t k = r_start; k < r_end; ++k) {
                     auto it = std::lower_bound(row_begin_it, row_end_it, a_col_idx[k]);
-                    a_to_lu_[k] = static_cast<IndexT>(static_cast<std::size_t>(it - col_idx_.begin()));
+                    a_to_lu[k] = static_cast<IndexT>(static_cast<std::size_t>(it - col_idx.begin()));
                 }
             }
-            row_ptr_[n] = static_cast<IndexT>(col_idx_.size());
-            lu_vals_.assign(col_idx_.size(), T{0});
+            row_ptr[n] = static_cast<IndexT>(col_idx.size());
+            aligned_vector<T> lu_vals(col_idx.size(), T{0});
+
+            n_ = n;
+            expected_a_nnz_ = validated_nnz;
+            row_ptr_.swap(row_ptr);
+            col_idx_.swap(col_idx);
+            diag_idx_.swap(diag_idx);
+            a_to_lu_.swap(a_to_lu);
+            col_marker_.swap(col_marker);
+            orig_row_ptr_.swap(orig_row_ptr);
+            orig_col_idx_.swap(orig_col_idx);
+            lu_vals_.swap(lu_vals);
             analyzed_ = true;
         }
 
@@ -978,20 +1181,44 @@ namespace keisan {
         template<typename MatT>
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void factorize(CsrMatrixView<MatT, IndexT> A) {
+            factorized_ = false;
+            singular_diagonals_ = 0;
+            non_finite_entries_ = 0;
             if (!analyzed_) {
                 KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: Ilu0Preconditioner::factorize called before analyze");
             }
             KEISAN_CHECK_SIZE_EQ(A.rows(), n_, "keisan: Ilu0Preconditioner::factorize matrix rows mismatch");
             KEISAN_CHECK_SIZE_EQ(A.cols(), n_, "keisan: Ilu0Preconditioner::factorize matrix cols mismatch");
-            KEISAN_CHECK_SIZE_EQ(A.nnz(), expected_a_nnz_, "keisan: Ilu0Preconditioner::factorize matrix nnz mismatch");
-            if (n_ == 0) return;
+            if (n_ == 0) {
+                factorized_ = true;
+                return;
+            }
+
+            const IndexT* a_row_ptr = A.row_ptr();
+            const IndexT* a_col_idx = A.col_idx();
+            const MatT* a_vals = A.values();
+            const std::size_t validated_nnz = detail::validate_csr_row_ptr(n_, a_row_ptr);
+            if (validated_nnz != expected_a_nnz_) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::factorize matrix nnz mismatch");
+            }
+            if (expected_a_nnz_ > 0 && a_col_idx == nullptr) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::factorize null col_idx for nnz > 0");
+            }
+            if (expected_a_nnz_ > 0 && a_vals == nullptr) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::factorize null values for nnz > 0");
+            }
+            detail::validate_csr_col_idx(expected_a_nnz_, A.cols(), a_col_idx);
+            if (!std::equal(orig_row_ptr_.begin(), orig_row_ptr_.end(), a_row_ptr) ||
+                !std::equal(orig_col_idx_.begin(), orig_col_idx_.end(), a_col_idx)) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::factorize matrix sparsity pattern does not match analyzed pattern");
+            }
 
             std::fill_n(lu_vals_.data(), lu_vals_.size(), T{0});
-            const MatT* KEISAN_RESTRICT a_vals = A.values();
+            const MatT* KEISAN_RESTRICT a_vals_r = a_vals;
             const IndexT* KEISAN_RESTRICT map = a_to_lu_.data();
             T* KEISAN_RESTRICT lu = lu_vals_.data();
             for (std::size_t k = 0; k < expected_a_nnz_; ++k) {
-                lu[static_cast<std::size_t>(map[k])] += static_cast<T>(a_vals[k]);
+                lu[static_cast<std::size_t>(map[k])] += static_cast<T>(a_vals_r[k]);
             }
 
             const IndexT* KEISAN_RESTRICT rptr = row_ptr_.data();
@@ -1034,8 +1261,22 @@ namespace keisan {
 
                 if (lu[diag_i] == T{0}) {
                     lu[diag_i] = T{1};
+                    ++singular_diagonals_;
                 }
             }
+            for (std::size_t i = 0; i < lu_vals_.size(); ++i) {
+                const T val = lu_vals_[i];
+                if constexpr (detail::is_complex_v<T>) {
+                    if (!std::isfinite(std::real(val)) || !std::isfinite(std::imag(val))) {
+                        ++non_finite_entries_;
+                    }
+                } else {
+                    if (!std::isfinite(val)) {
+                        ++non_finite_entries_;
+                    }
+                }
+            }
+            factorized_ = true;
         }
 
         template<typename MatT>
@@ -1072,13 +1313,16 @@ namespace keisan {
         template<typename VecInT, typename VecOutT>
             requires (!std::is_const_v<VecOutT>)
         void apply(std::span<VecInT> in, std::span<VecOutT> out) const {
+            if (!analyzed_ || !factorized_) {
+                KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: Ilu0Preconditioner::apply called before analyze/factorize");
+            }
             KEISAN_CHECK_SIZE_EQ(in.size(), n_, "keisan: Ilu0Preconditioner::apply input size mismatch");
             KEISAN_CHECK_SIZE_EQ(out.size(), n_, "keisan: Ilu0Preconditioner::apply output size mismatch");
             if (n_ == 0) return;
 
             [[maybe_unused]] const bool exact_inplace =
                 (static_cast<const void*>(in.data()) == static_cast<const void*>(out.data()))
-                && (sizeof(VecInT) == sizeof(VecOutT));
+                && std::is_same_v<std::remove_cv_t<VecInT>, std::remove_cv_t<VecOutT>>;
 #if !defined(KEISAN_NO_CHECKS)
             if (!exact_inplace && detail::memory_ranges_overlap(in.data(), n_ * sizeof(VecInT), out.data(), n_ * sizeof(VecOutT))) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::apply input and output must not partially overlap");
@@ -1135,6 +1379,18 @@ namespace keisan {
         [[nodiscard]] std::span<const T> lu_values_span() const noexcept {
             return std::span<const T>(lu_vals_.data(), lu_vals_.size());
         }
+        [[nodiscard]] bool is_analyzed() const noexcept { return analyzed_; }
+        [[nodiscard]] bool is_factorized() const noexcept { return factorized_; }
+        [[nodiscard]] std::size_t singular_diagonals() const noexcept { return singular_diagonals_; }
+        [[nodiscard]] std::size_t non_finite_entries() const noexcept { return non_finite_entries_; }
+        [[nodiscard]] bool has_singular_diagonals() const noexcept { return singular_diagonals_ > 0; }
+        [[nodiscard]] bool has_non_finite_entries() const noexcept { return non_finite_entries_ > 0; }
+        [[nodiscard]] PreconditionerStatus status() const noexcept {
+            if (!analyzed_ || !factorized_) return PreconditionerStatus::uninitialized;
+            if (non_finite_entries_ > 0) return PreconditionerStatus::non_finite;
+            if (singular_diagonals_ > 0) return PreconditionerStatus::singular;
+            return PreconditionerStatus::ok;
+        }
 
     private:
         static constexpr IndexT kInvalidIndex = std::numeric_limits<IndexT>::max();
@@ -1142,11 +1398,16 @@ namespace keisan {
         std::size_t n_ = 0;
         std::size_t expected_a_nnz_ = 0;
         bool analyzed_ = false;
+        bool factorized_ = false;
+        std::size_t singular_diagonals_ = 0;
+        std::size_t non_finite_entries_ = 0;
         aligned_vector<IndexT> row_ptr_;
         aligned_vector<IndexT> col_idx_;
         aligned_vector<IndexT> diag_idx_;
         aligned_vector<IndexT> a_to_lu_;
         aligned_vector<IndexT> col_marker_;
+        aligned_vector<IndexT> orig_row_ptr_;
+        aligned_vector<IndexT> orig_col_idx_;
         aligned_vector<T> lu_vals_;
     };
 
@@ -1214,6 +1475,25 @@ namespace keisan {
 
         template<typename Fn, typename RealT>
         concept KrylovObserver = std::invocable<Fn&, std::size_t, RealT>;
+
+        template<typename T>
+        [[nodiscard]] inline bool finite_scalar_value(const T& value) noexcept {
+            if constexpr (is_complex_v<T>) {
+                return std::isfinite(std::real(value)) && std::isfinite(std::imag(value));
+            } else {
+                return std::isfinite(value);
+            }
+        }
+
+        template<typename T>
+        [[nodiscard]] inline bool all_finite(std::span<const T> values) noexcept {
+            for (const T& value : values) {
+                if (!finite_scalar_value(value)) {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         template<typename RealT>
         struct StagnationTracker {
@@ -1294,6 +1574,44 @@ namespace keisan {
     } // namespace detail
 
     namespace detail {
+#if !defined(KEISAN_NO_CHECKS)
+        template<typename MatT, typename IndexT, typename B_T, typename VecT>
+        inline void validate_krylov_aliasing(
+            CsrMatrixView<MatT, IndexT> A,
+            std::span<B_T> b,
+            std::span<VecT> x,
+            std::span<VecT> scratch
+        ) {
+            const std::size_t n = A.rows();
+            const std::size_t nnz = validate_csr_row_ptr(n, A.row_ptr());
+            validate_csr_col_idx(nnz, A.cols(), A.col_idx());
+
+            const std::size_t b_bytes = checked_mul_size(b.size(), sizeof(B_T), "keisan: Krylov b byte size overflow");
+            const std::size_t x_bytes = checked_mul_size(x.size(), sizeof(VecT), "keisan: Krylov x byte size overflow");
+            const std::size_t scratch_bytes = checked_mul_size(scratch.size(), sizeof(VecT), "keisan: Krylov scratch byte size overflow");
+            const std::size_t rp_count = checked_add_size(n, 1, "keisan: Krylov row_ptr size overflow");
+            const std::size_t rp_bytes = (n == 0) ? 0 : checked_mul_size(rp_count, sizeof(IndexT), "keisan: Krylov row_ptr byte size overflow");
+            const std::size_t col_bytes = checked_mul_size(nnz, sizeof(IndexT), "keisan: Krylov col_idx byte size overflow");
+            const std::size_t val_bytes = checked_mul_size(nnz, sizeof(MatT), "keisan: Krylov values byte size overflow");
+
+            if (memory_ranges_overlap(b.data(), b_bytes, x.data(), x_bytes)) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Krylov solver b and x must not alias");
+            }
+            if (memory_ranges_overlap(scratch.data(), scratch_bytes, b.data(), b_bytes) ||
+                memory_ranges_overlap(scratch.data(), scratch_bytes, x.data(), x_bytes) ||
+                memory_ranges_overlap(scratch.data(), scratch_bytes, A.row_ptr(), rp_bytes) ||
+                memory_ranges_overlap(scratch.data(), scratch_bytes, A.col_idx(), col_bytes) ||
+                memory_ranges_overlap(scratch.data(), scratch_bytes, A.values(), val_bytes)) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Krylov solver scratch must not alias b, x, or matrix storage");
+            }
+            if (memory_ranges_overlap(x.data(), x_bytes, A.row_ptr(), rp_bytes) ||
+                memory_ranges_overlap(x.data(), x_bytes, A.col_idx(), col_bytes) ||
+                memory_ranges_overlap(x.data(), x_bytes, A.values(), val_bytes)) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Krylov solver x must not alias matrix storage");
+            }
+        }
+#endif
+
         template<bool HasPrecond, bool HasObserver = false, typename MatT, typename IndexT, typename B_T, typename VecT, typename PrecondFn, typename ObserverFn = NoopObserverTag>
         inline KrylovResult<real_of_t<VecT>> cg_solve_impl(
             CsrMatrixView<MatT, IndexT> A,
@@ -1316,6 +1634,9 @@ namespace keisan {
             if (scratch.size() < req) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: cg_solve scratch span too small");
             }
+#if !defined(KEISAN_NO_CHECKS)
+            detail::validate_krylov_aliasing(A, b, x, scratch);
+#endif
             if (n == 0) {
                 return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
@@ -1339,6 +1660,14 @@ namespace keisan {
                 return KrylovResult<RealT>{false, 0, b_norm, false, KrylovStatus::non_finite};
             }
             if (b_norm == RealT{0}) {
+                // Candidate x = 0 is exact only when A * 0 is finite; non-finite matrix
+                // entries still produce NaN/Inf when multiplied by zero.
+                std::fill_n(r.data(), n, VecT{0});
+                spmv(A, std::span<const VecT>(r.data(), n), Ap);
+                const RealT zero_candidate_norm = norm_l2(std::span<const VecT>(Ap.data(), n));
+                if (!std::isfinite(zero_candidate_norm)) {
+                    return KrylovResult<RealT>{false, 0, zero_candidate_norm, false, KrylovStatus::non_finite};
+                }
                 std::fill_n(x.data(), n, VecT{0});
                 if constexpr (HasObserver) {
                     observer(std::size_t{0}, RealT{0});
@@ -1347,11 +1676,14 @@ namespace keisan {
             }
             const RealT tol_abs = (atol > RealT{0} ? atol : RealT{0}) + (rtol > RealT{0} ? rtol : RealT{0}) * b_norm;
 
-            // r = b - A * x
-            spmv(A, x, Ap);
-            assign_into(r.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(Ap.data(), n));
+            // True residual r = b - A * x, also used to validate candidate convergence.
+            auto recompute_true_residual = [&]() -> RealT {
+                spmv(A, x, Ap);
+                assign_into(r.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(Ap.data(), n));
+                return norm_l2(r);
+            };
 
-            RealT r_norm = norm_l2(r);
+            RealT r_norm = recompute_true_residual();
             if (!std::isfinite(r_norm)) {
                 return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::non_finite};
             }
@@ -1367,6 +1699,9 @@ namespace keisan {
 
             if constexpr (HasPrecond) {
                 apply_precond(std::span<const VecT>(r.data(), n), z);
+                if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
+                    return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::non_finite};
+                }
                 assign_into(p.data(), n, std::span<const VecT>(z.data(), n));
             } else {
                 assign_into(p.data(), n, std::span<const VecT>(r.data(), n));
@@ -1404,15 +1739,39 @@ namespace keisan {
                     return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
                 assign_into(Ap.data(), n, std::span<const VecT>(x.data(), n) + alpha * std::span<const VecT>(p.data(), n));
-                if (!std::isfinite(norm_l2(Ap))) {
-                    return KrylovResult<RealT>{false, iter, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
+                if (!detail::all_finite(std::span<const VecT>(Ap.data(), n))) {
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
                 assign_into(x.data(), n, std::span<const VecT>(Ap.data(), n));
                 if constexpr (HasObserver) {
                     observer(iter, r_norm);
                 }
                 if (r_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
+                    const RealT true_norm = recompute_true_residual();
+                    if (!std::isfinite(true_norm)) {
+                        return KrylovResult<RealT>{false, iter, true_norm, false, KrylovStatus::non_finite};
+                    }
+                    if (true_norm <= tol_abs) {
+                        return KrylovResult<RealT>{true, iter, true_norm, false, KrylovStatus::converged};
+                    }
+                    // Recurrence residual under-estimated the true residual: restart from it.
+                    r_norm = true_norm;
+                    if constexpr (HasPrecond) {
+                        apply_precond(std::span<const VecT>(r.data(), n), z);
+                        if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
+                            return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                        }
+                        assign_into(p.data(), n, std::span<const VecT>(z.data(), n));
+                    } else {
+                        assign_into(p.data(), n, std::span<const VecT>(r.data(), n));
+                    }
+                    rz_old = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
+                    if (!std::isfinite(rz_old) || rz_old <= RealT{0}) {
+                        return KrylovResult<RealT>{false, iter, r_norm, false,
+                            std::isfinite(rz_old) ? KrylovStatus::breakdown : KrylovStatus::non_finite};
+                    }
+                    stagnation.reset(r_norm);
+                    continue;
                 }
 
                 if (stagnation.update(r_norm)) {
@@ -1421,6 +1780,9 @@ namespace keisan {
 
                 if constexpr (HasPrecond) {
                     apply_precond(std::span<const VecT>(r.data(), n), z);
+                    if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
+                        return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                    }
                 }
                 const RealT rz_new = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
                 if (!std::isfinite(rz_new)) {
@@ -1430,6 +1792,9 @@ namespace keisan {
                     return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::breakdown};
                 }
                 const VecT beta = static_cast<VecT>(rz_new / rz_old);
+                if (!detail::finite_scalar_value(beta)) {
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                }
                 const std::span<const VecT> dir = HasPrecond
                     ? std::span<const VecT>(z.data(), n)
                     : std::span<const VecT>(r.data(), n);
@@ -1729,11 +2094,6 @@ namespace keisan {
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: gmres_solve requires a square matrix");
             KEISAN_CHECK_SIZE_EQ(b.size(), n, "keisan: gmres_solve b size mismatch");
             KEISAN_CHECK_SIZE_EQ(x.size(), n, "keisan: gmres_solve x size mismatch");
-#if !defined(KEISAN_NO_CHECKS)
-            if (detail::memory_ranges_overlap(b.data(), n * sizeof(B_T), x.data(), n * sizeof(VecT))) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gmres_solve b and x must not alias");
-            }
-#endif
             if (restart == 0) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gmres_solve restart must be >= 1");
             }
@@ -1743,6 +2103,9 @@ namespace keisan {
             if (scratch.size() < required_scratch) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gmres_solve scratch span too small");
             }
+#if !defined(KEISAN_NO_CHECKS)
+            detail::validate_krylov_aliasing(A, b, x, scratch);
+#endif
             if (n == 0) {
                 return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
@@ -1755,6 +2118,15 @@ namespace keisan {
                 return KrylovResult<RealT>{false, 0, b_norm, false, KrylovStatus::non_finite};
             }
             if (b_norm == RealT{0}) {
+                // Validate x = 0 against A * 0 before overwriting the caller output.
+                std::span<VecT> zero_in = scratch.subspan(0, n);
+                std::span<VecT> zero_out = scratch.subspan(n, n);
+                std::fill_n(zero_in.data(), n, VecT{0});
+                spmv(A, std::span<const VecT>(zero_in.data(), n), zero_out);
+                const RealT zero_candidate_norm = norm_l2(std::span<const VecT>(zero_out.data(), n));
+                if (!std::isfinite(zero_candidate_norm)) {
+                    return KrylovResult<RealT>{false, 0, zero_candidate_norm, false, KrylovStatus::non_finite};
+                }
                 std::fill_n(x.data(), n, VecT{0});
                 if constexpr (HasObserver) {
                     observer(std::size_t{0}, RealT{0});
@@ -1849,15 +2221,24 @@ namespace keisan {
                     std::span<VecT> w = V_col(j + 1);
                     if constexpr (HasPrecond) {
                         apply_precond(std::span<const VecT>(vj.data(), n), z);
+                        if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
+                            return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
+                        }
                         spmv(A, z, w);
                     } else {
                         spmv(A, vj, w);
+                    }
+                    if (!detail::all_finite(std::span<const VecT>(w.data(), n))) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
                     }
 
                     // Modified Gram-Schmidt
                     for (std::size_t i = 0; i <= j; ++i) {
                         std::span<VecT> vi = V_col(i);
                         const VecT hij = static_cast<VecT>(dot_conj(vi, w));
+                        if (!detail::finite_scalar_value(hij)) {
+                            return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
+                        }
                         H_at(i, j) = hij;
                         assign_into(w.data(), n, std::span<const VecT>(w.data(), n) - hij * std::span<const VecT>(vi.data(), n));
                     }
@@ -1956,11 +2337,17 @@ namespace keisan {
                     for (std::size_t j = 0; j < inner_dim; ++j) {
                         assign_into(z.data(), n, std::span<const VecT>(z.data(), n) + y[j] * std::span<const VecT>(V_col(j).data(), n));
                     }
+                    if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
+                    }
                     std::span<VecT> precond_u = V_col(0);
                     apply_precond(std::span<const VecT>(z.data(), n), precond_u);
+                    if (!detail::all_finite(std::span<const VecT>(precond_u.data(), n))) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
+                    }
                     assign_into(z.data(), n, std::span<const VecT>(x.data(), n) + std::span<const VecT>(precond_u.data(), n));
-                    if (!std::isfinite(norm_l2(z))) {
-                        return KrylovResult<RealT>{false, total_iters, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
+                    if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
                     }
                     assign_into(x.data(), n, std::span<const VecT>(z.data(), n));
                 } else {
@@ -1969,14 +2356,21 @@ namespace keisan {
                     for (std::size_t j = 0; j < inner_dim; ++j) {
                         assign_into(x_cand.data(), n, std::span<const VecT>(x_cand.data(), n) + y[j] * std::span<const VecT>(V_col(j).data(), n));
                     }
-                    if (!std::isfinite(norm_l2(x_cand))) {
-                        return KrylovResult<RealT>{false, total_iters, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
+                    if (!detail::all_finite(std::span<const VecT>(x_cand.data(), n))) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::non_finite};
                     }
                     assign_into(x.data(), n, std::span<const VecT>(x_cand.data(), n));
                 }
 
                 if (res_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, total_iters, res_norm, false, KrylovStatus::converged};
+                    KrylovResult<RealT> verified{};
+                    if (recompute_residual(total_iters, false, verified)) {
+                        return verified;
+                    }
+                    if (total_iters >= max_iters) {
+                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::max_iterations};
+                    }
+                    continue;
                 }
                 if (cycle_breakdown) {
                     return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::breakdown};
@@ -2306,6 +2700,9 @@ namespace keisan {
             if (scratch.size() < req) {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: bicgstab_solve scratch span too small");
             }
+#if !defined(KEISAN_NO_CHECKS)
+            detail::validate_krylov_aliasing(A, b, x, scratch);
+#endif
             if (n == 0) {
                 return KrylovResult<RealT>{true, 0, RealT{0}, false, KrylovStatus::converged};
             }
@@ -2332,6 +2729,13 @@ namespace keisan {
                 return KrylovResult<RealT>{false, 0, b_norm, false, KrylovStatus::non_finite};
             }
             if (b_norm == RealT{0}) {
+                // Validate x = 0 against A * 0 before overwriting the caller output.
+                std::fill_n(r.data(), n, VecT{0});
+                spmv(A, std::span<const VecT>(r.data(), n), v);
+                const RealT zero_candidate_norm = norm_l2(std::span<const VecT>(v.data(), n));
+                if (!std::isfinite(zero_candidate_norm)) {
+                    return KrylovResult<RealT>{false, 0, zero_candidate_norm, false, KrylovStatus::non_finite};
+                }
                 std::fill_n(x.data(), n, VecT{0});
                 if constexpr (HasObserver) {
                     observer(std::size_t{0}, RealT{0});
@@ -2373,6 +2777,29 @@ namespace keisan {
                 }
             };
 
+            auto verify_true_residual_and_restart = [&](std::size_t iter, KrylovResult<RealT>& result) -> bool {
+                spmv(A, x, t);
+                assign_into(r.data(), n, std::span<const B_T>(b.data(), n) - std::span<const VecT>(t.data(), n));
+                r_norm = norm_l2(r);
+                if (!std::isfinite(r_norm)) {
+                    result = KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                    return true;
+                }
+                if (r_norm <= tol_abs) {
+                    result = KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
+                    return true;
+                }
+                // Recurrence residual under-estimated the true residual: restart from it.
+                assign_into(r_hat.data(), n, std::span<const VecT>(r.data(), n));
+                std::fill_n(p.data(), n, VecT{0});
+                std::fill_n(v.data(), n, VecT{0});
+                rho_old = VecT{1};
+                alpha = VecT{1};
+                omega = VecT{1};
+                stagnation.reset(r_norm);
+                return false;
+            };
+
             for (std::size_t iter = 1; iter <= max_iters; ++iter) {
                 const VecT rho = static_cast<VecT>(dot_conj(r_hat, r));
                 if (!is_finite_scalar(rho)) {
@@ -2392,9 +2819,15 @@ namespace keisan {
                     n,
                     std::span<const VecT>(r.data(), n) + beta * (std::span<const VecT>(p.data(), n) - omega * std::span<const VecT>(v.data(), n))
                 );
+                if (!detail::all_finite(std::span<const VecT>(p.data(), n))) {
+                    return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                }
 
                 if constexpr (HasPrecond) {
                     apply_precond(std::span<const VecT>(p.data(), n), z_pre);
+                    if (!detail::all_finite(std::span<const VecT>(z_pre.data(), n))) {
+                        return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
+                    }
                     spmv(A, z_pre, v);
                 } else {
                     spmv(A, p, v);
@@ -2424,21 +2857,33 @@ namespace keisan {
                     : std::span<const VecT>(p.data(), n);
                 // Stage half-step candidate in r (r is unused after s = r - alpha * v; keep v = A*p_dir intact for next iter)
                 assign_into(r.data(), n, std::span<const VecT>(x.data(), n) + alpha * p_dir);
-                if (!std::isfinite(norm_l2(r))) {
-                    return KrylovResult<RealT>{false, iter, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
+                if (!detail::all_finite(std::span<const VecT>(r.data(), n))) {
+                    r_norm = s_norm;
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
 
                 if (s_norm <= tol_abs) {
                     assign_into(x.data(), n, std::span<const VecT>(r.data(), n));
-                    r_norm = s_norm;
+                    KrylovResult<RealT> verified{};
+                    const bool done = verify_true_residual_and_restart(iter, verified);
+                    if (done && verified.status == KrylovStatus::non_finite) {
+                        return verified;
+                    }
                     if constexpr (HasObserver) {
                         observer(iter, r_norm);
                     }
-                    return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
+                    if (done) {
+                        return verified;
+                    }
+                    continue;
                 }
 
                 if constexpr (HasPrecond) {
                     apply_precond(std::span<const VecT>(s.data(), n), z_pre);
+                    if (!detail::all_finite(std::span<const VecT>(z_pre.data(), n))) {
+                        r_norm = s_norm;
+                        return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                    }
                     spmv(A, z_pre, t);
                 } else {
                     spmv(A, s, t);
@@ -2481,16 +2926,27 @@ namespace keisan {
                     return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
                 assign_into(s.data(), n, std::span<const VecT>(r.data(), n) + omega * s_dir);
-                if (!std::isfinite(norm_l2(s))) {
-                    return KrylovResult<RealT>{false, iter, std::numeric_limits<RealT>::quiet_NaN(), false, KrylovStatus::non_finite};
+                if (!detail::all_finite(std::span<const VecT>(s.data(), n))) {
+                    return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
                 assign_into(x.data(), n, std::span<const VecT>(s.data(), n));
+                if (r_norm <= tol_abs) {
+                    KrylovResult<RealT> verified{};
+                    const bool done = verify_true_residual_and_restart(iter, verified);
+                    if (done && verified.status == KrylovStatus::non_finite) {
+                        return verified;
+                    }
+                    if constexpr (HasObserver) {
+                        observer(iter, r_norm);
+                    }
+                    if (done) {
+                        return verified;
+                    }
+                    continue;
+                }
                 assign_into(r.data(), n, std::span<const VecT>(t.data(), n));
                 if constexpr (HasObserver) {
                     observer(iter, r_norm);
-                }
-                if (r_norm <= tol_abs) {
-                    return KrylovResult<RealT>{true, iter, r_norm, false, KrylovStatus::converged};
                 }
 
                 if (stagnation.update(r_norm)) {

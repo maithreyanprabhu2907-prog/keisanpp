@@ -2,7 +2,7 @@
 
 # `views.hpp` — Non-Owning 2D/3D Views & `std::mdspan`
 
-[`include/keisan/views.hpp`](../include/keisan/views.hpp) provides zero-allocation, non-owning 2D and 3D views with compile-time static-extent propagation and optional C++23 `std::mdspan` interoperability.
+[`include/keisan/views.hpp`](../include/keisan/views.hpp) provides non-owning 2D and 3D views with compile-time static-extent propagation and optional C++23 `std::mdspan` interoperability. Creating a view never allocates; view operations with preallocated outputs and no partial aliasing never allocate.
 
 ---
 
@@ -21,7 +21,7 @@ Both views implicitly convert from mutable `T` to `const T` and from static exte
 
 - **`matvec(matrix, input_vec, output_vec [, scratch | arena])`**
 - **`matvec_transposed(matrix, input_vec, output_vec [, scratch | arena])`**
-  - Contiguous and strided `MatrixView` inputs share one kernel path and handle aliased `input_vec` / `output_vec` safely via `with_overlap_scratch` (stack fast path up to 128 elements, or caller-provided `scratch` / `WorkspaceArena`).
+  - Contiguous and strided `MatrixView` inputs share one kernel path and handle aliased `input_vec` / `output_vec` safely via `with_overlap_scratch`. Partial overlap uses a stack buffer up to 1024 elements on host (128 on SYCL device); larger counts require caller-provided `scratch` (at least count elements) or `WorkspaceArena`, otherwise the host path falls back to a temporary `std::vector<T>(count)` or throws `std::bad_alloc` under `KEISAN_STRICT_ZERO_MALLOC` (device asserts).
   - Static-extent `MatrixView` dispatches to tail-free unrolled kernels.
 - **`contract_axis<AxisDir, OutDim, InDim>(op_matrix, in_tensor, out_tensor [, scratch | arena])`**
 - **`contract_axis_batched<AxisDir, OutDim, InDim>(op_matrix, in_tensors, out_tensors [, scratch | arena])`**
