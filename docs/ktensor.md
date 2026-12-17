@@ -1,4 +1,10 @@
 
+## Validation and Preconditions
+
+`SoaBatchView(T*, batch_size)` and `SoaBatchView(T*, batch_size, component_stride)` are `noexcept` precondition-only constructors: `data` must be non-null when `batch_size > 0 && Components > 0`, and `component_stride >= batch_size` when `batch_size > 0`. `operator[]` requires `comp < Components`. These are debug-only `assert`s that disappear under `NDEBUG`; violating them is undefined behavior in every configuration.
+
+`SoaBatchView(std::span<T>)` is checked: when `KEISAN_NO_CHECKS` is not defined it throws `std::invalid_argument` on a too-small span and `std::length_error` on overflow, regardless of `NDEBUG`.
+
 ---
 
 ## Pointer-Free Batched SoA (`SoaBatchView` & `SoaLuWorkspace`)

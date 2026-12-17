@@ -22,13 +22,17 @@ else
   status_seahorn="Uncovered"
 fi
 
-# 2. Lean 4 (lake build)
+# 2. Lean 4 (lake build + deterministic source scan for unfinished/axiomatic proofs)
 if command -v lake >/dev/null 2>&1; then
   if (cd "${ROOT_DIR}/verification/lean" && lake build) > "${REPORT_DIR}/lean_build.log" 2>&1; then
-    if grep -q "sorry" "${REPORT_DIR}/lean_build.log"; then
-      status_lean="Uncovered"
-    else
+    lean_scan_status=0
+    grep -RInE '(^|[^[:alnum:]_])(sorry|admit)([^[:alnum:]_]|$)|^[[:space:]]*axiom([[:space:]]|$)' \
+      "${ROOT_DIR}/verification/lean/KeisanProofs" --include='*.lean' \
+      > "${REPORT_DIR}/lean_proof_scan.log" 2>&1 || lean_scan_status=$?
+    if [[ "${lean_scan_status}" -eq 1 ]]; then
       status_lean="Proved"
+    else
+      status_lean="Uncovered"
     fi
   fi
 fi

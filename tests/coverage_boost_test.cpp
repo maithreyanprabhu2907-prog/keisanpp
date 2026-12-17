@@ -20,6 +20,7 @@ inline void require(bool cond, const char* msg) {
     }
 }
 
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
 template<typename Fn>
 void expect_throws(Fn&& fn) {
     bool threw = false;
@@ -30,6 +31,7 @@ void expect_throws(Fn&& fn) {
     }
     require(threw, "expected std::exception");
 }
+#endif
 
 void test_kmem_branches() {
     using namespace keisan;
@@ -54,6 +56,7 @@ void test_kmem_branches() {
     require(plan_arena_allocate(0, 1024, max_sz / sizeof(double) + 1, sizeof(double)).status == ArenaAllocStatus::overflow, "count overflow");
     require(plan_arena_allocate(0, 1024, 0, sizeof(double)).status == ArenaAllocStatus::ok, "count 0");
 
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     // aligned_allocator overflow
     aligned_allocator<double, 64> alloc;
     expect_throws([&]() {
@@ -64,6 +67,7 @@ void test_kmem_branches() {
     WorkspaceArena a0(0);
     expect_throws([&]() { (void)a0.allocate<double>(1); });
     expect_throws([&]() { (void)a0.allocate<double>(max_sz / sizeof(double) + 1); });
+#endif
 }
 
 void test_views_branches() {
@@ -96,14 +100,22 @@ void test_views_branches() {
 
     // MatrixView & TensorView3D wrapper exception paths
     std::vector<double> mdata(12, 1.0);
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     expect_throws([&]() { MatrixView<double> m(std::span<double>(mdata), 4, 4); });
+#endif
     MatrixView<double> mat(std::span<double>(mdata), 3, 4);
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     expect_throws([&]() { (void)mat.subview(2, 0, 2, 2); });
+#endif
 
     std::vector<double> tdata(64, 1.0);
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     expect_throws([&]() { TensorView3D<double> t(std::span<double>(tdata), 5, 5, 5); });
+#endif
     TensorView3D<double> ten(std::span<double>(tdata), 4, 4, 4);
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     expect_throws([&]() { (void)ten.subview(3, 0, 0, 2, 2, 2); });
+#endif
 
     // Non-contiguous subview contract_axis along Axis::X + aliased non-contiguous writeback
     auto sub_in = ten.subview(0, 0, 0, 2, 2, 2); // non-contiguous because stride_y=4 > nx=2
@@ -119,6 +131,7 @@ void test_sparse_branches() {
     using namespace keisan;
     using namespace keisan::detail;
 
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
     expect_throws([&]() { (void)checked_add_size(max_sz, 1, "overflow"); });
     expect_throws([&]() { (void)checked_mul_size(max_sz, 2, "overflow"); });
@@ -132,6 +145,7 @@ void test_sparse_branches() {
     expect_throws([&]() { validate_csr_col_idx<int>(2, 2, nullptr); });
     int bad_col[2] = {0, 2};
     expect_throws([&]() { validate_csr_col_idx<int>(2, 2, bad_col); });
+#endif
 
     // Batched SoA LU: singular lane must leave sentinel output untouched
     constexpr std::size_t N = 2;

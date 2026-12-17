@@ -1,4 +1,7 @@
 schema_version: 1
+# NOTE: Lean 4 entries in this manifest are model-level proofs over definitions in
+# verification/lean/KeisanProofs/; they do not establish C++ source-to-model refinement.
+# See docs/Verification.md#lean-model-scope for scope and implementation evidence.
 release_baseline:
   os: "archlinux (pinned digest per release)"
   clang: "23.1.4 (libstdc++ / libc++ + libomp)"

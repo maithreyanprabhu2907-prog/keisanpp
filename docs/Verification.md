@@ -181,9 +181,17 @@ bash verification/scripts/test_proof_mutants.sh   # negative/mutation sanity che
 ```
 
 - **SeaHorn (LLVM IR, Podman/Docker, pinned `@sha256:c5c595f8...`):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`, `Proved`).
-- **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 theorems, zero `sorry` (`Proved`).
+- **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 model-level theorems, zero `sorry`/`admit`/`axiom` declarations in source (`Proved` for the stated Lean models — see [Lean Model Scope](#lean-model-scope)).
 - **Alive2 (`verification/alive2/`):** `ksimd_equiv.cpp` (9/9 `<4 x double>` and `<8 x float>` ops) and `soa_chunk_equiv.cpp` (2/2 SoA singular-lane preservation & `first_true_lane` min-failed-index) (`Equivalence-Checked`).
 - **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
 - **CTest Macro Matrix & Fuzz Replay:** `Tested`.
 
 Machine-readable gate summary: [`verification/reports/assurance-report.json`](../verification/reports/assurance-report.json).
+
+### Lean Model Scope
+
+The Lean 4 theorems in `verification/lean/KeisanProofs/` prove properties of Lean definitions that mirror selected C++ invariants (overflow/CSR predicates, reduction-tree structure, SIMD lane indices, and solver/preconditioner status models). They do **not** prove that the C++20 headers refine those definitions.
+
+In particular, `SolverStates.lean` proves statements about small Lean models (`ilu0AnalyzeState`, `blockJacobiOut`, `krylovContract`) by `rfl` — for example `ilu0_failed_reanalysis_never_stale`, `block_jacobi_singular_is_identity`, and `krylov_converged_implies_finite_and_tol`. These establish consistency of the model, not correctness of `include/keisan/sparse.hpp`.
+
+Implementation evidence for the C++ headers comes from the SeaHorn IR suites, Alive2 IR equivalence checks, FPTaylor/MPFR round-off bounds, Eigen/MPFR differential tests, sanitizers, fuzz replay, and the macro matrix. Do not cite Lean model theorems alone as proof that a C++ implementation satisfies a property.

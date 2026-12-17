@@ -2668,7 +2668,7 @@ void test_issue_41_and_45_regressions() {
         TEST_ASSERT(sz_col.size() == 1 && approx_eq(sz_col[0], 8.0));
     }
 
-#if !defined(NDEBUG) && defined(__unix__)
+#if !defined(NDEBUG) && !defined(KEISAN_NO_CHECKS) && defined(__unix__)
     // Issue #45: TensorView3D must reject overlapping stride_z < nx when ny == 1, nz > 1
     {
         auto expect_abort = [](auto&& fn) {
@@ -5113,6 +5113,374 @@ void test_preconditioner_status_and_staging() {
     }
 }
 
+void test_no_checks_debug_does_not_assert() {
+#if defined(KEISAN_NO_CHECKS) && !defined(NDEBUG)
+    using namespace keisan;
+
+    // With KEISAN_NO_CHECKS defined, constructor validation is disabled in every
+    // build type. Before this fix, unconditional asserts aborted in Debug here.
+    MatrixView<double, 2, 2> m(static_cast<double*>(nullptr));
+    TEST_ASSERT(m.rows() == 2 && m.cols() == 2);
+
+    TensorView3D<double, 2, 2, 2> t(static_cast<double*>(nullptr));
+    TEST_ASSERT(t.nx() == 2 && t.ny() == 2 && t.nz() == 2);
+#endif
+}
+
+void test_krylov_overload_conformance() {
+    using namespace keisan;
+
+    constexpr std::size_t n = 4;
+    CsrMatrix<double> A(
+        n, n,
+        {0, 2, 5, 8, 10},
+        {0, 1, 0, 1, 2, 1, 2, 3, 2, 3},
+        {4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+    );
+    const auto A_const_view = static_cast<const CsrMatrix<double>&>(A).view();
+    const std::array<double, n> b_data{1.0, 2.0, 3.0, 4.0};
+    const std::span<const double> b_span(b_data);
+    constexpr double rtol = 1e-10;
+    constexpr std::size_t max_iters = 200;
+    constexpr std::size_t restart = 2;
+
+    JacobiPreconditioner<double> jac(A);
+    auto observer = [](std::size_t, double) {};
+
+    auto call = [](const char* label, auto&& fn) {
+        ZeroMallocGuard guard(label);
+        return fn();
+    };
+
+    auto check_match = [](const KrylovResult<double>& ref,
+                          const std::array<double, n>& ref_x,
+                          const KrylovResult<double>& got,
+                          const std::array<double, n>& got_x) {
+        TEST_ASSERT(got.status == ref.status);
+        TEST_ASSERT(got.iterations == ref.iterations);
+        TEST_ASSERT(std::abs(got.residual_norm - ref.residual_norm) <=
+                    1e-9 * (std::max)(1.0, std::abs(ref.residual_norm)));
+        for (std::size_t i = 0; i < n; ++i) {
+            TEST_ASSERT(std::abs(got_x[i] - ref_x[i]) <=
+                        1e-8 * (std::max)(1.0, std::abs(ref_x[i])));
+        }
+    };
+
+    auto run_group = [&](std::size_t req_scratch,
+                         const std::array<const char*, 8>& labels,
+                         auto&& invoke_one) {
+        std::vector<double> scratch_buf(req_scratch, 0.0);
+        const std::span<double> scratch_span(scratch_buf);
+        WorkspaceArena arena((req_scratch + 16) * sizeof(double));
+
+        KrylovResult<double> ref{};
+        std::array<double, n> ref_x{};
+
+        for (std::size_t idx = 0; idx < 8; ++idx) {
+            const bool use_view = (idx % 2) == 1;
+            const bool use_arena = ((idx / 2) % 2) == 1;
+            const bool use_obs = (idx / 4) == 1;
+
+            std::array<double, n> x_arr{};
+            const std::span<double> x_span(x_arr);
+            if (use_arena) arena.reset();
+
+            auto run_mat = [&](const auto& mat) {
+                return call(labels[idx], [&] {
+                    if (!use_arena && !use_obs) return invoke_one(mat, x_span, scratch_span);
+                    if (use_arena && !use_obs)  return invoke_one(mat, x_span, arena);
+                    if (!use_arena && use_obs)  return invoke_one(mat, x_span, scratch_span, observer);
+                    return invoke_one(mat, x_span, arena, observer);
+                });
+            };
+            const KrylovResult<double> res = use_view ? run_mat(A_const_view) : run_mat(A);
+
+            if (idx == 0) {
+                TEST_ASSERT(res.status == KrylovStatus::converged);
+                ref = res;
+                ref_x = x_arr;
+            } else {
+                check_match(ref, ref_x, res, x_arr);
+            }
+        }
+    };
+
+    // 1. cg_solve (8 unpreconditioned + 8 Jacobi-preconditioned)
+    run_group(
+        cg_scratch_size(n),
+        {"cg_mat_scratch_unpre", "cg_view_scratch_unpre",
+         "cg_mat_arena_unpre", "cg_view_arena_unpre",
+         "cg_mat_scratch_obs_unpre", "cg_view_scratch_obs_unpre",
+         "cg_mat_arena_obs_unpre", "cg_view_arena_obs_unpre"},
+        [&](const auto& mat, std::span<double> x_sp, auto&& ws, auto&&... obs) {
+            return cg_solve(mat, b_span, x_sp, ws, obs..., rtol, max_iters, 0.0);
+        });
+
+    run_group(
+        cg_preconditioned_scratch_size(n),
+        {"cg_mat_scratch_jac", "cg_view_scratch_jac",
+         "cg_mat_arena_jac", "cg_view_arena_jac",
+         "cg_mat_scratch_obs_jac", "cg_view_scratch_obs_jac",
+         "cg_mat_arena_obs_jac", "cg_view_arena_obs_jac"},
+        [&](const auto& mat, std::span<double> x_sp, auto&& ws, auto&&... obs) {
+            return cg_solve(mat, b_span, x_sp, ws, jac, obs..., rtol, max_iters, 0.0);
+        });
+
+    // 2. gmres_solve (8 unpreconditioned + 8 Jacobi-preconditioned)
+    run_group(
+        gmres_scratch_size(n, restart),
+        {"gmres_mat_scratch_unpre", "gmres_view_scratch_unpre",
+         "gmres_mat_arena_unpre", "gmres_view_arena_unpre",
+         "gmres_mat_scratch_obs_unpre", "gmres_view_scratch_obs_unpre",
+         "gmres_mat_arena_obs_unpre", "gmres_view_arena_obs_unpre"},
+        [&](const auto& mat, std::span<double> x_sp, auto&& ws, auto&&... obs) {
+            return gmres_solve(mat, b_span, x_sp, ws, obs..., restart, rtol, max_iters, 0.0);
+        });
+
+    run_group(
+        gmres_preconditioned_scratch_size(n, restart),
+        {"gmres_mat_scratch_jac", "gmres_view_scratch_jac",
+         "gmres_mat_arena_jac", "gmres_view_arena_jac",
+         "gmres_mat_scratch_obs_jac", "gmres_view_scratch_obs_jac",
+         "gmres_mat_arena_obs_jac", "gmres_view_arena_obs_jac"},
+        [&](const auto& mat, std::span<double> x_sp, auto&& ws, auto&&... obs) {
+            return gmres_solve(mat, b_span, x_sp, ws, jac, obs..., restart, rtol, max_iters, 0.0);
+        });
+
+    // 3. bicgstab_solve (8 unpreconditioned + 8 Jacobi-preconditioned)
+    run_group(
+        bicgstab_scratch_size(n),
+        {"bicgstab_mat_scratch_unpre", "bicgstab_view_scratch_unpre",
+         "bicgstab_mat_arena_unpre", "bicgstab_view_arena_unpre",
+         "bicgstab_mat_scratch_obs_unpre", "bicgstab_view_scratch_obs_unpre",
+         "bicgstab_mat_arena_obs_unpre", "bicgstab_view_arena_obs_unpre"},
+        [&](const auto& mat, std::span<double> x_sp, auto&& ws, auto&&... obs) {
+            return bicgstab_solve(mat, b_span, x_sp, ws, obs..., rtol, max_iters, 0.0);
+        });
+
+    run_group(
+        bicgstab_preconditioned_scratch_size(n),
+        {"bicgstab_mat_scratch_jac", "bicgstab_view_scratch_jac",
+         "bicgstab_mat_arena_jac", "bicgstab_view_arena_jac",
+         "bicgstab_mat_scratch_obs_jac", "bicgstab_view_scratch_obs_jac",
+         "bicgstab_mat_arena_obs_jac", "bicgstab_view_arena_obs_jac"},
+        [&](const auto& mat, std::span<double> x_sp, auto&& ws, auto&&... obs) {
+            return bicgstab_solve(mat, b_span, x_sp, ws, jac, obs..., rtol, max_iters, 0.0);
+        });
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    {
+        auto expect_invalid_argument = [](auto&& fn) {
+            bool threw = false;
+            try {
+                (void)fn();
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            TEST_ASSERT(threw);
+        };
+
+        auto check_aliases_for_solver = [&](std::size_t required, auto&& call_with_spans) {
+            auto run_for_mat = [&](const auto& mat) {
+                // 1. b aliases x
+                {
+                    std::vector<double> bx{1.0, 2.0, 3.0, 4.0};
+                    std::vector<double> scratch(required, 0.0);
+                    expect_invalid_argument([&] {
+                        return call_with_spans(mat, std::span<const double>(bx),
+                                               std::span<double>(bx), std::span<double>(scratch));
+                    });
+                }
+                // 2. scratch aliases x
+                {
+                    std::vector<double> buf((std::max)(required, n), 0.0);
+                    std::vector<double> b_vec{1.0, 2.0, 3.0, 4.0};
+                    expect_invalid_argument([&] {
+                        return call_with_spans(mat, std::span<const double>(b_vec),
+                                               std::span<double>(buf.data(), n),
+                                               std::span<double>(buf.data(), required));
+                    });
+                }
+                // 3. scratch aliases b
+                {
+                    std::vector<double> buf((std::max)(required, n), 0.0);
+                    std::copy(b_data.begin(), b_data.end(), buf.begin());
+                    std::vector<double> x_vec(n, 0.0);
+                    expect_invalid_argument([&] {
+                        return call_with_spans(mat, std::span<const double>(buf.data(), n),
+                                               std::span<double>(x_vec),
+                                               std::span<double>(buf.data(), required));
+                    });
+                }
+            };
+            run_for_mat(A);
+            run_for_mat(A_const_view);
+        };
+
+        check_aliases_for_solver(cg_scratch_size(n),
+            [&](const auto& mat, std::span<const double> b, std::span<double> x, std::span<double> sc) {
+                return cg_solve(mat, b, x, sc, rtol, max_iters, 0.0);
+            });
+        check_aliases_for_solver(gmres_scratch_size(n, restart),
+            [&](const auto& mat, std::span<const double> b, std::span<double> x, std::span<double> sc) {
+                return gmres_solve(mat, b, x, sc, restart, rtol, max_iters, 0.0);
+            });
+        check_aliases_for_solver(bicgstab_scratch_size(n),
+            [&](const auto& mat, std::span<const double> b, std::span<double> x, std::span<double> sc) {
+                return bicgstab_solve(mat, b, x, sc, rtol, max_iters, 0.0);
+            });
+    }
+#endif
+}
+
+void test_ilu0_state_transitions() {
+    using namespace keisan;
+
+    CsrMatrix<double, int> A1(
+        3, 3,
+        {0, 2, 4, 6},
+        {0, 1, 1, 2, 0, 2},
+        {4.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+    );
+    CsrMatrix<double, int> A2(
+        3, 3,
+        {0, 2, 4, 6},
+        {0, 2, 0, 1, 1, 2},
+        {4.0, -1.0, -1.0, 4.0, -1.0, 4.0}
+    );
+
+    auto assert_invariants = [](const Ilu0Preconditioner<double, int>& p) {
+        if (p.is_factorized()) {
+            TEST_ASSERT(p.is_analyzed());
+            TEST_ASSERT(p.status() != PreconditionerStatus::uninitialized);
+        } else {
+            TEST_ASSERT(p.status() == PreconditionerStatus::uninitialized);
+        }
+    };
+
+    // 1. Default-constructed
+    Ilu0Preconditioner<double, int> p;
+    TEST_ASSERT(!p.is_analyzed());
+    TEST_ASSERT(!p.is_factorized());
+    TEST_ASSERT(p.status() == PreconditionerStatus::uninitialized);
+    assert_invariants(p);
+
+    // 2. After analyze(A1)
+    p.analyze(A1);
+    TEST_ASSERT(p.is_analyzed());
+    TEST_ASSERT(!p.is_factorized());
+    TEST_ASSERT(p.status() == PreconditionerStatus::uninitialized);
+    assert_invariants(p);
+
+    // 3. After factorize(A1) + numerical apply
+    p.factorize(A1);
+    TEST_ASSERT(p.is_analyzed());
+    TEST_ASSERT(p.is_factorized());
+    TEST_ASSERT(p.status() == PreconditionerStatus::ok);
+    assert_invariants(p);
+    {
+        std::array<double, 3> in{1.0, 2.0, 3.0};
+        std::array<double, 3> out{};
+        {
+            ZeroMallocGuard guard("ilu0_transitions_apply");
+            p.apply(std::span<const double>(in), std::span<double>(out));
+        }
+        for (double v : out) {
+            TEST_ASSERT(std::isfinite(v));
+        }
+    }
+
+    // 4. Empty-matrix path
+    {
+        CsrMatrix<double, int> E(0, 0, {0}, {}, {});
+        Ilu0Preconditioner<double, int> pe;
+        pe.analyze(E);
+        TEST_ASSERT(pe.is_analyzed() && !pe.is_factorized());
+        TEST_ASSERT(pe.status() == PreconditionerStatus::uninitialized);
+        assert_invariants(pe);
+
+        pe.factorize(E);
+        TEST_ASSERT(pe.is_analyzed() && pe.is_factorized());
+        TEST_ASSERT(pe.status() == PreconditionerStatus::ok);
+        assert_invariants(pe);
+    }
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    auto expect_throw = [](auto tag, auto&& fn) {
+        using Ex = typename decltype(tag)::type;
+        bool threw = false;
+        try {
+            fn();
+        } catch (const Ex&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    };
+
+    // 5. Factorize before analyze
+    {
+        Ilu0Preconditioner<double, int> q;
+        expect_throw(std::type_identity<std::logic_error>{}, [&] { q.factorize(A1); });
+        TEST_ASSERT(!q.is_analyzed() && !q.is_factorized());
+        TEST_ASSERT(q.status() == PreconditionerStatus::uninitialized);
+        assert_invariants(q);
+    }
+
+    // 6. Apply before factorize
+    {
+        Ilu0Preconditioner<double, int> q;
+        q.analyze(A1);
+        std::array<double, 3> in{1.0, 2.0, 3.0};
+        std::array<double, 3> out{};
+        expect_throw(std::type_identity<std::logic_error>{}, [&] {
+            q.apply(std::span<const double>(in), std::span<double>(out));
+        });
+        TEST_ASSERT(q.is_analyzed() && !q.is_factorized());
+        TEST_ASSERT(q.status() == PreconditionerStatus::uninitialized);
+        assert_invariants(q);
+    }
+
+    // 7 & 8. Failed factorize (pattern mismatch) leaves analyzed & !factorized, then recovery succeeds
+    {
+        Ilu0Preconditioner<double, int> q;
+        q.analyze(A1);
+        q.factorize(A1);
+
+        expect_throw(std::type_identity<std::invalid_argument>{}, [&] { q.factorize(A2); });
+        TEST_ASSERT(q.is_analyzed() && !q.is_factorized());
+        TEST_ASSERT(q.status() == PreconditionerStatus::uninitialized);
+        assert_invariants(q);
+
+        std::array<double, 3> in{1.0, 2.0, 3.0};
+        std::array<double, 3> out{};
+        expect_throw(std::type_identity<std::logic_error>{}, [&] {
+            q.apply(std::span<const double>(in), std::span<double>(out));
+        });
+
+        // 8. Recovery
+        q.factorize(A1);
+        TEST_ASSERT(q.is_analyzed() && q.is_factorized());
+        TEST_ASSERT(q.status() == PreconditionerStatus::ok);
+        assert_invariants(q);
+    }
+
+    // 9. Failed analyze resets to uninitialized, then subsequent analyze succeeds
+    {
+        Ilu0Preconditioner<double, int> q;
+        CsrMatrix<double, int> rect(2, 3, {0, 1, 2}, {0, 1}, {1.0, 1.0});
+        expect_throw(std::type_identity<std::invalid_argument>{}, [&] { q.analyze(rect); });
+        TEST_ASSERT(!q.is_analyzed() && !q.is_factorized());
+        TEST_ASSERT(q.status() == PreconditionerStatus::uninitialized);
+        assert_invariants(q);
+
+        q.analyze(A1);
+        TEST_ASSERT(q.is_analyzed() && !q.is_factorized());
+        TEST_ASSERT(q.status() == PreconditionerStatus::uninitialized);
+        assert_invariants(q);
+    }
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -5166,7 +5534,10 @@ int main() {
     test_issue_55_regressions();
     test_issue_56_overlap_distinct_allocations();
     test_issue_54_kmem_regressions();
+    test_krylov_overload_conformance();
+    test_ilu0_state_transitions();
     test_issue_59_alias_assertions();
+    test_no_checks_debug_does_not_assert();
 
     std::cout << "ALL EDGE CASE, CONSTEXPR, AND DETERMINISM TESTS PASSED!\n";
     return 0;

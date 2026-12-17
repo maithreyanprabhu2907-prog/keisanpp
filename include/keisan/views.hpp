@@ -247,8 +247,6 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView null data pointer for non-empty dimensions");
             }
 #endif
-            assert((Rows == 0 || Cols == 0 || data != nullptr) &&
-                   "keisan: MatrixView null data pointer for non-empty dimensions");
         }
 
         template<std::size_t N>
@@ -283,12 +281,6 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView dimensions overflow");
             }
 #endif
-            assert((rows == 0 || cols == 0 || data != nullptr) &&
-                   "keisan: MatrixView null data pointer for non-empty dimensions");
-            assert((Rows == std::dynamic_extent || rows == Rows) &&
-                   "keisan: MatrixView dynamic rows must match static Rows");
-            assert((Cols == std::dynamic_extent || cols == Cols) &&
-                   "keisan: MatrixView dynamic cols must match static Cols");
         }
 
         constexpr MatrixView(T* data, std::size_t rows, std::size_t cols, std::size_t row_stride)
@@ -314,23 +306,11 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: MatrixView row_stride must be >= cols");
             }
 #endif
-            assert((rows == 0 || cols == 0 || data != nullptr) &&
-                   "keisan: MatrixView null data pointer for non-empty dimensions");
-            assert((rows <= 1 || row_stride_ >= cols) &&
-                   "keisan: MatrixView row_stride must be >= cols");
-            assert((Rows == std::dynamic_extent || rows == Rows) &&
-                   "keisan: MatrixView dynamic rows must match static Rows");
-            assert((Cols == std::dynamic_extent || cols == Cols) &&
-                   "keisan: MatrixView dynamic cols must match static Cols");
         }
 
         template<std::size_t N = std::dynamic_extent>
         constexpr MatrixView(std::span<T, N> buffer, std::size_t rows, std::size_t cols)
             : data_(buffer.data()), rows_(rows), cols_(cols), row_stride_(cols) {
-            assert((Rows == std::dynamic_extent || rows == Rows) &&
-                   "keisan: MatrixView dynamic rows must match static Rows");
-            assert((Cols == std::dynamic_extent || cols == Cols) &&
-                   "keisan: MatrixView dynamic cols must match static Cols");
 #if !defined(KEISAN_NO_CHECKS)
             if ((Rows != std::dynamic_extent && rows != Rows) ||
                 (Cols != std::dynamic_extent && cols != Cols)) {
@@ -369,12 +349,6 @@ namespace keisan {
               rows_(m.extent(0)),
               cols_(m.extent(1)),
               row_stride_(detail::normalize_unit_stride(m.extent(0), m.stride(0), m.extent(1))) {
-            assert((Rows == std::dynamic_extent || rows_ == Rows) &&
-                   "keisan: MatrixView mdspan rows must match static Rows");
-            assert((Cols == std::dynamic_extent || cols_ == Cols) &&
-                   "keisan: MatrixView mdspan cols must match static Cols");
-            assert((rows_ == 0 || cols_ == 0 || data_ != nullptr) &&
-                   "keisan: MatrixView mdspan null data pointer for non-empty dimensions");
 #if !defined(KEISAN_NO_CHECKS)
             if ((Rows != std::dynamic_extent && rows_ != Rows) ||
                 (Cols != std::dynamic_extent && cols_ != Cols)) {
@@ -552,8 +526,6 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorView3D null data pointer for non-empty dimensions");
             }
 #endif
-            assert((Nx == 0 || Ny == 0 || Nz == 0 || data != nullptr) &&
-                   "keisan: TensorView3D null data pointer for non-empty dimensions");
         }
 
         template<std::size_t N>
@@ -592,14 +564,6 @@ namespace keisan {
                 KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorView3D dimensions overflow");
             }
 #endif
-            assert((nx == 0 || ny == 0 || nz == 0 || data != nullptr) &&
-                   "keisan: TensorView3D null data pointer for non-empty dimensions");
-            assert((Nx == std::dynamic_extent || nx == Nx) &&
-                   "keisan: TensorView3D dynamic nx must match static Nx");
-            assert((Ny == std::dynamic_extent || ny == Ny) &&
-                   "keisan: TensorView3D dynamic ny must match static Ny");
-            assert((Nz == std::dynamic_extent || nz == Nz) &&
-                   "keisan: TensorView3D dynamic nz must match static Nz");
         }
 
         constexpr TensorView3D(
@@ -643,29 +607,11 @@ namespace keisan {
                     "keisan: TensorView3D strides must satisfy stride_y >= nx and stride_z >= max(nx, ny * stride_y)");
             }
 #endif
-            assert((nx == 0 || ny == 0 || nz == 0 || data != nullptr) &&
-                   "keisan: TensorView3D null data pointer for non-empty dimensions");
-            assert((ny <= 1 || stride_y_ >= nx) &&
-                   "keisan: TensorView3D stride_y must be >= nx");
-            assert((nz <= 1 || stride_z_ >= detail::tensor3d_min_stride_z(nx, ny, stride_y_)) &&
-                   "keisan: TensorView3D stride_z must be >= max(nx, ny * stride_y)");
-            assert((Nx == std::dynamic_extent || nx == Nx) &&
-                   "keisan: TensorView3D dynamic nx must match static Nx");
-            assert((Ny == std::dynamic_extent || ny == Ny) &&
-                   "keisan: TensorView3D dynamic ny must match static Ny");
-            assert((Nz == std::dynamic_extent || nz == Nz) &&
-                   "keisan: TensorView3D dynamic nz must match static Nz");
         }
 
         template<std::size_t N = std::dynamic_extent>
         constexpr TensorView3D(std::span<T, N> buffer, std::size_t nx, std::size_t ny, std::size_t nz)
             : data_(buffer.data()), nx_(nx), ny_(ny), nz_(nz), stride_y_(nx), stride_z_(nx * ny) {
-            assert((Nx == std::dynamic_extent || nx == Nx) &&
-                   "keisan: TensorView3D dynamic nx must match static Nx");
-            assert((Ny == std::dynamic_extent || ny == Ny) &&
-                   "keisan: TensorView3D dynamic ny must match static Ny");
-            assert((Nz == std::dynamic_extent || nz == Nz) &&
-                   "keisan: TensorView3D dynamic nz must match static Nz");
 #if !defined(KEISAN_NO_CHECKS)
             if ((Nx != std::dynamic_extent && nx != Nx) ||
                 (Ny != std::dynamic_extent && ny != Ny) ||
@@ -721,14 +667,6 @@ namespace keisan {
                   m.extent(0),
                   m.stride(0),
                   detail::tensor3d_min_stride_z(m.extent(2), m.extent(1), stride_y_))) {
-            assert((Nz == std::dynamic_extent || nz_ == Nz) &&
-                   "keisan: TensorView3D mdspan nz must match static Nz");
-            assert((Ny == std::dynamic_extent || ny_ == Ny) &&
-                   "keisan: TensorView3D mdspan ny must match static Ny");
-            assert((Nx == std::dynamic_extent || nx_ == Nx) &&
-                   "keisan: TensorView3D mdspan nx must match static Nx");
-            assert((nx_ == 0 || ny_ == 0 || nz_ == 0 || data_ != nullptr) &&
-                   "keisan: TensorView3D mdspan null data pointer for non-empty dimensions");
 #if !defined(KEISAN_NO_CHECKS)
             if ((Nz != std::dynamic_extent && nz_ != Nz) ||
                 (Ny != std::dynamic_extent && ny_ != Ny) ||

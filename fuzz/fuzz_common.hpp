@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstdio>
+#include <cstdlib>
+
 #if __has_include(<fuzzer/FuzzedDataProvider.h>)
 #include <fuzzer/FuzzedDataProvider.h>
 #else
@@ -110,3 +113,9 @@ private:
 };
 
 #endif
+
+[[noreturn]] inline void fuzz_fail(const char* what) {
+    std::fprintf(stderr, "fuzz invariant failure: %s\n", what);
+    std::fflush(stderr);
+    std::abort();
+}

@@ -42,6 +42,22 @@ jobs:
             cxx_flags: "-mavx2 -mfma"
             run_examples: true
             run_bench: true
+          - name: "GCC stable (Ubuntu) C++20 Release (AVX2+FMA)"
+            container: null
+            cxx: g++
+            cxx_std: "20"
+            build_type: Release
+            cxx_flags: "-mavx2 -mfma"
+            run_examples: true
+            run_bench: true
+          - name: "Clang stable (Ubuntu) C++20 Release (AVX2+FMA)"
+            container: null
+            cxx: clang++
+            cxx_std: "20"
+            build_type: Release
+            cxx_flags: "-mavx2 -mfma"
+            run_examples: true
+            run_bench: true
           - name: "Clang C++20 Debug (TSan)"
             container: null
             cxx: clang++
@@ -63,7 +79,7 @@ jobs:
         if: matrix.container == null
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libomp-dev ninja-build
+          sudo apt-get install -y clang g++ libomp-dev ninja-build
 
       - name: Configure, Build, and Test
         env:
@@ -92,6 +108,34 @@ jobs:
             done
             ./build/regression_bench --quick
           fi
+
+  package-consumer:
+    name: "Package — Installed find_package Consumer"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ ninja-build
+      - name: Install and Consume Installed Package
+        run: |
+          cmake -B build-install -S . -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DKEISAN_BUILD_TESTS=OFF \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-install
+          cmake --install build-install
+          cmake -B build-consumer -S tests/package_consumer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --build build-consumer
+          ./build-consumer/keisan_package_consumer
 
   macro-matrix:
     name: "Macro Matrix — ${{ matrix.name }}"
@@ -140,7 +184,7 @@ jobs:
         if: matrix.container == null
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libomp-dev ninja-build
+          sudo apt-get install -y clang g++ libomp-dev ninja-build
 
       - name: Configure, Build, and Test
         run: |
@@ -341,7 +385,7 @@ jobs:
           for target in kmem kcore ktensor views sparse; do
             ./build-fuzz/fuzz_${target} -runs=1 fuzz/corpus/${target}
           done
-      - name: Run llvm-cov Branch Coverage Gate (>= 50%)
+      - name: Run llvm-cov Branch Coverage Gate (>= 80% lines / >= 60% branches)
         run: |
           cmake -B build-cov -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
           cmake --build build-cov
@@ -361,8 +405,11 @@ jobs:
           branch_pct = totals["branches"]["percent"]
           line_pct = totals["lines"]["percent"]
           print(f"Line coverage: {line_pct:.2f}%, Branch coverage: {branch_pct:.2f}%")
-          if branch_pct < 50.0:
-              print(f"ERROR: Branch coverage {branch_pct:.2f}% is below 50.0% threshold", file=sys.stderr)
+          if line_pct < 80.0:
+              print(f"ERROR: Line coverage {line_pct:.2f}% is below 80.0% threshold", file=sys.stderr)
+              sys.exit(1)
+          if branch_pct < 60.0:
+              print(f"ERROR: Branch coverage {branch_pct:.2f}% is below 60.0% threshold", file=sys.stderr)
               sys.exit(1)
           PY
 

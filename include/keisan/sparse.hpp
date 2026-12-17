@@ -1055,8 +1055,7 @@ namespace keisan {
         template<typename MatT>
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void analyze(CsrMatrixView<MatT, IndexT> A) {
-            analyzed_ = false;
-            factorized_ = false;
+            stage_ = Stage::uninitialized;
             singular_diagonals_ = 0;
             non_finite_entries_ = 0;
             KEISAN_CHECK_SIZE_EQ(A.rows(), A.cols(), "keisan: Ilu0Preconditioner requires a square matrix");
@@ -1072,7 +1071,7 @@ namespace keisan {
                 orig_row_ptr_.assign(1, IndexT{0});
                 orig_col_idx_.clear();
                 lu_vals_.clear();
-                analyzed_ = true;
+                stage_ = Stage::analyzed;
                 return;
             }
 
@@ -1169,7 +1168,7 @@ namespace keisan {
             orig_row_ptr_.swap(orig_row_ptr);
             orig_col_idx_.swap(orig_col_idx);
             lu_vals_.swap(lu_vals);
-            analyzed_ = true;
+            stage_ = Stage::analyzed;
         }
 
         template<typename MatT>
@@ -1181,16 +1180,16 @@ namespace keisan {
         template<typename MatT>
             requires std::is_convertible_v<std::remove_const_t<MatT>, T>
         void factorize(CsrMatrixView<MatT, IndexT> A) {
-            factorized_ = false;
             singular_diagonals_ = 0;
             non_finite_entries_ = 0;
-            if (!analyzed_) {
+            if (stage_ == Stage::uninitialized) {
                 KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: Ilu0Preconditioner::factorize called before analyze");
             }
+            stage_ = Stage::analyzed; // invalidate any previous factorization before recomputation
             KEISAN_CHECK_SIZE_EQ(A.rows(), n_, "keisan: Ilu0Preconditioner::factorize matrix rows mismatch");
             KEISAN_CHECK_SIZE_EQ(A.cols(), n_, "keisan: Ilu0Preconditioner::factorize matrix cols mismatch");
             if (n_ == 0) {
-                factorized_ = true;
+                stage_ = Stage::factorized;
                 return;
             }
 
@@ -1276,7 +1275,7 @@ namespace keisan {
                     }
                 }
             }
-            factorized_ = true;
+            stage_ = Stage::factorized;
         }
 
         template<typename MatT>
@@ -1313,7 +1312,7 @@ namespace keisan {
         template<typename VecInT, typename VecOutT>
             requires (!std::is_const_v<VecOutT>)
         void apply(std::span<VecInT> in, std::span<VecOutT> out) const {
-            if (!analyzed_ || !factorized_) {
+            if (stage_ != Stage::factorized) {
                 KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: Ilu0Preconditioner::apply called before analyze/factorize");
             }
             KEISAN_CHECK_SIZE_EQ(in.size(), n_, "keisan: Ilu0Preconditioner::apply input size mismatch");
@@ -1379,26 +1378,31 @@ namespace keisan {
         [[nodiscard]] std::span<const T> lu_values_span() const noexcept {
             return std::span<const T>(lu_vals_.data(), lu_vals_.size());
         }
-        [[nodiscard]] bool is_analyzed() const noexcept { return analyzed_; }
-        [[nodiscard]] bool is_factorized() const noexcept { return factorized_; }
+        [[nodiscard]] bool is_analyzed() const noexcept { return stage_ != Stage::uninitialized; }
+        [[nodiscard]] bool is_factorized() const noexcept { return stage_ == Stage::factorized; }
         [[nodiscard]] std::size_t singular_diagonals() const noexcept { return singular_diagonals_; }
         [[nodiscard]] std::size_t non_finite_entries() const noexcept { return non_finite_entries_; }
         [[nodiscard]] bool has_singular_diagonals() const noexcept { return singular_diagonals_ > 0; }
         [[nodiscard]] bool has_non_finite_entries() const noexcept { return non_finite_entries_ > 0; }
         [[nodiscard]] PreconditionerStatus status() const noexcept {
-            if (!analyzed_ || !factorized_) return PreconditionerStatus::uninitialized;
+            if (stage_ != Stage::factorized) return PreconditionerStatus::uninitialized;
             if (non_finite_entries_ > 0) return PreconditionerStatus::non_finite;
             if (singular_diagonals_ > 0) return PreconditionerStatus::singular;
             return PreconditionerStatus::ok;
         }
 
     private:
+        enum class Stage : unsigned char {
+            uninitialized = 0,
+            analyzed,
+            factorized
+        };
+
         static constexpr IndexT kInvalidIndex = std::numeric_limits<IndexT>::max();
 
         std::size_t n_ = 0;
         std::size_t expected_a_nnz_ = 0;
-        bool analyzed_ = false;
-        bool factorized_ = false;
+        Stage stage_ = Stage::uninitialized;
         std::size_t singular_diagonals_ = 0;
         std::size_t non_finite_entries_ = 0;
         aligned_vector<IndexT> row_ptr_;
