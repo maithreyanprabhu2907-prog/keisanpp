@@ -527,17 +527,62 @@ namespace keisan {
         broadcast_multiply(span_data.data(), span_data.size(), factor);
     }
 
+    namespace detail {
+        struct RawIndexByteRanges {
+            std::size_t indexed_bytes = 0;
+            std::size_t linear_bytes = 0;
+            std::size_t index_bytes = 0;
+            bool indexed_overflow = false;
+            bool linear_overflow = false;
+            bool index_overflow = false;
+        };
+
+        template<typename T, typename IndexT>
+        KEISAN_HOST_DEVICE inline bool compute_raw_index_byte_ranges(
+            const IndexT* indices,
+            std::size_t count,
+            const char* neg_msg,
+            RawIndexByteRanges& out
+        ) {
+            std::size_t max_idx = 0;
+            for (std::size_t i = 0; i < count; ++i) {
+#if !defined(KEISAN_NO_CHECKS)
+                if constexpr (std::is_signed_v<IndexT>) {
+                    if (indices[i] < 0) [[unlikely]] {
+                        KEISAN_THROW_OR_ABORT(std::out_of_range, neg_msg);
+                        return false;
+                    }
+                }
+#else
+                (void)neg_msg;
+#endif
+                const std::size_t idx = static_cast<std::size_t>(indices[i]);
+                if (idx > max_idx) max_idx = idx;
+            }
+            constexpr std::size_t max_size = std::numeric_limits<std::size_t>::max();
+            out.indexed_overflow = (max_idx >= max_size / sizeof(T));
+            out.linear_overflow = (count > max_size / sizeof(T));
+            out.index_overflow = (count > max_size / sizeof(IndexT));
+            out.indexed_bytes = out.indexed_overflow ? 0 : (max_idx + 1) * sizeof(T);
+            out.linear_bytes = out.linear_overflow ? 0 : count * sizeof(T);
+            out.index_bytes = out.index_overflow ? 0 : count * sizeof(IndexT);
+            return true;
+        }
+    } // namespace detail
+
     template<typename T, typename IndexT>
     KEISAN_HOST_DEVICE inline void gather(T* dst, const T* src, const IndexT* indices, std::size_t count, std::span<T> scratch) {
         if (count == 0) return;
-        std::size_t max_src_idx = 0;
-        for (std::size_t i = 0; i < count; ++i) {
-            const std::size_t idx = static_cast<std::size_t>(indices[i]);
-            if (idx > max_src_idx) max_src_idx = idx;
+        detail::RawIndexByteRanges ranges;
+        if (!detail::compute_raw_index_byte_ranges<T>(
+                indices, count, "keisan: negative index in gather", ranges)) {
+            return;
         }
-        const bool aliased = detail::memory_ranges_overlap(dst, count * sizeof(T), src, (max_src_idx + 1) * sizeof(T)) ||
-                             detail::memory_ranges_overlap(dst, count * sizeof(T), indices, count * sizeof(IndexT));
-        if (aliased) {
+        const bool src_overlaps = ranges.linear_overflow || ranges.indexed_overflow ||
+            detail::memory_ranges_overlap(dst, ranges.linear_bytes, src, ranges.indexed_bytes);
+        const bool idx_overlaps = ranges.linear_overflow || ranges.index_overflow ||
+            detail::memory_ranges_overlap(dst, ranges.linear_bytes, indices, ranges.index_bytes);
+        if (src_overlaps || idx_overlaps) {
             detail::with_overlap_scratch<T, 1024>(
                 count, scratch,
                 "keisan: gather aliasing scratch/buffer error",
@@ -557,8 +602,8 @@ namespace keisan {
         T* KEISAN_RESTRICT d = dst;
         const T* KEISAN_RESTRICT s = src;
         const IndexT* KEISAN_RESTRICT idx = indices;
-        KEISAN_ASSERT_NO_ALIAS(d, count * sizeof(T), s, (max_src_idx + 1) * sizeof(T));
-        KEISAN_ASSERT_NO_ALIAS(d, count * sizeof(T), idx, count * sizeof(IndexT));
+        KEISAN_ASSERT_NO_ALIAS(d, ranges.linear_bytes, s, ranges.indexed_bytes);
+        KEISAN_ASSERT_NO_ALIAS(d, ranges.linear_bytes, idx, ranges.index_bytes);
         KEISAN_PRAGMA_SIMD
         for (std::size_t i = 0; i < count; ++i) {
             d[i] = s[idx[i]];
@@ -700,29 +745,16 @@ namespace keisan {
         std::span<T> scratch = {}
     ) {
         if (count == 0) return;
-        std::size_t max_idx = 0;
-        for (std::size_t i = 0; i < count; ++i) {
-#if !defined(KEISAN_NO_CHECKS)
-            if constexpr (std::is_signed_v<IndexT>) {
-                if (indices[i] < 0) [[unlikely]] {
-                    KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: negative index in scatter_add");
-                    return;
-                }
-            }
-#endif
-            const std::size_t idx = static_cast<std::size_t>(indices[i]);
-            if (idx > max_idx) max_idx = idx;
+        detail::RawIndexByteRanges ranges;
+        if (!detail::compute_raw_index_byte_ranges<T>(
+                indices, count, "keisan: negative index in scatter_add", ranges)) {
+            return;
         }
-        constexpr std::size_t max_size = std::numeric_limits<std::size_t>::max();
-        const bool dst_overflow = (max_idx >= max_size / sizeof(T));
-        const bool src_overflow = (count > max_size / sizeof(T));
-        const bool idx_overflow = (count > max_size / sizeof(IndexT));
-        const std::size_t dst_bytes = dst_overflow ? 0 : (max_idx + 1) * sizeof(T);
-        const bool src_overlaps = dst_overflow || src_overflow ||
-            detail::memory_ranges_overlap(dst, dst_bytes, src, count * sizeof(T));
-        const bool idx_overlaps = dst_overflow || idx_overflow ||
-            detail::memory_ranges_overlap(dst, dst_bytes, indices, count * sizeof(IndexT));
-        detail::scatter_add_impl(dst, src, indices, count, src_overlaps, idx_overlaps, scratch, dst_bytes);
+        const bool src_overlaps = ranges.indexed_overflow || ranges.linear_overflow ||
+            detail::memory_ranges_overlap(dst, ranges.indexed_bytes, src, ranges.linear_bytes);
+        const bool idx_overlaps = ranges.indexed_overflow || ranges.index_overflow ||
+            detail::memory_ranges_overlap(dst, ranges.indexed_bytes, indices, ranges.index_bytes);
+        detail::scatter_add_impl(dst, src, indices, count, src_overlaps, idx_overlaps, scratch, ranges.indexed_bytes);
     }
 
     template<typename T, std::size_t DstExt, typename SrcT, std::size_t SrcExt, typename IndexT, std::size_t IdxExt>
@@ -1075,6 +1107,7 @@ namespace keisan {
                 return BatchSolveResult{false, e};
             }
             constexpr T rel_eps = std::is_same_v<T, float> ? T{1e-6} : T{1e-14};
+            bool inv_overflow[N]{};
 
             for (std::size_t i = 0; i < N; ++i) {
                 std::size_t pivot_row = i;
@@ -1109,10 +1142,12 @@ namespace keisan {
                     return BatchSolveResult{false, e};
                 }
                 const T inv_diag = T{1} / diag;
-                a[i][i] = inv_diag;
+                const bool use_div = !std::isfinite(inv_diag);
+                inv_overflow[i] = use_div;
+                a[i][i] = use_div ? diag : inv_diag;
 
                 for (std::size_t k = i + 1; k < N; ++k) {
-                    const T factor = a[k][i] * inv_diag;
+                    const T factor = use_div ? (a[k][i] / diag) : (a[k][i] * inv_diag);
                     for (std::size_t c = i + 1; c < N; ++c) {
                         a[k][c] -= factor * a[i][c];
                     }
@@ -1127,7 +1162,7 @@ namespace keisan {
                     for (std::size_t c = r + 1; c < N; ++c) {
                         acc -= a[r][c] * rhs[c];
                     }
-                    rhs[r] = acc * a[r][r];
+                    rhs[r] = inv_overflow[r] ? (acc / a[r][r]) : (acc * a[r][r]);
                 }
                 for (std::size_t r = 0; r < N; ++r) {
                     solution_soa_ptrs[r][e] = rhs[r];
@@ -1140,7 +1175,7 @@ namespace keisan {
                     for (std::size_t c = r + 1; c < N; ++c) {
                         acc -= a[r][c] * sol[c];
                     }
-                    sol[r] = acc * a[r][r];
+                    sol[r] = inv_overflow[r] ? (acc / a[r][r]) : (acc * a[r][r]);
                 }
                 for (std::size_t r = 0; r < N; ++r) {
                     solution_soa_ptrs[r][e] = sol[r];
@@ -1208,12 +1243,16 @@ namespace keisan {
 
                 const T diag = a[i][i];
                 const T sing_tol = row_scale[i] * rel_eps;
-                const bool is_sing = !std::isfinite(diag) || !(row_scale[i] > T{0}) || !(std::abs(diag) > sing_tol);
+                bool is_sing = !std::isfinite(diag) || !(row_scale[i] > T{0}) || !(std::abs(diag) > sing_tol);
+                const T safe_diag = is_sing ? T{1} : diag;
+                T inv_diag = T{1} / safe_diag;
+                if (!std::isfinite(inv_diag)) {
+                    is_sing = true;
+                    inv_diag = T{1};
+                }
                 if (is_sing) {
                     elem_singular = true;
                 }
-                const T safe_diag = is_sing ? T{1} : diag;
-                const T inv_diag = T{1} / safe_diag;
                 a[i][i] = inv_diag;
 
                 for (std::size_t k = i + 1; k < N; ++k) {
@@ -1276,6 +1315,7 @@ namespace keisan {
                     }
 
                     M chunk_singular = nonfinite_mat;
+                    M inv_overflow[N]{};
                     for (std::size_t i = 0; i < N; ++i) {
                         V abs_i = simd::abs(a[i][i]);
                         for (std::size_t k = i + 1; k < N; ++k) {
@@ -1306,10 +1346,16 @@ namespace keisan {
                         chunk_singular = chunk_singular || is_sing;
                         const V safe_diag = simd::select(is_sing, V(T{1}), diag);
                         const V inv_diag = V(T{1}) / safe_diag;
-                        a[i][i] = inv_diag;
+                        const M inv_ovf = !(simd::abs(inv_diag) <= max_finite);
+                        inv_overflow[i] = inv_ovf;
+                        a[i][i] = simd::select(inv_ovf, safe_diag, inv_diag);
 
+                        const bool any_inv_ovf = simd::any_of(inv_ovf);
+                        const V safe_inv = any_inv_ovf ? simd::select(inv_ovf, V(T{0}), inv_diag) : inv_diag;
                         for (std::size_t k = i + 1; k < N; ++k) {
-                            const V factor = a[k][i] * inv_diag;
+                            const V factor = any_inv_ovf
+                                ? simd::select(inv_ovf, a[k][i] / safe_diag, a[k][i] * safe_inv)
+                                : (a[k][i] * inv_diag);
                             for (std::size_t c = i + 1; c < N; ++c) {
                                 a[k][c] -= factor * a[i][c];
                             }
@@ -1324,7 +1370,12 @@ namespace keisan {
                         for (std::size_t c = r + 1; c < N; ++c) {
                             acc -= a[r][c] * sol[c];
                         }
-                        sol[r] = acc * a[r][r];
+                        if (simd::any_of(inv_overflow[r])) [[unlikely]] {
+                            const V safe_inv = simd::select(inv_overflow[r], V(T{0}), a[r][r]);
+                            sol[r] = simd::select(inv_overflow[r], acc / a[r][r], acc * safe_inv);
+                        } else {
+                            sol[r] = acc * a[r][r];
+                        }
                     }
 
                     if (!simd::any_of(chunk_singular)) [[likely]] {
@@ -1556,10 +1607,13 @@ namespace keisan {
 
                         const V diag = a[i][i];
                         const V sing_tol = row_scale[i] * V(rel_eps);
-                        const M is_sing = nonfinite_mat || !(row_scale[i] > V(T{0})) || !(abs_i > sing_tol) || !(abs_i <= max_finite);
+                        const M is_sing_base = nonfinite_mat || !(row_scale[i] > V(T{0})) || !(abs_i > sing_tol) || !(abs_i <= max_finite);
+                        const V safe_diag = simd::select(is_sing_base, V(T{1}), diag);
+                        const V raw_inv_diag = V(T{1}) / safe_diag;
+                        const M inv_ovf = !(simd::abs(raw_inv_diag) <= max_finite);
+                        const M is_sing = is_sing_base || inv_ovf;
                         chunk_singular = chunk_singular || is_sing;
-                        const V safe_diag = simd::select(is_sing, V(T{1}), diag);
-                        const V inv_diag = V(T{1}) / safe_diag;
+                        const V inv_diag = simd::select(inv_ovf, V(T{1}), raw_inv_diag);
                         a[i][i] = inv_diag;
 
                         for (std::size_t k = i + 1; k < N; ++k) {
@@ -1784,7 +1838,9 @@ namespace keisan {
                     for (std::size_t i = 0; i + 1 < N; ++i) {
                         T piv_tmp[W];
                         for (std::size_t lane = 0; lane < W; ++lane) {
-                            piv_tmp[lane] = static_cast<T>(pivot_indices_soa_ptrs[i][e + lane]);
+                            const std::size_t p = static_cast<std::size_t>(pivot_indices_soa_ptrs[i][e + lane]);
+                            KEISAN_DEVICE_ASSERT(p >= i && p < N, "keisan: invalid pivot index in lu_solve_batched_soa");
+                            piv_tmp[lane] = static_cast<T>(p);
                         }
                         const V piv_v = V::loadu(piv_tmp);
                         for (std::size_t k = i + 1; k < N; ++k) {
@@ -1951,9 +2007,9 @@ namespace keisan {
                 }
                 return;
             }
-#if defined(KEISAN_HAS_NEON)
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
             if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-                constexpr std::size_t W = simd::SimdVec<T>::width;
+                constexpr std::size_t W = std::is_same_v<T, float> ? 4 : 2;
                 if (tuple_size == 2) {
                     std::size_t i = 0;
                     for (; i + W <= num_tuples; i += W) {
@@ -2169,9 +2225,9 @@ namespace keisan {
                 }
                 return;
             }
-#if defined(KEISAN_HAS_NEON)
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
             if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>) {
-                constexpr std::size_t W = simd::SimdVec<T>::width;
+                constexpr std::size_t W = std::is_same_v<T, float> ? 4 : 2;
                 if (tuple_size == 2) {
                     std::size_t i = 0;
                     for (; i + W <= num_tuples; i += W) {
@@ -2536,6 +2592,36 @@ namespace keisan {
             const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
             contract_axis_rect_noalias<AxisDir, AxisDim, AxisDim>(op_matrix, in_tensor, out_tensor, dim, dim_x, dim_y, dim_z);
         }
+        template<auto AxisDir, std::size_t OutDim, std::size_t InDim>
+        KEISAN_HOST_DEVICE inline void validate_contract_static_dims(
+            [[maybe_unused]] std::size_t out_axis_dim,
+            [[maybe_unused]] std::size_t dim_x,
+            [[maybe_unused]] std::size_t dim_y,
+            [[maybe_unused]] std::size_t dim_z,
+            const char* out_msg,
+            const char* in_x_msg,
+            const char* in_y_msg,
+            const char* in_z_msg
+        ) {
+            constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+            static_assert(axis_idx <= 2, "keisan: contract_axis Axis must be 0 (X), 1 (Y), or 2 (Z)");
+            if constexpr (OutDim > 0) {
+                KEISAN_DEVICE_ASSERT(out_axis_dim == OutDim, out_msg);
+            }
+            if constexpr (axis_idx == 0 && InDim > 0) {
+                KEISAN_DEVICE_ASSERT(dim_x == InDim, in_x_msg);
+            }
+            if constexpr (axis_idx == 1 && InDim > 0) {
+                KEISAN_DEVICE_ASSERT(dim_y == InDim, in_y_msg);
+            }
+            if constexpr (axis_idx == 2 && InDim > 0) {
+                KEISAN_DEVICE_ASSERT(dim_z == InDim, in_z_msg);
+            }
+            (void)out_msg;
+            (void)in_x_msg;
+            (void)in_y_msg;
+            (void)in_z_msg;
+        }
     } // namespace detail
 
     // Rectangular 3D tensor contraction along AxisDir: op_matrix is (out_axis_dim x in_dim) row-major.
@@ -2551,26 +2637,18 @@ namespace keisan {
         std::span<OutT> scratch
     ) {
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
-        static_assert(axis_idx <= 2, "keisan: contract_axis_rectangular Axis must be 0 (X), 1 (Y), or 2 (Z)");
+        detail::validate_contract_static_dims<AxisDir, OutDim, InDim>(
+            out_axis_dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_rectangular",
+            "keisan: dim_x must match InDim for Axis 0 contraction",
+            "keisan: dim_y must match InDim for Axis 1 contraction",
+            "keisan: dim_z must match InDim for Axis 2 contraction");
 
         if (dim_x == 0 || dim_y == 0 || dim_z == 0 || out_axis_dim == 0) return;
 
         KEISAN_DEVICE_ASSERT(op_matrix != nullptr, "keisan: null matrix pointer in contract_axis_rectangular");
         KEISAN_DEVICE_ASSERT(in_tensor != nullptr, "keisan: null input pointer in contract_axis_rectangular");
         KEISAN_DEVICE_ASSERT(out_tensor != nullptr, "keisan: null output pointer in contract_axis_rectangular");
-
-        if constexpr (OutDim > 0) {
-            KEISAN_DEVICE_ASSERT(out_axis_dim == OutDim, "keisan: out_axis_dim must match OutDim in contract_axis_rectangular");
-        }
-        if constexpr (axis_idx == 0 && InDim > 0) {
-            KEISAN_DEVICE_ASSERT(dim_x == InDim, "keisan: dim_x must match InDim for Axis 0 contraction");
-        }
-        if constexpr (axis_idx == 1 && InDim > 0) {
-            KEISAN_DEVICE_ASSERT(dim_y == InDim, "keisan: dim_y must match InDim for Axis 1 contraction");
-        }
-        if constexpr (axis_idx == 2 && InDim > 0) {
-            KEISAN_DEVICE_ASSERT(dim_z == InDim, "keisan: dim_z must match InDim for Axis 2 contraction");
-        }
 
         const std::size_t out_nx = (axis_idx == 0) ? out_axis_dim : dim_x;
         const std::size_t out_ny = (axis_idx == 1) ? out_axis_dim : dim_y;
@@ -2652,6 +2730,12 @@ namespace keisan {
         std::size_t dim_z = 1,
         std::span<OutT> scratch = {}
     ) {
+        detail::validate_contract_static_dims<AxisDir, OutDim, InDim>(
+            out_axis_dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_rectangular",
+            "keisan: dim_x must match InDim for Axis 0 contraction",
+            "keisan: dim_y must match InDim for Axis 1 contraction",
+            "keisan: dim_z must match InDim for Axis 2 contraction");
         if (dim_x == 0 || dim_y == 0 || dim_z == 0 || out_axis_dim == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t in_dim = (InDim > 0) ? InDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
@@ -2701,9 +2785,15 @@ namespace keisan {
         std::size_t dim_z = 1,
         std::span<OutT> scratch = {}
     ) {
-        if (dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
+        detail::validate_contract_static_dims<AxisDir, AxisDim, AxisDim>(
+            dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_rectangular",
+            "keisan: dim_x must match InDim for Axis 0 contraction",
+            "keisan: dim_y must match InDim for Axis 1 contraction",
+            "keisan: dim_z must match InDim for Axis 2 contraction");
+        if (dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         if (dim_x > std::numeric_limits<std::size_t>::max() / dim_y ||
             (dim_x * dim_y) > std::numeric_limits<std::size_t>::max() / dim_z ||
             dim > std::numeric_limits<std::size_t>::max() / dim) [[unlikely]] {
@@ -2816,27 +2906,18 @@ namespace keisan {
         std::size_t batch_size,
         std::span<OutT> scratch = {}
     ) {
-        constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
-        static_assert(axis_idx <= 2, "keisan: contract_axis_batched Axis must be 0 (X), 1 (Y), or 2 (Z)");
+        detail::validate_contract_static_dims<AxisDir, OutDim, InDim>(
+            out_axis_dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_batched",
+            "keisan: dim_x must match InDim for Axis 0 batched contraction",
+            "keisan: dim_y must match InDim for Axis 1 batched contraction",
+            "keisan: dim_z must match InDim for Axis 2 batched contraction");
 
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0 || out_axis_dim == 0) return;
 
         KEISAN_DEVICE_ASSERT(op_matrix != nullptr, "keisan: null matrix pointer in contract_axis_batched");
         KEISAN_DEVICE_ASSERT(in_tensor != nullptr, "keisan: null input pointer in contract_axis_batched");
         KEISAN_DEVICE_ASSERT(out_tensor != nullptr, "keisan: null output pointer in contract_axis_batched");
-
-        if constexpr (OutDim > 0) {
-            KEISAN_DEVICE_ASSERT(out_axis_dim == OutDim, "keisan: out_axis_dim must match OutDim in contract_axis_batched");
-        }
-        if constexpr (axis_idx == 0 && InDim > 0) {
-            KEISAN_DEVICE_ASSERT(dim_x == InDim, "keisan: dim_x must match InDim for Axis 0 batched contraction");
-        }
-        if constexpr (axis_idx == 1 && InDim > 0) {
-            KEISAN_DEVICE_ASSERT(dim_y == InDim, "keisan: dim_y must match InDim for Axis 1 batched contraction");
-        }
-        if constexpr (axis_idx == 2 && InDim > 0) {
-            KEISAN_DEVICE_ASSERT(dim_z == InDim, "keisan: dim_z must match InDim for Axis 2 batched contraction");
-        }
 
         constexpr std::size_t STACK_TOTAL_CAP = 1024;
         detail::BatchedContractMeta meta;
@@ -2933,6 +3014,12 @@ namespace keisan {
         std::size_t batch_size,
         std::span<OutT> scratch = {}
     ) {
+        detail::validate_contract_static_dims<AxisDir, OutDim, InDim>(
+            out_axis_dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_batched",
+            "keisan: dim_x must match InDim for Axis 0 batched contraction",
+            "keisan: dim_y must match InDim for Axis 1 batched contraction",
+            "keisan: dim_z must match InDim for Axis 2 batched contraction");
         if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0 || out_axis_dim == 0) return;
         detail::BatchedContractMeta meta;
         if (!detail::compute_batched_contract_dims<AxisDir, OutDim, InDim, MatT, InT, OutT>(
@@ -2977,9 +3064,15 @@ namespace keisan {
         std::size_t batch_size,
         WorkspaceArena& arena
     ) {
-        if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
+        detail::validate_contract_static_dims<AxisDir, AxisDim, AxisDim>(
+            dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_batched",
+            "keisan: dim_x must match InDim for Axis 0 batched contraction",
+            "keisan: dim_y must match InDim for Axis 1 batched contraction",
+            "keisan: dim_z must match InDim for Axis 2 batched contraction");
+        if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t STACK_TOTAL_CAP = 1024;
         detail::BatchedContractMeta meta;
         if (!detail::compute_batched_contract_meta<AxisDir, AxisDim, AxisDim, STACK_TOTAL_CAP>(
@@ -3007,9 +3100,15 @@ namespace keisan {
         std::size_t batch_size,
         std::span<OutT> scratch = {}
     ) {
-        if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
         const std::size_t dim = (AxisDim > 0) ? AxisDim : (axis_idx == 0 ? dim_x : (axis_idx == 1 ? dim_y : dim_z));
+        detail::validate_contract_static_dims<AxisDir, AxisDim, AxisDim>(
+            dim, dim_x, dim_y, dim_z,
+            "keisan: out_axis_dim must match OutDim in contract_axis_batched",
+            "keisan: dim_x must match InDim for Axis 0 batched contraction",
+            "keisan: dim_y must match InDim for Axis 1 batched contraction",
+            "keisan: dim_z must match InDim for Axis 2 batched contraction");
+        if (batch_size == 0 || dim_x == 0 || dim_y == 0 || dim_z == 0) return;
         detail::BatchedContractMeta meta;
         if (!detail::compute_batched_contract_dims<AxisDir, AxisDim, AxisDim, MatT, InT, OutT>(
                 dim, dim_x, dim_y, dim_z, batch_size, meta,
