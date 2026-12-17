@@ -2,7 +2,11 @@
 
 # `sparse.hpp` — CSR Matrices, Preconditioners & Krylov Solvers
 
-[`include/keisan/sparse.hpp`](../include/keisan/sparse.hpp) provides zero-allocation Compressed Sparse Row (CSR) matrices, OpenMP-accelerated `spmv`, preconditioners, and zero-malloc Krylov solvers (`cg_solve`, `gmres_solve`, `bicgstab_solve`).
+[`include/keisan/sparse.hpp`](../include/keisan/sparse.hpp) provides Compressed Sparse Row (CSR) matrices, OpenMP-accelerated `spmv`, preconditioners, and Krylov solvers (`cg_solve`, `gmres_solve`, `bicgstab_solve`) with explicit allocation scopes:
+
+- `spmv`, preconditioner `apply`, and solvers using a caller-provided `scratch` span or `WorkspaceArena&` perform no hidden heap allocation. Solvers require the documented scratch size; the `WorkspaceArena&` overloads allocate a scoped slice from the caller's arena and throw if it is exhausted.
+- Preconditioner construction / `setup()` / `analyze()` / `factorize()` allocate their persistent state storage (`aligned_vector`). `BlockJacobiPreconditioner::setup()` uses a 256-element stack work buffer and falls back to a temporary heap work vector for larger blocks unless `KEISAN_STRICT_ZERO_MALLOC` is defined, where it throws `std::bad_alloc` (or aborts under `KEISAN_NO_EXCEPTIONS`).
+- `KEISAN_STRICT_ZERO_MALLOC` rejects internal fallback allocations; it does not turn persistent owning storage into stack storage.
 
 ---
 
@@ -20,15 +24,17 @@
 
 | Type | What it does |
 |---|---|
-| `JacobiPreconditioner<T, IndexT>` | Diagonal preconditioner (`1 / A_ii`, falling back to `1.0` on zero diagonals); zero-malloc `apply(in, out)`. |
-| `BlockJacobiPreconditioner<T, IndexT>` | Inverts dense `block_size x block_size` diagonal blocks via partial-pivoting Gauss-Jordan in `setup`; zero-malloc `apply(in, out)`. |
-| `Ilu0Preconditioner<T, IndexT>` | Separates symbolic `analyze(A)` (sparsity pattern) from zero-malloc numeric `factorize(A)` / `update(A)` and forward/backward `apply(in, out)`. |
+| `JacobiPreconditioner<T, IndexT>` | Diagonal preconditioner (`1 / A_ii`, falling back to `1.0` on zero/non-finite/overflowing reciprocals); zero-allocation `apply(in, out)`; exposes `status()`, `singular_diagonals()`, and `non_finite_diagonals()` queries. |
+| `BlockJacobiPreconditioner<T, IndexT>` | Inverts dense `block_size x block_size` diagonal blocks via partial-pivoting Gauss-Jordan in `setup` (falling back to identity for singular/non-finite blocks); zero-allocation `apply(in, out)`; exposes `singular_blocks()`, `non_finite_blocks()`, and `status()`. |
+| `Ilu0Preconditioner<T, IndexT>` | Separates symbolic `analyze(A)` (sparsity pattern) from zero-allocation numeric `factorize(A)` / `update(A)` and forward/backward `apply(in, out)`; exposes `status()`, `singular_diagonals()`, and `non_finite_entries()`. |
+
+Preconditioner `apply()` requires successful setup (`status() != uninitialized`) and throws `std::logic_error` otherwise.
 
 ---
 
-## Zero-Malloc Krylov Solvers
+## Scoped Allocation Krylov Solvers
 
-All three solvers support unpreconditioned and right-preconditioned overloads, `std::span` scratch or `WorkspaceArena&` (automatically scoped), combined `rtol`/`atol` stopping (`tol_abs = atol + rtol * ||b||`), breakdown/stagnation detection (`KrylovResult` with `KrylovStatus`), and optional zero-allocation `observer(iter, res_norm)` callbacks.
+All three solvers support unpreconditioned and right-preconditioned overloads, `std::span` scratch or `WorkspaceArena&` (automatically scoped, throwing if arena capacity is exhausted), combined `rtol`/`atol` stopping (`tol_abs = atol + rtol * ||b||`), breakdown/stagnation/non-finite detection (`KrylovResult` with `KrylovStatus`), and optional zero-allocation `observer(iter, res_norm)` callbacks. A `converged` result is reported only after recomputing the true residual at convergence.
 
 | Solver | Scratch Size Helper | Best For |
 |---|---|---|

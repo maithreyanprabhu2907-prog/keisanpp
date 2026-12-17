@@ -3173,6 +3173,26 @@ void test_sparse_validation_and_safety() {
         threw = false;
         try { ilu.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
         TEST_ASSERT(threw);
+
+        // Same pointer but distinct same-size element types must not be treated as exact in-place
+        {
+            std::array<double, 2> alias_buf{1.0, 2.0};
+            std::span<const std::uint64_t> in_u64(
+                reinterpret_cast<const std::uint64_t*>(alias_buf.data()), 2);
+            std::span<double> out_d(alias_buf.data(), 2);
+
+            threw = false;
+            try { jac.apply(in_u64, out_d); } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+
+            threw = false;
+            try { bjac1.apply(in_u64, out_d); } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+
+            threw = false;
+            try { ilu.apply(in_u64, out_d); } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
     }
 
     // Issue #42: CsrMatrix::from_dense & Ilu0Preconditioner narrow IndexT overflow
@@ -3242,6 +3262,59 @@ void test_sparse_validation_and_safety() {
             threw = true;
         }
         TEST_ASSERT(threw);
+    }
+    // Issue #42: Ilu0Preconditioner rejects stale sparsity patterns
+    {
+        CsrMatrix<double, int> A1(
+            3, 3,
+            {0, 2, 4, 6},
+            {0, 1, 1, 2, 0, 2},
+            {4.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+        );
+        CsrMatrix<double, int> A2(
+            3, 3,
+            {0, 2, 4, 6},
+            {0, 2, 0, 1, 1, 2},
+            {4.0, -1.0, -1.0, 4.0, -1.0, 4.0}
+        );
+        Ilu0Preconditioner<double, int> reused;
+        reused.analyze(A1);
+        reused.factorize(A1);
+
+        bool threw = false;
+        try {
+            reused.factorize(A2);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            reused.update(A2);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        // Reusing the analyzed pattern with new values still succeeds and matches a fresh setup.
+        CsrMatrix<double, int> A1_scaled(
+            3, 3,
+            {0, 2, 4, 6},
+            {0, 1, 1, 2, 0, 2},
+            {8.0, -2.0, 8.0, -2.0, -2.0, 8.0}
+        );
+        reused.factorize(A1_scaled);
+        Ilu0Preconditioner<double, int> fresh(A1_scaled);
+
+        std::vector<double> in{1.0, 2.0, 3.0};
+        std::vector<double> out_reused(3, 0.0);
+        std::vector<double> out_fresh(3, 0.0);
+        reused.apply(std::span<double>(in), std::span<double>(out_reused));
+        fresh.apply(std::span<double>(in), std::span<double>(out_fresh));
+        for (std::size_t i = 0; i < 3; ++i) {
+            TEST_ASSERT(approx_eq(out_reused[i], out_fresh[i]));
+        }
     }
 #endif
 
@@ -3556,6 +3629,148 @@ void test_issues_47_51() {
     }
 #endif
 
+    // Krylov solvers reject scratch/b/x/matrix storage aliasing and report true residual on valid solves
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    {
+        constexpr std::size_t n = 4;
+        CsrMatrix<double> A(
+            n, n,
+            {0, 2, 5, 8, 10},
+            {0, 1, 0, 1, 2, 1, 2, 3, 2, 3},
+            {4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+        );
+        std::vector<double> b{1.0, 2.0, 3.0, 4.0};
+        const std::size_t cg_req = cg_scratch_size(n);
+        const std::size_t bi_req = bicgstab_scratch_size(n);
+        const std::size_t gm_req = gmres_scratch_size(n, 2);
+
+        bool threw = false;
+
+        // cg: scratch aliases x and b
+        {
+            std::vector<double> buf(cg_req, 0.0);
+            threw = false;
+            try {
+                (void)cg_solve(A, std::span<const double>(b),
+                    std::span<double>(buf.data(), n), std::span<double>(buf), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        {
+            std::vector<double> bbuf(cg_req, 0.0);
+            std::copy(b.begin(), b.end(), bbuf.begin());
+            std::vector<double> x(n, 0.0);
+            threw = false;
+            try {
+                (void)cg_solve(A, std::span<const double>(bbuf.data(), n),
+                    std::span<double>(x), std::span<double>(bbuf), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        // bicgstab: scratch aliases x and b
+        {
+            std::vector<double> buf(bi_req, 0.0);
+            threw = false;
+            try {
+                (void)bicgstab_solve(A, std::span<const double>(b),
+                    std::span<double>(buf.data(), n), std::span<double>(buf), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        {
+            std::vector<double> bbuf(bi_req, 0.0);
+            std::copy(b.begin(), b.end(), bbuf.begin());
+            std::vector<double> x(n, 0.0);
+            threw = false;
+            try {
+                (void)bicgstab_solve(A, std::span<const double>(bbuf.data(), n),
+                    std::span<double>(x), std::span<double>(bbuf), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        // gmres: scratch aliases x and b
+        {
+            std::vector<double> buf(gm_req, 0.0);
+            threw = false;
+            try {
+                (void)gmres_solve(A, std::span<const double>(b),
+                    std::span<double>(buf.data(), n), std::span<double>(buf), 2, 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        {
+            std::vector<double> bbuf(gm_req, 0.0);
+            std::copy(b.begin(), b.end(), bbuf.begin());
+            std::vector<double> x(n, 0.0);
+            threw = false;
+            try {
+                (void)gmres_solve(A, std::span<const double>(bbuf.data(), n),
+                    std::span<double>(x), std::span<double>(bbuf), 2, 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        // scratch aliases matrix values; x aliases matrix values; b aliases x
+        {
+            std::vector<std::size_t> rp{0, 2, 5, 8, 10};
+            std::vector<std::size_t> ci{0, 1, 0, 1, 2, 1, 2, 3, 2, 3};
+            std::vector<double> storage(cg_req, 0.0);
+            double vals_init[10] = {4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0};
+            std::copy(vals_init, vals_init + 10, storage.begin());
+            CsrMatrixView<double> alias_A(n, n, rp.data(), ci.data(), storage.data());
+            std::vector<double> x(n, 0.0);
+            std::vector<double> scratch(cg_req, 0.0);
+
+            threw = false;
+            try {
+                (void)cg_solve(alias_A, std::span<const double>(b),
+                    std::span<double>(x), std::span<double>(storage), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+
+            threw = false;
+            try {
+                (void)cg_solve(alias_A, std::span<const double>(b),
+                    std::span<double>(storage.data(), n), std::span<double>(scratch), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+
+            threw = false;
+            try {
+                (void)cg_solve(A, std::span<const double>(b),
+                    std::span<double>(b), std::span<double>(scratch), 1e-12, 100);
+            } catch (const std::invalid_argument&) { threw = true; }
+            TEST_ASSERT(threw);
+        }
+        // Valid non-aliased solves converge and satisfy the true residual
+        {
+            std::vector<double> x_cg(n, 0.0);
+            std::vector<double> s_cg(cg_req, 0.0);
+            auto r_cg = cg_solve(A, std::span<const double>(b), std::span<double>(x_cg), std::span<double>(s_cg), 1e-12, 100);
+            std::vector<double> y(n, 0.0);
+            spmv(A, std::span<const double>(x_cg), std::span<double>(y));
+            double true_res_cg = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double d = b[i] - y[i];
+                true_res_cg += d * d;
+            }
+            true_res_cg = std::sqrt(true_res_cg);
+            TEST_ASSERT(r_cg.converged && true_res_cg < 1e-9);
+
+            std::vector<double> x_bi(n, 0.0);
+            std::vector<double> s_bi(bi_req, 0.0);
+            auto r_bi = bicgstab_solve(A, std::span<const double>(b), std::span<double>(x_bi), std::span<double>(s_bi), 1e-12, 100);
+            spmv(A, std::span<const double>(x_bi), std::span<double>(y));
+            double true_res_bi = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const double d = b[i] - y[i];
+                true_res_bi += d * d;
+            }
+            true_res_bi = std::sqrt(true_res_bi);
+            TEST_ASSERT(r_bi.converged && true_res_bi < 1e-9);
+        }
+    }
+#endif
+
     // Issue #51 (1): spmv rejects output_vec aliasing matrix.values(), matrix.row_ptr(), or matrix.col_idx()
 #if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
     {
@@ -3640,8 +3855,186 @@ void test_issues_47_51() {
             std::array<double, 2> out{0.0, 0.0};
             precond.apply(std::span<const double>(in), std::span<double>(out));
             TEST_ASSERT(out[0] == 1.5 && out[1] == -2.5);
+            TEST_ASSERT(precond.has_singular_blocks() && precond.singular_blocks() == 1);
+        }
+        // Tiny finite pivot whose reciprocal overflows falls back to identity and stays finite
+        {
+            const double tiny = 1e-310;
+            CsrMatrix<double> A(2, 2, {0, 1, 2}, {0, 1}, {tiny, 1.0});
+            BlockJacobiPreconditioner<double> precond(A, 2);
+            TEST_ASSERT(precond.has_singular_blocks() && precond.singular_blocks() == 1);
+            const auto& inv = precond.inv_blocks();
+            TEST_ASSERT(inv.size() == 4);
+            TEST_ASSERT(inv[0] == 1.0 && inv[1] == 0.0 && inv[2] == 0.0 && inv[3] == 1.0);
+            std::array<double, 2> in{3.0, -7.0};
+            std::array<double, 2> out{0.0, 0.0};
+            precond.apply(std::span<const double>(in), std::span<double>(out));
+            TEST_ASSERT(out[0] == 3.0 && out[1] == -7.0);
         }
     }
+}
+
+void test_validation_and_overflow_hardening() {
+    using namespace keisan;
+    std::cout << "[TEST] Validation and size-overflow hardening...\n";
+
+    const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
+
+    // Pure overflow checks remain available in every macro configuration.
+    {
+        TEST_ASSERT(detail::check_matrix_mdspan_strides(2, 2, max_sz, 1) ==
+                    detail::ViewCheckStatus::overflow);
+        TEST_ASSERT(detail::check_matrix_mdspan_strides(max_sz / 2 + 1, 2, max_sz, 1) ==
+                    detail::ViewCheckStatus::overflow);
+        TEST_ASSERT(detail::check_tensor3d_mdspan_strides(2, 2, 2, 1, 2, max_sz) ==
+                    detail::ViewCheckStatus::overflow);
+        TEST_ASSERT(detail::check_tensor3d_mdspan_strides(2, 2, 2, 1, max_sz / 2 + 1, 4) ==
+                    detail::ViewCheckStatus::overflow);
+    }
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    // Raw view constructors validate dimensions, null pointers, and strides at runtime in
+    // release builds (not only via debug assertions).
+    {
+        std::array<double, 8> buf{};
+        bool threw = false;
+        try {
+            MatrixView<double> bad(buf.data(), max_sz / 2 + 1, 2);
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            MatrixView<double> bad(nullptr, 2, 2);
+            (void)bad;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            MatrixView<double> bad(buf.data(), 2, 2, max_sz);
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            MatrixView<double, 2, 2> bad(nullptr);
+            (void)bad;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            TensorView3D<double> bad(buf.data(), max_sz / 2 + 1, 2, 1);
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            TensorView3D<double> bad(nullptr, 2, 2, 2);
+            (void)bad;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            TensorView3D<double> bad(buf.data(), 4, 2, 2, 3, 8);
+            (void)bad;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            TensorView3D<double> bad(buf.data(), 2, 2, 2, 2, max_sz);
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // CSR construction and dense conversion reject overflowing row_ptr sizes / element counts.
+    {
+        bool threw = false;
+        try {
+            aligned_vector<int> rp(1, 0);
+            CsrMatrix<double, int> bad(max_sz, 1, std::move(rp), {}, {});
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        std::array<double, 1> dense{1.0};
+        threw = false;
+        try {
+            auto bad = CsrMatrix<double>::from_dense(dense.data(), max_sz, 1);
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try {
+            auto bad = CsrMatrix<double>::from_dense(dense.data(), 2, max_sz / 2 + 1);
+            (void)bad;
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // CsrMatrixView::nnz validates mutated/invalid row_ptr instead of reading it unchecked.
+    {
+        std::array<int, 3> rp{0, 1, 2};
+        std::array<int, 2> ci{0, 1};
+        std::array<double, 2> vals{2.0, 3.0};
+        CsrMatrixView<const double, int> view(2, 2, rp.data(), ci.data(), vals.data());
+        TEST_ASSERT(view.nnz() == 2);
+        rp[0] = 1;
+        bool threw = false;
+        try {
+            (void)view.nnz();
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+
+    // spmv rejects overflowing byte spans before pointer arithmetic or workspace use.
+    {
+        std::array<int, 2> rp{0, 0};
+        CsrMatrixView<const double, int> A(1, max_sz, rp.data(), nullptr, nullptr);
+        double dummy_in = 0.0;
+        std::span<const double> huge_in(&dummy_in, max_sz);
+        std::array<double, 1> y{1.0};
+        bool threw = false;
+        try {
+            spmv(A, huge_in, std::span<double>(y));
+        } catch (const std::length_error&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+    }
+#endif
 }
 
 void test_issue_48_regressions() {
@@ -4241,6 +4634,485 @@ void test_issue_59_alias_assertions() {
         for (std::size_t i = 0; i < 3; ++i) TEST_ASSERT(approx_eq(v_out[i], v_inplace[i]));
     }
 }
+
+void test_preconditioner_status_and_staging() {
+    using namespace keisan;
+    std::cout << "[TEST] Preconditioner status queries and staged Krylov failure...\n";
+
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+
+#if !defined(KEISAN_NO_EXCEPTIONS)
+    // Default-constructed preconditioners report uninitialized and reject apply().
+    {
+        std::array<double, 2> in{1.0, 2.0};
+        std::array<double, 2> out{0.0, 0.0};
+
+        JacobiPreconditioner<double> jac;
+        TEST_ASSERT(jac.status() == PreconditionerStatus::uninitialized);
+        bool threw = false;
+        try { jac.apply(std::span<const double>(in), std::span<double>(out)); }
+        catch (const std::logic_error&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        BlockJacobiPreconditioner<double> bjac;
+        TEST_ASSERT(bjac.status() == PreconditionerStatus::uninitialized);
+        threw = false;
+        try { bjac.apply(std::span<const double>(in), std::span<double>(out)); }
+        catch (const std::logic_error&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        Ilu0Preconditioner<double> ilu;
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::uninitialized);
+        TEST_ASSERT(!ilu.is_analyzed() && !ilu.is_factorized());
+        threw = false;
+        try { ilu.apply(std::span<const double>(in), std::span<double>(out)); }
+        catch (const std::logic_error&) { threw = true; }
+        TEST_ASSERT(threw);
+    }
+#endif
+
+    // Jacobi status and fallback diagnostics.
+    {
+        CsrMatrix<double> A_sing(2, 2, {0, 1, 2}, {0, 1}, {0.0, 4.0});
+        JacobiPreconditioner<double> jac_sing(A_sing);
+        TEST_ASSERT(jac_sing.status() == PreconditionerStatus::singular);
+        TEST_ASSERT(jac_sing.singular_diagonals() == 1);
+        TEST_ASSERT(jac_sing.non_finite_diagonals() == 0);
+        TEST_ASSERT(jac_sing.has_singular_diagonals());
+        TEST_ASSERT(jac_sing.inv_diagonal()[0] == 1.0);
+        TEST_ASSERT(approx_eq(jac_sing.inv_diagonal()[1], 0.25));
+        std::array<double, 2> in{8.0, 8.0};
+        std::array<double, 2> out{0.0, 0.0};
+        {
+            ZeroMallocGuard guard("jacobi_apply_singular");
+            jac_sing.apply(std::span<const double>(in), std::span<double>(out));
+        }
+        TEST_ASSERT(approx_eq(out[0], 8.0) && approx_eq(out[1], 2.0));
+
+        CsrMatrix<double> A_nan(2, 2, {0, 1, 2}, {0, 1}, {qnan, 4.0});
+        JacobiPreconditioner<double> jac_nan(A_nan);
+        TEST_ASSERT(jac_nan.status() == PreconditionerStatus::non_finite);
+        TEST_ASSERT(jac_nan.non_finite_diagonals() == 1);
+        TEST_ASSERT(jac_nan.singular_diagonals() == 0);
+        TEST_ASSERT(jac_nan.inv_diagonal()[0] == 1.0);
+        TEST_ASSERT(approx_eq(jac_nan.inv_diagonal()[1], 0.25));
+
+        CsrMatrix<double> A_tiny(2, 2, {0, 1, 2}, {0, 1}, {1e-310, 4.0});
+        JacobiPreconditioner<double> jac_tiny(A_tiny);
+        TEST_ASSERT(jac_tiny.status() == PreconditionerStatus::non_finite);
+        TEST_ASSERT(jac_tiny.non_finite_diagonals() == 1);
+        TEST_ASSERT(jac_tiny.inv_diagonal()[0] == 1.0);
+    }
+
+    // BlockJacobi block status counts, precedence, and identity fallback.
+    {
+        CsrMatrix<double> A_sing(4, 4, {0, 1, 2, 3, 4}, {0, 1, 2, 3}, {0.0, 0.0, 2.0, 4.0});
+        BlockJacobiPreconditioner<double> bj_sing(A_sing, 2);
+        TEST_ASSERT(bj_sing.status() == PreconditionerStatus::singular);
+        TEST_ASSERT(bj_sing.singular_blocks() == 1);
+        TEST_ASSERT(bj_sing.non_finite_blocks() == 0);
+        TEST_ASSERT(bj_sing.has_singular_blocks());
+        TEST_ASSERT(bj_sing.inv_blocks()[0] == 1.0 && bj_sing.inv_blocks()[1] == 0.0 &&
+                    bj_sing.inv_blocks()[2] == 0.0 && bj_sing.inv_blocks()[3] == 1.0);
+        TEST_ASSERT(approx_eq(bj_sing.inv_blocks()[4], 0.5) &&
+                    approx_eq(bj_sing.inv_blocks()[7], 0.25));
+
+        CsrMatrix<double> A_nan(4, 4, {0, 1, 2, 3, 4}, {0, 1, 2, 3}, {qnan, 1.0, 2.0, 4.0});
+        BlockJacobiPreconditioner<double> bj_nan(A_nan, 2);
+        TEST_ASSERT(bj_nan.status() == PreconditionerStatus::non_finite);
+        TEST_ASSERT(bj_nan.singular_blocks() == 1);
+        TEST_ASSERT(bj_nan.non_finite_blocks() == 1);
+        TEST_ASSERT(bj_nan.has_non_finite_blocks());
+        for (int i = 0; i < 4; ++i) {
+            TEST_ASSERT(bj_nan.inv_blocks()[static_cast<std::size_t>(i)] ==
+                        ((i == 0 || i == 3) ? 1.0 : 0.0));
+        }
+
+        CsrMatrix<double> A_tiny(4, 4, {0, 1, 2, 3, 4}, {0, 1, 2, 3}, {1e-310, 1.0, 2.0, 4.0});
+        BlockJacobiPreconditioner<double> bj_tiny(A_tiny, 2);
+        TEST_ASSERT(bj_tiny.status() == PreconditionerStatus::non_finite);
+        TEST_ASSERT(bj_tiny.singular_blocks() == 1);
+        TEST_ASSERT(bj_tiny.non_finite_blocks() == 1);
+        TEST_ASSERT(bj_tiny.inv_blocks()[0] == 1.0 && bj_tiny.inv_blocks()[3] == 1.0);
+    }
+
+    // Ilu0 factorization status, singular substitution, and non-finite tracking.
+    {
+        CsrMatrix<double> A_ok(2, 2, {0, 1, 2}, {0, 1}, {2.0, 4.0});
+        Ilu0Preconditioner<double> ilu;
+        ilu.analyze(A_ok);
+        TEST_ASSERT(ilu.is_analyzed() && !ilu.is_factorized());
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::uninitialized);
+        ilu.factorize(A_ok);
+        TEST_ASSERT(ilu.is_factorized());
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::ok);
+        TEST_ASSERT(ilu.singular_diagonals() == 0 && ilu.non_finite_entries() == 0);
+        std::array<double, 2> in{4.0, 12.0};
+        std::array<double, 2> out{0.0, 0.0};
+        {
+            ZeroMallocGuard guard("ilu_apply_ok");
+            ilu.apply(std::span<const double>(in), std::span<double>(out));
+        }
+        TEST_ASSERT(approx_eq(out[0], 2.0) && approx_eq(out[1], 3.0));
+
+        CsrMatrix<double> A_sing(2, 2, {0, 1, 2}, {0, 1}, {0.0, 3.0});
+        Ilu0Preconditioner<double> ilu_sing(A_sing);
+        TEST_ASSERT(ilu_sing.status() == PreconditionerStatus::singular);
+        TEST_ASSERT(ilu_sing.singular_diagonals() == 1);
+        TEST_ASSERT(ilu_sing.non_finite_entries() == 0);
+        TEST_ASSERT(ilu_sing.lu_values()[0] == 1.0);
+        out = {0.0, 0.0};
+        ilu_sing.apply(std::span<const double>(in), std::span<double>(out));
+        TEST_ASSERT(approx_eq(out[0], 4.0) && approx_eq(out[1], 4.0));
+
+        CsrMatrix<double> A_nan(2, 2, {0, 1, 2}, {0, 1}, {qnan, 3.0});
+        Ilu0Preconditioner<double> ilu_nan(A_nan);
+        TEST_ASSERT(ilu_nan.status() == PreconditionerStatus::non_finite);
+        TEST_ASSERT(ilu_nan.non_finite_entries() >= 1);
+        TEST_ASSERT(std::isnan(ilu_nan.lu_values()[0]));
+    }
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+    // Failed analyze/factorize resets state to uninitialized and blocks apply().
+    {
+        CsrMatrix<double, int> A1(
+            3, 3,
+            {0, 2, 4, 6},
+            {0, 1, 1, 2, 0, 2},
+            {4.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+        );
+        CsrMatrix<double, int> A2(
+            3, 3,
+            {0, 2, 4, 6},
+            {0, 2, 0, 1, 1, 2},
+            {4.0, -1.0, -1.0, 4.0, -1.0, 4.0}
+        );
+        CsrMatrix<double, int> rect(2, 3, {0, 1, 2}, {0, 1}, {1.0, 2.0});
+
+        Ilu0Preconditioner<double, int> ilu(A1);
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::ok);
+
+        bool threw = false;
+        try { ilu.analyze(rect); } catch (const std::invalid_argument&) { threw = true; }
+        TEST_ASSERT(threw);
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::uninitialized);
+        TEST_ASSERT(!ilu.is_analyzed() && !ilu.is_factorized());
+
+        std::array<double, 3> in{1.0, 2.0, 3.0};
+        std::array<double, 3> out{0.0, 0.0, 0.0};
+        threw = false;
+        try { ilu.apply(std::span<const double>(in), std::span<double>(out)); }
+        catch (const std::logic_error&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        threw = false;
+        try { ilu.factorize(A1); } catch (const std::logic_error&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        ilu.analyze(A1);
+        TEST_ASSERT(ilu.is_analyzed() && !ilu.is_factorized());
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::uninitialized);
+        threw = false;
+        try { ilu.factorize(A2); } catch (const std::invalid_argument&) { threw = true; }
+        TEST_ASSERT(threw);
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::uninitialized);
+        TEST_ASSERT(!ilu.is_factorized());
+
+        threw = false;
+        try { ilu.apply(std::span<const double>(in), std::span<double>(out)); }
+        catch (const std::logic_error&) { threw = true; }
+        TEST_ASSERT(threw);
+
+        ilu.factorize(A1);
+        TEST_ASSERT(ilu.is_factorized());
+        TEST_ASSERT(ilu.status() == PreconditionerStatus::ok);
+    }
+#endif
+
+    // BlockJacobi stack-work boundary (16x16 -> 256 elements) and heap fallback (> 256).
+    {
+        constexpr std::size_t bs = 16;
+        std::vector<double> dense(bs * bs, 0.0);
+        for (std::size_t i = 0; i < bs; ++i) dense[i * bs + i] = 2.0;
+        auto A = CsrMatrix<double>::from_dense(dense.data(), bs, bs);
+        BlockJacobiPreconditioner<double> bj(A, bs);
+        TEST_ASSERT(bj.status() == PreconditionerStatus::ok);
+        TEST_ASSERT(bj.inv_blocks().size() == bs * bs);
+        for (std::size_t i = 0; i < bs; ++i) {
+            TEST_ASSERT(approx_eq(bj.inv_blocks()[i * bs + i], 0.5));
+        }
+        std::vector<double> in(bs, 2.0);
+        std::vector<double> out(bs, 0.0);
+        {
+            ZeroMallocGuard guard("block_jacobi_apply_bs16");
+            bj.apply(std::span<const double>(in), std::span<double>(out));
+        }
+        for (std::size_t i = 0; i < bs; ++i) TEST_ASSERT(approx_eq(out[i], 1.0));
+    }
+
+    {
+        constexpr std::size_t bs = 17;
+        std::vector<double> dense(bs * bs, 0.0);
+        for (std::size_t i = 0; i < bs; ++i) dense[i * bs + i] = 4.0;
+        auto A = CsrMatrix<double>::from_dense(dense.data(), bs, bs);
+#if !defined(KEISAN_STRICT_ZERO_MALLOC)
+        BlockJacobiPreconditioner<double> bj(A, bs);
+        TEST_ASSERT(bj.status() == PreconditionerStatus::ok);
+        TEST_ASSERT(bj.inv_blocks().size() == bs * bs);
+        TEST_ASSERT(approx_eq(bj.inv_blocks()[0], 0.25));
+        std::vector<double> in(bs, 4.0);
+        std::vector<double> out(bs, 0.0);
+        {
+            ZeroMallocGuard guard("block_jacobi_apply_bs17");
+            bj.apply(std::span<const double>(in), std::span<double>(out));
+        }
+        for (std::size_t i = 0; i < bs; ++i) TEST_ASSERT(approx_eq(out[i], 1.0));
+#elif !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+        bool threw = false;
+        try {
+            BlockJacobiPreconditioner<double> bj(A, bs);
+            (void)bj;
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        TEST_ASSERT(threw);
+#endif
+    }
+
+    // Non-finite preconditioner output leaves x untouched and reports a known residual.
+    {
+        CsrMatrix<double> A(
+            2, 2,
+            {0, 2, 4},
+            {0, 1, 0, 1},
+            {4.0, 1.0, 1.0, 3.0}
+        );
+        std::array<double, 2> b{2.0, 4.0};
+        auto poison = [qnan](std::span<const double>, std::span<double> out) {
+            for (std::size_t i = 0; i < out.size(); ++i) out[i] = qnan;
+        };
+
+        std::array<double, 2> x{10.0, -10.0};
+        std::vector<double> scratch(cg_preconditioned_scratch_size(2), 0.0);
+        KrylovResult<double> res{};
+        {
+            ZeroMallocGuard guard("cg_poison_precond");
+            res = cg_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                           std::span<double>(scratch), poison, 1e-12, 20);
+        }
+        TEST_ASSERT(res.status == KrylovStatus::non_finite && !res.converged);
+        TEST_ASSERT(std::isfinite(res.residual_norm));
+        TEST_ASSERT(x[0] == 10.0 && x[1] == -10.0);
+
+        x = {10.0, -10.0};
+        scratch.assign(gmres_preconditioned_scratch_size(2, 2), 0.0);
+        {
+            ZeroMallocGuard guard("gmres_poison_precond");
+            res = gmres_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                              std::span<double>(scratch), poison, 2, 1e-12, 20);
+        }
+        TEST_ASSERT(res.status == KrylovStatus::non_finite && !res.converged);
+        TEST_ASSERT(std::isfinite(res.residual_norm));
+        TEST_ASSERT(x[0] == 10.0 && x[1] == -10.0);
+
+        x = {10.0, -10.0};
+        scratch.assign(bicgstab_preconditioned_scratch_size(2), 0.0);
+        {
+            ZeroMallocGuard guard("bicgstab_poison_precond");
+            res = bicgstab_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                                 std::span<double>(scratch), poison, 1e-12, 20);
+        }
+        TEST_ASSERT(res.status == KrylovStatus::non_finite && !res.converged);
+        TEST_ASSERT(std::isfinite(res.residual_norm));
+        TEST_ASSERT(x[0] == 10.0 && x[1] == -10.0);
+    }
+
+    // Mid-iteration preconditioner failure preserves the last committed finite iterate.
+    {
+        CsrMatrix<double> A(
+            2, 2,
+            {0, 2, 4},
+            {0, 1, 0, 1},
+            {4.0, 1.0, 1.0, 3.0}
+        );
+        std::array<double, 2> b{1.0, 0.0};
+
+        // CG commits one finite iterate before the second preconditioner call fails.
+        {
+            std::array<double, 2> x{0.0, 0.0};
+            int calls = 0;
+            auto identity_then_poison = [&calls, qnan](std::span<const double> in, std::span<double> out) {
+                ++calls;
+                if (calls == 2) {
+                    for (std::size_t i = 0; i < out.size(); ++i) out[i] = qnan;
+                    return;
+                }
+                for (std::size_t i = 0; i < out.size(); ++i) out[i] = in[i];
+            };
+            std::vector<double> scratch(cg_preconditioned_scratch_size(2), 0.0);
+            KrylovResult<double> res{};
+            {
+                ZeroMallocGuard guard("cg_mid_precond_fail");
+                res = cg_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                               std::span<double>(scratch), identity_then_poison, 1e-12, 5);
+            }
+            TEST_ASSERT(res.status == KrylovStatus::non_finite);
+            TEST_ASSERT(calls == 2);
+            TEST_ASSERT(approx_eq(x[0], 0.25) && approx_eq(x[1], 0.0));
+        }
+
+        // GMRES fails inside the first cycle before committing a candidate x.
+        {
+            std::array<double, 2> x{10.0, -5.0};
+            int calls = 0;
+            auto identity_then_poison = [&calls, qnan](std::span<const double> in, std::span<double> out) {
+                ++calls;
+                if (calls == 2) {
+                    for (std::size_t i = 0; i < out.size(); ++i) out[i] = qnan;
+                    return;
+                }
+                for (std::size_t i = 0; i < out.size(); ++i) out[i] = in[i];
+            };
+            std::vector<double> scratch(gmres_preconditioned_scratch_size(2, 2), 0.0);
+            KrylovResult<double> res{};
+            {
+                ZeroMallocGuard guard("gmres_mid_precond_fail");
+                res = gmres_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                                  std::span<double>(scratch), identity_then_poison, 2, 1e-12, 10);
+            }
+            TEST_ASSERT(res.status == KrylovStatus::non_finite);
+            TEST_ASSERT(calls == 2);
+            TEST_ASSERT(x[0] == 10.0 && x[1] == -5.0);
+        }
+
+        // BiCGSTAB fails on the second preconditioner call before full-step x commit.
+        {
+            std::array<double, 2> b2{1.0, 2.0};
+            std::array<double, 2> x{10.0, -5.0};
+            int calls = 0;
+            auto identity_then_poison = [&calls, qnan](std::span<const double> in, std::span<double> out) {
+                ++calls;
+                if (calls == 2) {
+                    for (std::size_t i = 0; i < out.size(); ++i) out[i] = qnan;
+                    return;
+                }
+                for (std::size_t i = 0; i < out.size(); ++i) out[i] = in[i];
+            };
+            std::vector<double> scratch(bicgstab_preconditioned_scratch_size(2), 0.0);
+            KrylovResult<double> res{};
+            {
+                ZeroMallocGuard guard("bicgstab_mid_precond_fail");
+                res = bicgstab_solve(A.view(), std::span<const double>(b2), std::span<double>(x),
+                                     std::span<double>(scratch), identity_then_poison, 1e-12, 10);
+            }
+            TEST_ASSERT(res.status == KrylovStatus::non_finite);
+            TEST_ASSERT(calls == 2);
+            TEST_ASSERT(x[0] == 10.0 && x[1] == -5.0);
+        }
+    }
+
+    // Zero RHS: finite A converges to x = 0; non-finite A reports non_finite and preserves x.
+    {
+        CsrMatrix<double> A(
+            2, 2,
+            {0, 2, 4},
+            {0, 1, 0, 1},
+            {4.0, 1.0, 1.0, 3.0}
+        );
+        CsrMatrix<double> A_nf(2, 2, {0, 1, 2}, {0, 1}, {qnan, 1.0});
+        std::array<double, 2> zero_b{0.0, 0.0};
+
+        std::array<double, 2> x{7.0, -3.0};
+        std::vector<double> scratch(cg_scratch_size(2), 0.0);
+        {
+            ZeroMallocGuard guard("cg_zero_rhs");
+            auto res = cg_solve(A.view(), std::span<const double>(zero_b), std::span<double>(x),
+                                std::span<double>(scratch), 1e-12, 20);
+            TEST_ASSERT(res.converged && res.status == KrylovStatus::converged);
+        }
+        TEST_ASSERT(x[0] == 0.0 && x[1] == 0.0);
+
+        x = {7.0, -3.0};
+        scratch.assign(gmres_scratch_size(2, 2), 0.0);
+        {
+            ZeroMallocGuard guard("gmres_zero_rhs");
+            auto res = gmres_solve(A.view(), std::span<const double>(zero_b), std::span<double>(x),
+                                   std::span<double>(scratch), 2, 1e-12, 20);
+            TEST_ASSERT(res.converged && res.status == KrylovStatus::converged);
+        }
+        TEST_ASSERT(x[0] == 0.0 && x[1] == 0.0);
+
+        x = {7.0, -3.0};
+        scratch.assign(bicgstab_scratch_size(2), 0.0);
+        {
+            ZeroMallocGuard guard("bicgstab_zero_rhs");
+            auto res = bicgstab_solve(A.view(), std::span<const double>(zero_b), std::span<double>(x),
+                                      std::span<double>(scratch), 1e-12, 20);
+            TEST_ASSERT(res.converged && res.status == KrylovStatus::converged);
+        }
+        TEST_ASSERT(x[0] == 0.0 && x[1] == 0.0);
+
+        // Non-finite matrix entries must not be hidden by the zero-RHS shortcut.
+        x = {7.0, -3.0};
+        scratch.assign(cg_scratch_size(2), 0.0);
+        {
+            auto res = cg_solve(A_nf.view(), std::span<const double>(zero_b), std::span<double>(x),
+                                std::span<double>(scratch), 1e-12, 20);
+            TEST_ASSERT(res.status == KrylovStatus::non_finite && !res.converged);
+            TEST_ASSERT(!std::isfinite(res.residual_norm));
+        }
+        TEST_ASSERT(x[0] == 7.0 && x[1] == -3.0);
+
+        x = {7.0, -3.0};
+        scratch.assign(gmres_scratch_size(2, 2), 0.0);
+        {
+            auto res = gmres_solve(A_nf.view(), std::span<const double>(zero_b), std::span<double>(x),
+                                   std::span<double>(scratch), 2, 1e-12, 20);
+            TEST_ASSERT(res.status == KrylovStatus::non_finite && !res.converged);
+            TEST_ASSERT(!std::isfinite(res.residual_norm));
+        }
+        TEST_ASSERT(x[0] == 7.0 && x[1] == -3.0);
+
+        x = {7.0, -3.0};
+        scratch.assign(bicgstab_scratch_size(2), 0.0);
+        {
+            auto res = bicgstab_solve(A_nf.view(), std::span<const double>(zero_b), std::span<double>(x),
+                                      std::span<double>(scratch), 1e-12, 20);
+            TEST_ASSERT(res.status == KrylovStatus::non_finite && !res.converged);
+            TEST_ASSERT(!std::isfinite(res.residual_norm));
+        }
+        TEST_ASSERT(x[0] == 7.0 && x[1] == -3.0);
+    }
+
+    // GMRES converged result also satisfies the recomputed true residual.
+    {
+        CsrMatrix<double> A(
+            4, 4,
+            {0, 2, 5, 8, 10},
+            {0, 1, 0, 1, 2, 1, 2, 3, 2, 3},
+            {4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+        );
+        std::array<double, 4> b{1.0, 2.0, 3.0, 4.0};
+        std::array<double, 4> x{0.0, 0.0, 0.0, 0.0};
+        std::vector<double> scratch(gmres_scratch_size(4, 2), 0.0);
+        KrylovResult<double> res{};
+        {
+            ZeroMallocGuard guard("gmres_true_residual");
+            res = gmres_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                              std::span<double>(scratch), 2, 1e-12, 100);
+        }
+        TEST_ASSERT(res.converged);
+        std::array<double, 4> y{};
+        spmv(A.view(), std::span<const double>(x), std::span<double>(y));
+        double true_sq = 0.0;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const double d = b[i] - y[i];
+            true_sq += d * d;
+        }
+        TEST_ASSERT(std::sqrt(true_sq) < 1e-9);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -4285,8 +5157,10 @@ int main() {
     test_issue_36_37_43_regressions();
     test_sparse_validation_and_safety();
     test_issues_39_40_44();
+    test_validation_and_overflow_hardening();
     test_issue_52_mdspan_regressions();
     test_issues_47_51();
+    test_preconditioner_status_and_staging();
     test_issue_48_regressions();
     test_issues_46_49_50_53();
     test_issue_55_regressions();

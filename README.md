@@ -9,7 +9,9 @@
   <a href="https://github.com/maithreyanprabhu2907-prog/keisanpp/actions/workflows/ci.yml"><img src="https://github.com/maithreyanprabhu2907-prog/keisanpp/actions/workflows/ci.yml/badge.svg" alt="C++26 GCC 16 CI" /></a>
 </p>
 
-**A zero-allocation, header-only C++20 vector, tensor, & sparse linear algebra library** powered by portable `std::simd` (C++26) / SIMD fallbacks, OpenMP, and SYCL-compatible expression templates.
+**A header-only C++20 vector, tensor, & sparse linear algebra library with zero-allocation hot loops** powered by portable `std::simd` (C++26) / SIMD fallbacks, OpenMP, and SYCL-compatible expression templates.
+
+Allocation scope is explicit: pre-sized destinations, caller-provided scratch spans, and `WorkspaceArena` paths perform no hidden heap allocation, while owning setup/analyze operations allocate their persistent storage, partial-overlap fallbacks above the stack threshold allocate unless `KEISAN_STRICT_ZERO_MALLOC` is defined, and `WorkspaceArena` throws if its caller-provided capacity is exhausted. See [docs/sparse.md](docs/sparse.md) and [docs/views.md](docs/views.md) for the exact per-operation contracts.
 
 ![keisan++ Architecture](docs/architecture.svg)
 
