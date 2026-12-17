@@ -60,9 +60,9 @@
 | [`solve_batched_soa` / `try_solve_batched_soa`](ktensor.md#solve_batched_soa) | `solve_batched_soa<N>(A, b, x, count)` | Solve `count` small $N\times N$ linear systems at once (`1 <= N <= 32`, SIMD across batch) |
 | [`lu_factor_batched_soa` / `try_lu_factor_batched_soa`](ktensor.md#lu_factor_batched_soa--lu_solve_batched_soa) | `lu_factor_batched_soa<N>(A, lu, piv, count)` | Factor `count` $N\times N$ matrices once for reuse (`BatchSolveResult` on `try_*`) |
 | [`lu_solve_batched_soa`](ktensor.md#lu_factor_batched_soa--lu_solve_batched_soa) | `lu_solve_batched_soa<N>(lu, piv, b, x, count)` | Solve using pre-factored `lu` and `piv` |
-| [`CsrMatrix` / `CsrMatrixView` / `spmv`](ktensor.md#sparse-csr--krylov) | `spmv(A_csr, x, y)` | Zero-malloc CSR sparse matrix-vector multiply (OpenMP-enabled) |
-| [`JacobiPreconditioner`](ktensor.md#sparse-csr--krylov) | `JacobiPreconditioner(A_csr)` | Zero-malloc diagonal Jacobi preconditioner for `cg_solve` / `gmres_solve` |
-| [`cg_solve` / `gmres_solve`](ktensor.md#sparse-csr--krylov) | `cg_solve(A, b, x, ...)` | Zero-malloc Conjugate Gradient & restarted GMRES(m) (with `PrecondFn`) returning `KrylovResult` |
+| [`CsrMatrix` / `CsrMatrixView` / `spmv`](sparse.md#csr-storage--spmv) | `spmv(A_csr, x, y)` | CSR sparse matrix-vector multiply with explicit scratch/alias contracts (OpenMP-enabled) |
+| [`JacobiPreconditioner` / `BlockJacobiPreconditioner` / `Ilu0Preconditioner`](sparse.md#preconditioners) | `JacobiPreconditioner(A_csr)` | Preconditioners with zero-allocation `apply`; setup allocates persistent state and exposes `status()` / failure counters |
+| [`cg_solve` / `gmres_solve` / `bicgstab_solve`](sparse.md#scoped-allocation-krylov-solvers) | `cg_solve(A, b, x, ...)` | Krylov solvers using caller scratch or `WorkspaceArena`, returning `KrylovResult` with `KrylovStatus` |
 | [`gather` / `scatter_add`](ktensor.md#gather--scatter_add) | `gather(dst, src, idx)` / `scatter_add(dst, src, idx)` | Copy from / add into indexed positions (`dst, src, indices, count`) |
 | [`broadcast_multiply`](ktensor.md#broadcast_multiply) | `broadcast_multiply(data, n, factor)` | Multiply every element in place by `factor` |
 | [`transpose_aos_to_soa` / `transpose_soa_to_aos`](ktensor.md#transpose_aos_to_soa--transpose_soa_to_aos) | `transpose_*(src, dst, elems, comps)` | Switch between interleaved (`[e][c]`) and grouped (`[c][e]`) data |

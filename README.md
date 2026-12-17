@@ -80,7 +80,7 @@ include/keisan/ksimd.hpp           Portable SIMD backend traits (C++20 AVX2/NEON
 include/keisan/kreduce.hpp         ReductionPolicy (FAST / REPRODUCIBLE), sum/dot/norm_*/reduce_*
 include/keisan/ktensor.hpp         matvec*, contract_axis*, batched NxN solvers, gather/scatter_add
 include/keisan/views.hpp           Non-owning MatrixView, TensorView3D, and std::mdspan interop
-include/keisan/sparse.hpp          Zero-malloc CsrMatrix/CsrMatrixView, JacobiPreconditioner, spmv, cg_solve, gmres_solve
+include/keisan/sparse.hpp          CSR matrices, spmv, Jacobi/BlockJacobi/ILU(0) preconditioners, cg/gmres/bicgstab solvers
 examples/                          Runnable micro-examples (01..05)
 tests/                             CTest suite (vector_math_test, audit_math, edge_cases_test, no_intrinsics_test)
 benchmarks/                        regression_bench, benchmark, opt_compare

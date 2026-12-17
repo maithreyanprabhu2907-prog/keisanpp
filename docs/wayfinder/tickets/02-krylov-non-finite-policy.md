@@ -16,4 +16,4 @@ In `include/keisan/sparse.hpp` (`cg_solve_impl`, `gmres_solve_impl`, `bicgstab_s
 
 - **Option (B) selected (superseding the earlier Option A decision):** Candidate `x` updates are staged in caller-provided scratch and validated before commit, so on `non_finite` status the output vector retains the last committed finite iterate (or the caller's initial finite `x` when no iterate has been committed).
 - Convergence is reported only after recomputing the true residual; zero-RHS shortcuts validate `A * 0` first so non-finite matrix entries still report `non_finite` without overwriting `x`.
-- `max_iterations` and `stagnated` continue to retain the last completed iterate.
+- `max_iterations`, `stagnated`, and `breakdown` continue to retain the last completed iterate.

@@ -34,7 +34,7 @@ Preconditioner `apply()` requires successful setup (`status() != uninitialized`)
 
 ## Scoped Allocation Krylov Solvers
 
-All three solvers support unpreconditioned and right-preconditioned overloads, `std::span` scratch or `WorkspaceArena&` (automatically scoped, throwing if arena capacity is exhausted), combined `rtol`/`atol` stopping (`tol_abs = atol + rtol * ||b||`), breakdown/stagnation/non-finite detection (`KrylovResult` with `KrylovStatus`), and optional zero-allocation `observer(iter, res_norm)` callbacks. A `converged` result is reported only after recomputing the true residual at convergence.
+All three solvers support unpreconditioned and right-preconditioned overloads, `std::span` scratch or `WorkspaceArena&` (automatically scoped, throwing if arena capacity is exhausted), combined `rtol`/`atol` stopping (`tol_abs = atol + rtol * ||b||`), breakdown/stagnation/non-finite detection (`KrylovResult` with `KrylovStatus`), and optional zero-allocation `observer(iter, res_norm)` callbacks. A `converged` result is reported only after recomputing the true residual at convergence. On `max_iterations`, `stagnated`, or `breakdown`, `x` retains the last completed iterate; on `non_finite`, it retains the last committed finite iterate.
 
 | Solver | Scratch Size Helper | Best For |
 |---|---|---|

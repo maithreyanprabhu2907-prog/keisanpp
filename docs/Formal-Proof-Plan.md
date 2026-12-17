@@ -157,7 +157,7 @@ Assumptions must be explicit. A harness must not `assume` away malformed input t
 
 - Formalize CSR invariants (`validate_csr_*`: `row_offsets`, terminal `nnz`, sorted/valid column indices) via `sea bpf` + Lean 4.
 - Specify `spmv` semantics, `Ilu0Preconditioner::analyze()` (`analyzed_ = false` reset before validation/allocation), and `BlockJacobiPreconditioner::setup()` (identity block substitution on `singular` zero/non-finite pivot or entry, per [`GLOSSARY.md`](../GLOSSARY.md)).
-- Formalize Krylov solver (`cg_solve_impl`, `gmres_solve_impl`, `bicgstab_solve_impl`) status transitions (`converged`, `max_iterations`, `stagnated`, `non_finite`). A `converged` result implies the residual norm satisfies the caller's tolerance, not a solution-error bound without conditioning assumptions.
+- Formalize Krylov solver (`cg_solve_impl`, `gmres_solve_impl`, `bicgstab_solve_impl`) status transitions (`converged`, `max_iterations`, `stagnated`, `breakdown`, `non_finite`). A `converged` result implies the residual norm satisfies the caller's tolerance, not a solution-error bound without conditioning assumptions.
 
 ### OpenMP and concurrency
 
@@ -188,7 +188,7 @@ Assumptions must be explicit. A harness must not `assume` away malformed input t
 Per [`GLOSSARY.md`](../GLOSSARY.md) and `include/keisan/sparse.hpp`:
 
 1. **Validation failure before writes:** Checked builds reject invalid dimensions/inputs before mutating output buffers.
-2. **`max_iterations` / `stagnated`:** The last completed iterate is retained in the output vector `x`.
+2. **`max_iterations` / `stagnated` / `breakdown`:** The last completed iterate is retained in the output vector `x`.
 3. **`non_finite` during an update:** In `cg_solve_impl`, `bicgstab_solve_impl`, and `gmres_solve_impl`, candidate `x` updates are computed and validated (`all_finite`) in caller-provided scratch before being committed, so on `non_finite` the output vector retains the last committed finite iterate (or the caller's initial finite `x` before the first commit). Convergence requires recomputing the true residual; zero-RHS shortcuts still validate `A * 0` and report `non_finite` if it is non-finite.
 4. **`singular` (batched SoA / preconditioners):** In batched SoA operations, failing lanes leave their output untouched while prior non-singular lanes commit; in `JacobiPreconditioner` and `BlockJacobiPreconditioner`, singular/non-finite diagonals or blocks fall back to `1.0` / identity and are reported via `status()` and counters. Preconditioner `apply()` rejects uninitialized/failed-setup state with `std::logic_error`.
 
