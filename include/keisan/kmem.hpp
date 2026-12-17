@@ -289,7 +289,6 @@ namespace keisan {
                 return {};
             }
             const std::size_t aligned_offset = plan.aligned_offset;
-            offset_ = plan.next_offset;
 #if defined(__has_feature)
 #if __has_feature(type_sanitizer)
             __builtin_memset(buffer_ + aligned_offset, 0, count * sizeof(T));
@@ -300,6 +299,8 @@ namespace keisan {
 #else
             T* ptr = ::new (static_cast<void*>(buffer_ + aligned_offset)) T[count];
 #endif
+            // Commit the bump offset only after element lifetime/construction succeeds.
+            offset_ = plan.next_offset;
             return std::span<T>(ptr, count);
         }
 
