@@ -30,6 +30,9 @@ Solver status indicating the iteration budget was exhausted before reaching tole
 ### Stagnated (`stagnated`)
 Solver status indicating progress stalled before reaching tolerance; the last completed iterate is retained in the output vector.
 
+### Breakdown (`breakdown`)
+Solver status indicating a recurrence coefficient or inner GMRES solve broke down before reaching tolerance; the last completed iterate is retained in the output vector.
+
 ### Non-Finite (`non_finite`)
 Solver status indicating a NaN or infinity was encountered during iteration; candidate updates are staged and validated before committing so the output vector retains the last finite iterate.
 
