@@ -3,6 +3,7 @@ if(NOT KEISAN_BUILD_TESTS)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/GoogleTest.cmake")
+add_subdirectory(support)
 
 function(keisan_add_gtest target)
     cmake_parse_arguments(ARG "" "" "SOURCES;LABELS" ${ARGN})
