@@ -266,6 +266,8 @@ if(KEISAN_BUILD_TESTS)
             )
         endforeach()
     endif()
+
+    add_subdirectory(tests)
 endif()
 
 if(KEISAN_BUILD_FUZZERS)
