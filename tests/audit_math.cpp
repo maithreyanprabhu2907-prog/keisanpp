@@ -34,12 +34,12 @@ void audit_contract_axis() {
 
         // --- Axis 0 (X) ---
         {
-            std::vector<double> D(nx * nx);
+            std::vector<double> D(nx * nx, 0.0);
             for (std::size_t i = 0; i < nx; ++i)
                 for (std::size_t j = 0; j < nx; ++j)
                     D[i * nx + j] = (i == j) ? 2.0 : 0.5 * (i + j + 1);
 
-            std::vector<double> in(total);
+            std::vector<double> in(total, 0.0);
             for (std::size_t i = 0; i < total; ++i) in[i] = static_cast<double>(i + 1);
 
             std::vector<double> out_ref(total, 0.0);
@@ -78,12 +78,12 @@ void audit_contract_axis() {
 
         // --- Axis 1 (Y) ---
         {
-            std::vector<double> D(ny * ny);
+            std::vector<double> D(ny * ny, 0.0);
             for (std::size_t i = 0; i < ny; ++i)
                 for (std::size_t j = 0; j < ny; ++j)
                     D[i * ny + j] = (i == j) ? 3.0 : 0.25 * (i - j + 2);
 
-            std::vector<double> in(total);
+            std::vector<double> in(total, 0.0);
             for (std::size_t i = 0; i < total; ++i) in[i] = static_cast<double>(i + 1);
 
             std::vector<double> out_ref(total, 0.0);
@@ -122,12 +122,12 @@ void audit_contract_axis() {
 
         // --- Axis 2 (Z) ---
         {
-            std::vector<double> D(nz * nz);
+            std::vector<double> D(nz * nz, 0.0);
             for (std::size_t i = 0; i < nz; ++i)
                 for (std::size_t j = 0; j < nz; ++j)
                     D[i * nz + j] = (i == j) ? 1.5 : 0.1 * (i + 2 * j);
 
-            std::vector<double> in(total);
+            std::vector<double> in(total, 0.0);
             for (std::size_t i = 0; i < total; ++i) in[i] = static_cast<double>(i + 1);
 
             std::vector<double> out_ref(total, 0.0);

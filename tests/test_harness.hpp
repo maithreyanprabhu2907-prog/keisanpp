@@ -82,7 +82,7 @@ inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
     return p;
 }
 
-inline void free_aligned_impl(void* ptr) noexcept {
+[[gnu::noinline]] inline void free_aligned_impl(void* ptr) noexcept {
     std::free(ptr);
 }
 

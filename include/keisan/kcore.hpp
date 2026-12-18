@@ -1670,6 +1670,8 @@ namespace keisan {
             CompoundFn fn) noexcept {
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
+            // Never read past the source view even when size checks are compiled out.
+            if (storage.size() < n) { n = storage.size(); }
             auto load_p = [&](std::size_t idx) -> V {
                 if constexpr (DstAligned) { return V::loada(p + idx); }
                 else { return V::loadu(p + idx); }

@@ -1074,13 +1074,13 @@ void test_option_a_for_type() {
         // Axis X: 4 -> 6
         {
             const std::size_t out_dim = 6;
-            std::vector<T> D(out_dim * nx, T{0});
+            std::vector<T> D(out_dim * nx);
             for (std::size_t r = 0; r < out_dim; ++r) {
                 for (std::size_t c = 0; c < nx; ++c) {
                     D[r * nx + c] = static_cast<T>((r + 1) * (c + 2)) * T{0.1};
                 }
             }
-            std::vector<T> out(out_dim * ny * nz, T{0});
+            std::vector<T> out(out_dim * ny * nz);
             {
                 ZeroMallocGuard guard("contract_axis_rect_x");
                 contract_axis_rectangular<Axis::X, 6, 4>(D.data(), in.data(), out.data(), out_dim, nx, ny, nz);
@@ -1129,13 +1129,13 @@ void test_option_a_for_type() {
         // Axis Y: 3 -> 5
         {
             const std::size_t out_dim = 5;
-            std::vector<T> D(out_dim * ny, T{0});
+            std::vector<T> D(out_dim * ny);
             for (std::size_t r = 0; r < out_dim; ++r) {
                 for (std::size_t c = 0; c < ny; ++c) {
                     D[r * ny + c] = static_cast<T>(r + 2 * c + 1) * T{0.15};
                 }
             }
-            std::vector<T> out(nx * out_dim * nz, T{0});
+            std::vector<T> out(nx * out_dim * nz);
             {
                 ZeroMallocGuard guard("contract_axis_rect_y");
                 contract_axis_rectangular<Axis::Y>(std::span<const T>(D), std::span<const T>(in), std::span<T>(out),
@@ -3122,14 +3122,14 @@ void test_sparse_validation_and_safety() {
     // Issue #42: Preconditioner apply() exact in-place vs partial overlap
     {
         CsrMatrix<double> A(4, 4, {0, 1, 2, 3, 4}, {0, 1, 2, 3}, {2.0, 4.0, 5.0, 10.0});
-        JacobiPreconditioner<double> jac(A);
+        JacobiPreconditioner<double> jac_issue42(A);
         BlockJacobiPreconditioner<double> bjac1(A, 1);
         BlockJacobiPreconditioner<double> bjac2(A, 2);
         Ilu0Preconditioner<double> ilu(A);
 
         // Exact in-place should succeed for Jacobi, BlockJacobi(bs=1), and Ilu0
         std::vector<double> v_jac{2.0, 8.0, 10.0, 20.0};
-        jac.apply(std::span<double>(v_jac), std::span<double>(v_jac));
+        jac_issue42.apply(std::span<double>(v_jac), std::span<double>(v_jac));
         TEST_ASSERT(approx_eq(v_jac[0], 1.0) && approx_eq(v_jac[1], 2.0) &&
                     approx_eq(v_jac[2], 2.0) && approx_eq(v_jac[3], 2.0));
 
@@ -3159,7 +3159,7 @@ void test_sparse_validation_and_safety() {
         auto out_ov = std::span<double>(buf.data() + 1, 4);
 
         threw = false;
-        try { jac.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
+        try { jac_issue42.apply(in_ov, out_ov); } catch (const std::invalid_argument&) { threw = true; }
         TEST_ASSERT(threw);
 
         threw = false;
@@ -3182,7 +3182,7 @@ void test_sparse_validation_and_safety() {
             std::span<double> out_d(alias_buf.data(), 2);
 
             threw = false;
-            try { jac.apply(in_u64, out_d); } catch (const std::invalid_argument&) { threw = true; }
+            try { jac_issue42.apply(in_u64, out_d); } catch (const std::invalid_argument&) { threw = true; }
             TEST_ASSERT(threw);
 
             threw = false;
