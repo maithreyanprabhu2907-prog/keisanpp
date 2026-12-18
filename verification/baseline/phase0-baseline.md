@@ -1,29 +1,29 @@
 # Phase 0 Baseline
 
 Reference commit: `1776b86` (`chore: land robustness and production cleanup baseline`).
-Matrix re-runs after the Phase 0 source fixes were made against `e0770f8` plus the working-tree fixes committed with this report.
+Final matrix re-run executed from a clean detached worktree at `bf43735` (`chore: record Phase 0 baseline and fix matrix build failures`), after all Phase 0 source fixes were committed.
 Captured: 2026-12-17/18 (UTC).
 
 ## CI matrix timings
 
 | Job | Result | Wall seconds | Notes |
 |---|---|---:|---|
-| `gcc_release_avx2` | PASS | 128.00 | Re-run after source fixes; initial run failed (126.98s) on GCC 16 C++26 `-Wmaybe-uninitialized`. |
-| `gcc_debug_asan_ubsan` | PASS | 317.00 | Re-run after source fixes; initial run failed (304.03s) on ASan/UBSan `mismatched-new-delete` in the test allocation harness. |
-| `clang_release_avx2` | PASS | 72.00 | |
-| `gcc_stable_cpp20_release` | PASS | 120.36 | |
-| `clang_stable_cpp20_release` | PASS | 65.64 | |
-| `clang_tsan` | PASS | 57.00 | |
-| `package_consumer` | PASS | 2.64 | |
-| `macro_matrix` | PASS | 273.00 | Re-run after source fixes; initial run failed (279.90s). Sub-jobs: `mm_strict` 94s, `mm_noexc` 92s, `mm_nosimd` 34s, `mm_nochecks` 53s. |
-| `differential_oracle` | PASS | 47.75 | |
-| `simd_vs_scalar` | PASS | 92.53 | AVX-512F execution skipped: `qemu-x86_64` absent and host has no AVX-512F. |
-| `eigen_compare` | PASS | 164.18 | |
-| `fuzz_replay` | PASS | 6.08 | |
-| `tysan` | PASS | 63.59 | |
-| `coverage` | PASS | 35.71 | 80% line / 60% branch thresholds pass. |
-| `assurance_ctest` | PASS | 85.41 | |
-| `lean` | PASS | 12.25 | |
+| `gcc_release_avx2` | PASS | 128.00 | |
+| `gcc_debug_asan_ubsan` | PASS | 313.00 | |
+| `clang_release_avx2` | PASS | 69.00 | |
+| `gcc_stable_cpp20_release` | PASS | 117.00 | |
+| `clang_stable_cpp20_release` | PASS | 62.00 | |
+| `clang_tsan` | PASS | 55.00 | |
+| `package_consumer` | PASS | 2.00 | |
+| `macro_matrix` | PASS | 285.00 | Full 18-target macro mix. |
+| `differential_oracle` | PASS | 49.00 | |
+| `simd_vs_scalar` | PASS | 93.00 | AVX-512F execution skipped: `qemu-x86_64` absent and host has no AVX-512F. |
+| `eigen_compare` | PASS | 170.00 | |
+| `fuzz_replay` | PASS | 6.00 | |
+| `tysan` | PASS | 85.00 | |
+| `coverage` | PASS | 35.00 | 80% line / 60% branch thresholds pass. |
+| `assurance_ctest` | PASS | 119.00 | |
+| `lean` | PASS | 18.00 | |
 
 Source-level fixes made during Phase 0 (no warning/analyzer suppression):
 - Default-initialized `std::vector` allocations in `tests/audit_math.cpp` and `tests/edge_cases_test.cpp`, and renamed a shadowing `jac` to `jac_issue42` in `tests/edge_cases_test.cpp`, resolving GCC 16 C++26 `-Wmaybe-uninitialized`.
@@ -36,14 +36,14 @@ Generated from the `coverage` job (`llvm-cov` JSON, thresholds 80% lines / 60% b
 
 | Scope | Lines | Branches | Functions | Regions |
 |---|---:|---:|---:|---:|
-| **Total** | **86.82%** (7009/8073) | **66.73%** (2264/3393) | **97.95%** (764/780) | **79.13%** (5078/6417) |
-| `include/keisan/kcore.hpp` | 89.68% | 74.38% | 98.07% | 88.25% |
+| **Total** | **86.97%** (7116/8182) | **66.72%** (2269/3401) | **97.83%** (768/785) | **79.30%** (5106/6439) |
+| `include/keisan/kcore.hpp` | 89.69% | 74.23% | 98.07% | 88.16% |
 | `include/keisan/kmem.hpp` | 98.25% | 58.57% | 100.00% | 75.00% |
-| `include/keisan/kreduce.hpp` | 84.76% | 73.10% | 98.82% | 84.40% |
-| `include/keisan/ksimd.hpp` | 94.55% | 70.83% | 92.05% | 89.58% |
-| `include/keisan/ktensor.hpp` | 91.66% | 69.54% | 100.00% | 79.57% |
+| `include/keisan/kreduce.hpp` | 84.73% | 73.02% | 98.82% | 84.34% |
+| `include/keisan/ksimd.hpp` | 92.92% | 76.00% | 92.22% | 89.47% |
+| `include/keisan/ktensor.hpp` | 91.86% | 69.05% | 100.00% | 79.48% |
 | `include/keisan/sparse.hpp` | 82.82% | 63.58% | 99.29% | 77.54% |
-| `include/keisan/views.hpp` | 77.19% | 59.81% | 96.72% | 70.30% |
+| `include/keisan/views.hpp` | 78.02% | 60.46% | 95.16% | 71.47% |
 
 ## Toolchains and available checks
 
