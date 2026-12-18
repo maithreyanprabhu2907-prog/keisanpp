@@ -71,6 +71,27 @@ namespace keisan {
             return {CsrStatus::ok, a * b};
         }
 
+        template<typename T>
+        [[nodiscard]] constexpr bool exceeds_drop_tol(const T& val, real_of_t<T> drop_tol) noexcept {
+            if (drop_tol == real_of_t<T>{0}) {
+                return val != T{0};
+            }
+            if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+                if (drop_tol < real_of_t<T>{0}) {
+                    return true;
+                }
+                using U = std::make_unsigned_t<T>;
+                const U mag = (val < T{0})
+                    ? static_cast<U>(U{0} - static_cast<U>(val))
+                    : static_cast<U>(val);
+                return mag > static_cast<U>(drop_tol);
+            } else if constexpr (std::is_integral_v<T>) {
+                return val > drop_tol;
+            } else {
+                return std::abs(val) > drop_tol;
+            }
+        }
+
         template<typename IndexT>
         [[nodiscard]] KEISAN_HOST_DEVICE constexpr CsrValidateResult validate_csr_row_ptr_leaf(
             std::size_t rows,
@@ -379,9 +400,7 @@ namespace keisan {
                 row_ptr[r] = static_cast<IndexT>(count);
                 for (std::size_t c = 0; c < cols; ++c) {
                     const T& val = row_data[c];
-                    const bool keep = (drop_tol == real_of_t<T>{0})
-                        ? (val != T{0})
-                        : (std::abs(val) > drop_tol);
+                    const bool keep = detail::exceeds_drop_tol(val, drop_tol);
                     if (keep) {
                         if (count >= kMaxIndex) {
                             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: CsrMatrix::from_dense nnz exceeds IndexT capacity");
@@ -1436,12 +1455,12 @@ namespace keisan {
         KrylovStatus status = KrylovStatus::max_iterations;
     };
 
-    [[nodiscard]] constexpr std::size_t cg_scratch_size(std::size_t n) noexcept {
-        return 3 * n;
+    [[nodiscard]] constexpr std::size_t cg_scratch_size(std::size_t n) {
+        return detail::checked_mul_size(3, n, "keisan: cg_scratch_size overflow");
     }
 
-    [[nodiscard]] constexpr std::size_t cg_preconditioned_scratch_size(std::size_t n) noexcept {
-        return 4 * n;
+    [[nodiscard]] constexpr std::size_t cg_preconditioned_scratch_size(std::size_t n) {
+        return detail::checked_mul_size(4, n, "keisan: cg_preconditioned_scratch_size overflow");
     }
 
     [[nodiscard]] constexpr std::size_t gmres_scratch_size(std::size_t n, std::size_t restart = 30) {
@@ -1465,12 +1484,16 @@ namespace keisan {
         );
     }
 
-    [[nodiscard]] constexpr std::size_t bicgstab_scratch_size(std::size_t n) noexcept {
-        return 6 * n;
+    [[nodiscard]] constexpr std::size_t bicgstab_scratch_size(std::size_t n) {
+        return detail::checked_mul_size(6, n, "keisan: bicgstab_scratch_size overflow");
     }
 
-    [[nodiscard]] constexpr std::size_t bicgstab_preconditioned_scratch_size(std::size_t n) noexcept {
-        return bicgstab_scratch_size(n) + n;
+    [[nodiscard]] constexpr std::size_t bicgstab_preconditioned_scratch_size(std::size_t n) {
+        return detail::checked_add_size(
+            bicgstab_scratch_size(n),
+            n,
+            "keisan: bicgstab_preconditioned_scratch_size overflow"
+        );
     }
 
     namespace detail {
@@ -1701,6 +1724,15 @@ namespace keisan {
                 return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::max_iterations};
             }
 
+            auto real_dot_conj_checked = [](const auto& a, const auto& b, RealT& out) noexcept -> bool {
+                const auto raw = dot_conj(a, b);
+                if (!detail::finite_scalar_value(raw)) {
+                    return false;
+                }
+                out = std::real(raw);
+                return true;
+            };
+
             if constexpr (HasPrecond) {
                 apply_precond(std::span<const VecT>(r.data(), n), z);
                 if (!detail::all_finite(std::span<const VecT>(z.data(), n))) {
@@ -1710,18 +1742,20 @@ namespace keisan {
             } else {
                 assign_into(p.data(), n, std::span<const VecT>(r.data(), n));
             }
-            RealT rz_old = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
-            if (!std::isfinite(rz_old) || rz_old <= RealT{0}) {
-                return KrylovResult<RealT>{false, 0, r_norm, false,
-                    std::isfinite(rz_old) ? KrylovStatus::breakdown : KrylovStatus::non_finite};
+            RealT rz_old = RealT{0};
+            if (!(HasPrecond ? real_dot_conj_checked(r, z, rz_old) : real_dot_conj_checked(r, r, rz_old))) {
+                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::non_finite};
+            }
+            if (rz_old <= RealT{0}) {
+                return KrylovResult<RealT>{false, 0, r_norm, false, KrylovStatus::breakdown};
             }
 
             detail::StagnationTracker<RealT> stagnation(r_norm, 16);
 
             for (std::size_t iter = 1; iter <= max_iters; ++iter) {
                 spmv(A, p, Ap);
-                const RealT pAp = std::real(dot_conj(p, Ap));
-                if (!std::isfinite(pAp)) {
+                RealT pAp = RealT{0};
+                if (!real_dot_conj_checked(p, Ap, pAp)) {
                     return KrylovResult<RealT>{false, iter - 1, r_norm, false, KrylovStatus::non_finite};
                 }
                 if (!(pAp > RealT{0})) {
@@ -1769,10 +1803,11 @@ namespace keisan {
                     } else {
                         assign_into(p.data(), n, std::span<const VecT>(r.data(), n));
                     }
-                    rz_old = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
-                    if (!std::isfinite(rz_old) || rz_old <= RealT{0}) {
-                        return KrylovResult<RealT>{false, iter, r_norm, false,
-                            std::isfinite(rz_old) ? KrylovStatus::breakdown : KrylovStatus::non_finite};
+                    if (!(HasPrecond ? real_dot_conj_checked(r, z, rz_old) : real_dot_conj_checked(r, r, rz_old))) {
+                        return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
+                    }
+                    if (rz_old <= RealT{0}) {
+                        return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::breakdown};
                     }
                     stagnation.reset(r_norm);
                     continue;
@@ -1788,8 +1823,8 @@ namespace keisan {
                         return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                     }
                 }
-                const RealT rz_new = std::real(HasPrecond ? dot_conj(r, z) : dot_conj(r, r));
-                if (!std::isfinite(rz_new)) {
+                RealT rz_new = RealT{0};
+                if (!(HasPrecond ? real_dot_conj_checked(r, z, rz_new) : real_dot_conj_checked(r, r, rz_new))) {
                     return KrylovResult<RealT>{false, iter, r_norm, false, KrylovStatus::non_finite};
                 }
                 if (rz_old == RealT{0} || rz_new <= RealT{0}) {
@@ -2205,6 +2240,15 @@ namespace keisan {
                 return KrylovResult<RealT>{false, 0, res_norm, false, KrylovStatus::max_iterations};
             }
 
+            auto normalize_col = [&](std::span<VecT> col, RealT norm) {
+                const RealT inv = RealT{1} / norm;
+                if (std::isfinite(inv)) {
+                    assign_into(col.data(), n, static_cast<VecT>(inv) * std::span<const VecT>(col.data(), n));
+                } else {
+                    assign_into(col.data(), n, std::span<const VecT>(col.data(), n) / static_cast<VecT>(norm));
+                }
+            };
+
             std::size_t total_iters = 0;
 
             while (total_iters < max_iters) {
@@ -2213,7 +2257,7 @@ namespace keisan {
                     return early_result;
                 }
 
-                assign_into(v0.data(), n, static_cast<VecT>(RealT{1} / beta) * std::span<const VecT>(v0.data(), n));
+                normalize_col(v0, beta);
                 std::fill_n(g.data(), g.size(), VecT{0});
                 g[0] = static_cast<VecT>(beta);
 
@@ -2253,7 +2297,7 @@ namespace keisan {
                     }
                     H_at(j + 1, j) = static_cast<VecT>(h_next);
                     if (h_next > RealT{0}) {
-                        assign_into(w.data(), n, static_cast<VecT>(RealT{1} / h_next) * std::span<const VecT>(w.data(), n));
+                        normalize_col(w, h_next);
                     }
 
                     // Apply previous Givens rotations to column j of H
@@ -2276,6 +2320,13 @@ namespace keisan {
                     VecT s_j{0};
                     VecT r_diag{0};
                     detail::apply_givens_rotation(H_at(j, j), H_at(j + 1, j), c_j, s_j, r_diag);
+                    const RealT abs_r_diag = std::abs(r_diag);
+                    if (!std::isfinite(abs_r_diag)) {
+                        return KrylovResult<RealT>{false, total_iters, abs_r_diag, false, KrylovStatus::non_finite};
+                    }
+                    if (abs_r_diag == RealT{0}) {
+                        return KrylovResult<RealT>{false, total_iters, beta, false, KrylovStatus::breakdown};
+                    }
                     cs_buf[j] = static_cast<VecT>(c_j);
                     sn_buf[j] = s_j;
                     H_at(j, j) = r_diag;
@@ -2320,7 +2371,7 @@ namespace keisan {
                     }
                     const VecT diag = H_at(idx, idx);
                     if (std::abs(diag) == RealT{0}) {
-                        return KrylovResult<RealT>{false, total_iters, res_norm, false, KrylovStatus::breakdown};
+                        return KrylovResult<RealT>{false, total_iters, beta, false, KrylovStatus::breakdown};
                     }
                     const VecT y_val = sum / diag;
                     if constexpr (detail::is_complex_v<VecT>) {

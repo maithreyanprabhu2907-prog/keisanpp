@@ -3262,6 +3262,21 @@ void test_sparse_validation_and_safety() {
             threw = true;
         }
         TEST_ASSERT(threw);
+
+        const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
+        threw = false;
+        try { (void)cg_scratch_size(max_sz / 3 + 1); } catch (const std::length_error&) { threw = true; }
+        TEST_ASSERT(threw);
+        threw = false;
+        try { (void)cg_preconditioned_scratch_size(max_sz / 4 + 1); } catch (const std::length_error&) { threw = true; }
+        TEST_ASSERT(threw);
+        threw = false;
+        try { (void)bicgstab_scratch_size(max_sz / 6 + 1); } catch (const std::length_error&) { threw = true; }
+        TEST_ASSERT(threw);
+        threw = false;
+        try { (void)bicgstab_preconditioned_scratch_size(max_sz / 7 + 1); } catch (const std::length_error&) { threw = true; }
+        TEST_ASSERT(threw);
+        TEST_ASSERT(cg_scratch_size(max_sz / 3) == 3 * (max_sz / 3));
     }
     // Issue #42: Ilu0Preconditioner rejects stale sparsity patterns
     {
@@ -3335,6 +3350,110 @@ void test_sparse_validation_and_safety() {
         TEST_ASSERT(res.iterations == 0);
         TEST_ASSERT(res.status == KrylovStatus::max_iterations);
         TEST_ASSERT(approx_eq(res.residual_norm, 5.0));
+    }
+
+    // Bug-hunter regressions: signed drop_tol extremes, zero-column GMRES
+    // breakdown, subnormal GMRES normalization, and complex CG non-finite detection.
+    {
+        std::array<int, 4> dense{std::numeric_limits<int>::min(), 0, 0, 5};
+        auto A = CsrMatrix<int>::from_dense(dense.data(), 2, 2, 1);
+        TEST_ASSERT(A.nnz() == 2);
+        TEST_ASSERT(A.values()[0] == std::numeric_limits<int>::min());
+        TEST_ASSERT(A.values()[1] == 5);
+        TEST_ASSERT(A.col_idx()[0] == 0 && A.col_idx()[1] == 1);
+    }
+    {
+        std::array<double, 4> dense0{0.0, 0.0, 0.0, 1.0};
+        auto A0 = CsrMatrix<double>::from_dense(dense0.data(), 2, 2);
+        std::array<double, 2> b0{1.0, 0.0};
+        std::array<double, 2> x0{0.0, 0.0};
+        std::vector<double> scratch0(gmres_scratch_size(2, 2), 0.0);
+        bool observed_zero = false;
+        int callbacks = 0;
+        auto obs0 = [&](std::size_t, double r) {
+            ++callbacks;
+            if (r == 0.0) observed_zero = true;
+        };
+        auto r0 = gmres_solve(A0.view(), std::span<const double>(b0), std::span<double>(x0),
+                              std::span<double>(scratch0), obs0, 2, 1e-12, 20);
+        TEST_ASSERT(!r0.converged && r0.status == KrylovStatus::breakdown);
+        TEST_ASSERT(r0.iterations == 0 && r0.residual_norm == 1.0);
+        TEST_ASSERT(callbacks == 1 && !observed_zero);
+
+        std::array<double, 4> dense1{1.0, 0.0, 0.0, 0.0};
+        auto A1 = CsrMatrix<double>::from_dense(dense1.data(), 2, 2);
+        std::array<double, 2> b1{1.0, 1.0};
+        std::array<double, 2> x1{0.0, 0.0};
+        std::vector<double> scratch1(gmres_scratch_size(2, 1), 0.0);
+        observed_zero = false;
+        callbacks = 0;
+        auto obs1 = [&](std::size_t, double r) {
+            ++callbacks;
+            if (r == 0.0) observed_zero = true;
+        };
+        auto r1 = gmres_solve(A1.view(), std::span<const double>(b1), std::span<double>(x1),
+                              std::span<double>(scratch1), obs1, 1, 1e-12, 20);
+        TEST_ASSERT(!r1.converged && r1.status == KrylovStatus::breakdown);
+        TEST_ASSERT(std::isfinite(r1.residual_norm) && r1.residual_norm > 0.0);
+        TEST_ASSERT(callbacks > 0 && !observed_zero);
+        std::array<double, 2> y1{0.0, 0.0};
+        spmv(A1.view(), std::span<const double>(x1), std::span<double>(y1));
+        TEST_ASSERT(approx_eq(r1.residual_norm, std::hypot(b1[0] - y1[0], b1[1] - y1[1])));
+    }
+    {
+        std::array<double, 4> dense{2.0, 0.0, 0.0, 2.0};
+        auto A = CsrMatrix<double>::from_dense(dense.data(), 2, 2);
+        std::array<double, 2> b{1e-320, 0.0};
+        std::array<double, 2> x{0.0, 0.0};
+        std::vector<double> scratch(gmres_scratch_size(2, 2), 0.0);
+        KrylovResult<double> res{};
+        {
+            ZeroMallocGuard guard("gmres_subnormal");
+            res = gmres_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                              std::span<double>(scratch), 2, 1e-8, 20);
+        }
+        TEST_ASSERT(res.converged && res.status == KrylovStatus::converged);
+        TEST_ASSERT(std::abs(2.0 * x[0] - 1e-320) <= 1e-323 && x[1] == 0.0);
+
+        x = {0.0, 0.0};
+        std::vector<double> precond_scratch(gmres_preconditioned_scratch_size(2, 2), 0.0);
+        auto identity = [](std::span<const double> in, std::span<double> out) {
+            for (std::size_t i = 0; i < in.size(); ++i) out[i] = in[i];
+        };
+        res = gmres_solve(A.view(), std::span<const double>(b), std::span<double>(x),
+                          std::span<double>(precond_scratch), identity, 2, 1e-8, 20);
+        TEST_ASSERT(res.converged && res.status == KrylovStatus::converged);
+        TEST_ASSERT(std::abs(2.0 * x[0] - 1e-320) <= 1e-323 && x[1] == 0.0);
+
+        std::array<float, 4> dense_f{1.0f, 0.0f, 1e-40f, 1.0f};
+        auto Af = CsrMatrix<float>::from_dense(dense_f.data(), 2, 2);
+        std::array<float, 2> bf{1.0f, 0.0f};
+        std::array<float, 2> xf{0.0f, 0.0f};
+        std::vector<float> scratch_f(gmres_scratch_size(2, 2), 0.0f);
+        auto rf = gmres_solve(Af.view(), std::span<const float>(bf), std::span<float>(xf),
+                              std::span<float>(scratch_f), 2, 0.0f, 20, 0.0f);
+        TEST_ASSERT(rf.converged && rf.status == KrylovStatus::converged);
+        TEST_ASSERT(std::abs(xf[1] + 1e-40f) <= 1e-43f);
+    }
+    {
+        std::array<std::complex<double>, 1> dense{std::complex<double>{1.0, 0.0}};
+        auto A = CsrMatrix<std::complex<double>>::from_dense(dense.data(), 1, 1);
+        std::array<std::complex<double>, 1> b{std::complex<double>{1e200, 0.0}};
+        std::array<std::complex<double>, 1> x{std::complex<double>{0.0, 0.0}};
+        std::vector<std::complex<double>> scratch(
+            cg_preconditioned_scratch_size(1), std::complex<double>{}
+        );
+        auto bad_precond = [](std::span<const std::complex<double>>, std::span<std::complex<double>> out) {
+            for (auto& value : out) value = {0.0, 1e200};
+        };
+        auto res = cg_solve(
+            A.view(), std::span<const std::complex<double>>(b),
+            std::span<std::complex<double>>(x), std::span<std::complex<double>>(scratch),
+            bad_precond, 1e-8, 10
+        );
+        TEST_ASSERT(!res.converged && res.status == KrylovStatus::non_finite);
+        TEST_ASSERT(std::isfinite(res.residual_norm));
+        TEST_ASSERT((x[0] == std::complex<double>{0.0, 0.0}));
     }
 }
 
