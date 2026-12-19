@@ -1,0 +1,86 @@
+name: Nightly Deterministic Gates
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  nightly-contracts:
+    name: "Nightly — Full GoogleTests + Contract Linkage"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev ninja-build python3-yaml
+      - name: Build and Run Full GoogleTests
+        run: |
+          cmake -B build-nightly -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-mavx2 -mfma" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-nightly --target keisan_gtest_targets
+          ctest --test-dir build-nightly -L 'full|nightly' --output-on-failure
+          python3 verification/scripts/check_contract_linkage.py \
+            --gate nightly build-nightly/gtest-json/*.json
+
+  avx512-contracts:
+    name: "Nightly — AVX-512F (QEMU)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build python3-yaml qemu-user
+      - name: Build and Execute with AVX-512F
+        run: |
+          cmake -B build-avx512 -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_ENABLE_AVX512=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-avx512 --target keisan_gtest_targets
+          qemu-x86_64 -cpu max ./build-avx512/tests/keisan_support_pilot_test \
+            "--gtest_output=json:build-avx512/gtest-json/avx512-pilot.json"
+          python3 verification/scripts/check_contract_linkage.py \
+            --gate fast build-avx512/gtest-json/avx512-pilot.json
+
+  arm64-contracts:
+    name: "Nightly — Linux ARM64/NEON"
+    runs-on: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libomp-dev ninja-build python3-yaml
+      - name: Build and Run Full GoogleTests
+        run: |
+          cmake -B build-arm64 -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-arm64 --target keisan_gtest_targets
+          ctest --test-dir build-arm64 -L 'full|nightly' --output-on-failure
+          python3 verification/scripts/check_contract_linkage.py \
+            --gate nightly build-arm64/gtest-json/*.json

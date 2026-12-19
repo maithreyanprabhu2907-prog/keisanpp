@@ -24,7 +24,9 @@ Required top-level keys: `schema_version` (1), `kind`, `phase`, `owner`,
 
 Required top-level keys: `schema_version` (1), `kind`, `phase`, `owner`,
 `status_vocabulary`, `sweep_mode_vocabulary`, `supported_modes_vocabulary`,
-`gate_tier_vocabulary`, `known_gap_policy`, `contracts`.
+`gate_tier_vocabulary`, `known_gap_policy`, `contracts`. Optional
+`infrastructure_tests` lists explicit `Suite.Test` exemptions from the
+contract-ID linkage requirement.
 
 Each contract requires:
 
@@ -49,3 +51,20 @@ Each contract requires:
   `include/keisan/*.hpp` and fails if a new public header, namespace-scope
   symbol, or `KEISAN_*` macro is absent from `api.yaml`, or if a symbol's
   scanned header is not covered by its `headers` list.
+
+## Contract-ID linkage
+
+GoogleTest targets built with `keisan_add_gtest` write JSON reports to
+`${CMAKE_BINARY_DIR}/gtest-json/<target>.json`. `KEISAN_CONTRACT("id")` records
+a `contract_ids` property; pass multiple comma-separated IDs in one call when a
+test covers several contracts.
+
+`check_contract_linkage.py --gate <tier> <json>...` enforces:
+
+- every referenced ID exists in `contracts.yaml`;
+- every test carries at least one contract ID unless it is listed in
+  `infrastructure_tests`;
+- every contract whose `required_gate` is at or below the selected tier has an
+  executed (passed) GoogleTest, except contracts still covered by a `pending`
+  legacy case. The `release` gate never accepts legacy coverage and therefore
+  requires the migration to be complete.

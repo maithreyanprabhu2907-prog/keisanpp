@@ -6,6 +6,42 @@ The `tools/` directory contains a standalone verification suite (`keisan_eigen_c
 
 ---
 
+## Deterministic Test Gates
+
+GoogleTest is dev-only (`KEISAN_BUILD_TESTS=ON`). Targets added with
+`keisan_add_gtest` are labelled by gate tier (`fast`, `full`, `nightly`,
+`death`), write JSON reports to `${CMAKE_BINARY_DIR}/gtest-json/<target>.json`,
+and map tests to manifest contracts with `KEISAN_CONTRACT("id")`.
+
+Manifest validation and contract linkage:
+
+```bash
+python3 verification/scripts/validate_contracts.py
+python3 verification/scripts/check_api_inventory.py
+python3 verification/scripts/check_contract_linkage.py --gate full build/gtest-json/*.json
+```
+
+- **Fast PR gate:** manifest checks, Clang Release AVX2 `ctest -L fast`, contract
+  linkage (`--gate fast`), bounded Clang Debug ASan/UBSan/LSan fast subset, and
+  the installed-package consumer.
+- **Full deterministic gate:** `ctest -L full`, linkage (`--gate full`), plus
+  the GCC/Clang Debug/Release matrix, macro matrix, sanitizers, differential
+  oracles, coverage ratchet, and legacy suites retained in `ci.yml`.
+- **Nightly:** `.github/workflows/nightly.yml` runs full/nightly linkage, AVX-512F
+  under QEMU, native Linux ARM64/NEON, and the nightly libFuzzer workflow.
+- **Release gate:** tag-triggered `.github/workflows/release.yml` runs
+  `validate_contracts.py --release` (active `known_gap` blocks release), strict
+  linkage (`--gate release`, no legacy fallback), and formal assurance.
+
+Contract linkage requires every referenced ID to exist in `contracts.yaml`,
+every test to carry an ID unless listed in `infrastructure_tests`, and every
+contract at or below the selected gate tier to have an executed (passing)
+GoogleTest. Until Phase 4 migration completes, contracts with a `pending`
+legacy case remain legacy-covered for `fast`/`full`/`nightly`; the `release`
+gate always requires migrated GoogleTest coverage.
+
+---
+
 ## Architecture & Independence
 
 - **Isolated from the main build:** `tools/` is tracked in the repository (with `tools/build/` ignored in [`.gitignore`](../.gitignore)) and is completely independent of the root `CMakeLists.txt` and `tests/`. It defines its own [`tools/CMakeLists.txt`](../tools/CMakeLists.txt) (`project(keisan_eigen_tools VERSION 1.0.0 ...)`), requiring CMake ≥ 3.21 and C++20 (`CMAKE_CXX_STANDARD 20`, `CMAKE_CXX_EXTENSIONS OFF`).

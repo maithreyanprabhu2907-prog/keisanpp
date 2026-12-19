@@ -28,6 +28,8 @@ gate_tier_vocabulary:
 - release
 known_gap_policy: Every known_gap requires owner, issue URL, and expiry date. Expired gaps fail validation; any active known_gap
   blocks release.
+infrastructure_tests:
+- SupportPilot.InfrastructureDeterministicRng
 contracts:
 - id: api.compat.sycl
   owner: maithreyanprabhu2907-prog

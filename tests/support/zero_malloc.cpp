@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <new>
 
-#if !defined(KEISAN_TEST_TSAN)
+#if !defined(KEISAN_TEST_NO_ALLOC_TRACKING)
 namespace keisan_test_detail {
 
 inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
@@ -128,4 +128,4 @@ void operator delete(void* ptr, std::align_val_t, const std::nothrow_t&) noexcep
 void operator delete[](void* ptr, std::align_val_t, const std::nothrow_t&) noexcept {
     keisan_test_detail::free_aligned_impl(ptr);
 }
-#endif // !defined(KEISAN_TEST_TSAN)
+#endif // !defined(KEISAN_TEST_NO_ALLOC_TRACKING)

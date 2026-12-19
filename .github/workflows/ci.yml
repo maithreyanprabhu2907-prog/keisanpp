@@ -109,6 +109,82 @@ jobs:
             ./build/regression_bench --quick
           fi
 
+  fast-gate:
+    name: "Gate — Fast (contracts + ASan subset)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build python3-yaml
+      - name: Validate Manifests
+        run: |
+          python3 verification/scripts/validate_contracts.py
+          python3 verification/scripts/check_api_inventory.py
+      - name: Fast GoogleTests and Contract Linkage
+        run: |
+          cmake -B build-fast -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-mavx2 -mfma" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-fast --target keisan_gtest_targets
+          ctest --test-dir build-fast -L fast --output-on-failure
+          python3 verification/scripts/check_contract_linkage.py \
+            --gate fast build-fast/gtest-json/*.json
+      - name: Bounded ASan/UBSan/LSan Fast Subset
+        env:
+          ASAN_OPTIONS: "detect_leaks=1:detect_invalid_pointer_pairs=1"
+        run: |
+          cmake -B build-fast-asan -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-fast-asan --target keisan_gtest_targets
+          ctest --test-dir build-fast-asan -L fast --output-on-failure
+
+  full-gate:
+    name: "Gate — Full (GoogleTest contract linkage)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev ninja-build python3-yaml
+      - name: Validate Manifests
+        run: |
+          python3 verification/scripts/validate_contracts.py
+          python3 verification/scripts/check_api_inventory.py
+      - name: Full GoogleTests and Contract Linkage
+        run: |
+          cmake -B build-full -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-mavx2 -mfma" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-full --target keisan_gtest_targets
+          ctest --test-dir build-full -L full --output-on-failure
+          python3 verification/scripts/check_contract_linkage.py \
+            --gate full build-full/gtest-json/*.json
+
   package-consumer:
     name: "Package — Installed find_package Consumer"
     runs-on: ubuntu-latest

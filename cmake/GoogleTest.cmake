@@ -15,4 +15,12 @@ if(NOT TARGET GTest::gtest_main)
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(googletest)
+    # libstdc++ std::string::_M_disjunct compares unrelated pointers; keep the
+    # pointer-pair sanitizers on our tests while excluding third-party gtest.
+    if(TARGET gtest)
+        target_compile_options(gtest PRIVATE -fno-sanitize=pointer-compare -fno-sanitize=pointer-subtract)
+    endif()
+    if(TARGET gtest_main)
+        target_compile_options(gtest_main PRIVATE -fno-sanitize=pointer-compare -fno-sanitize=pointer-subtract)
+    endif()
 endif()

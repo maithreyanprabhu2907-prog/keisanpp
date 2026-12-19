@@ -2,6 +2,7 @@
 """Validate the public API and behavioral contract manifests."""
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import pathlib
 import sys
@@ -44,6 +45,12 @@ def validate_known_gap(kind: str, ident: str, entry: dict) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--release", action="store_true", help="fail on any active known_gap entry"
+    )
+    args = parser.parse_args()
+
     api = yaml.safe_load(API_PATH.read_text())
     contracts = yaml.safe_load(CONTRACTS_PATH.read_text())
     migration = yaml.safe_load(MIGRATION_PATH.read_text())
@@ -121,6 +128,13 @@ def main() -> None:
         fail("contracts.yaml sweep_mode_vocabulary mismatch")
     if set(contracts.get("gate_tier_vocabulary") or []) != GATES:
         fail("contracts.yaml gate_tier_vocabulary mismatch")
+    infrastructure = contracts.get("infrastructure_tests") or []
+    if not isinstance(infrastructure, list):
+        fail("contracts.yaml infrastructure_tests must be a list")
+    if not all(isinstance(n, str) and "." in n for n in infrastructure):
+        fail("contracts.yaml infrastructure_tests entries must be Suite.Test names")
+    if len(infrastructure) != len(set(infrastructure)):
+        fail("contracts.yaml duplicate infrastructure_tests entry")
 
     migration_case_ids = set()
     migration_contract_ids = set()
@@ -170,6 +184,20 @@ def main() -> None:
     unused = contract_ids - migration_contract_ids
     if unused:
         fail(f"contracts.yaml has contracts not mapped by migration-status: {sorted(unused)}")
+
+    if args.release:
+        active_gaps = []
+        for section in ("headers", "symbols", "configuration_macros", "public_macros"):
+            for entry in api.get(section) or []:
+                if entry.get("status") == "known_gap" or entry.get("known_gap"):
+                    active_gaps.append(
+                        str(entry.get("symbol") or entry.get("name") or entry.get("path"))
+                    )
+        for contract in contracts.get("contracts") or []:
+            if contract.get("status") == "known_gap" or contract.get("known_gap"):
+                active_gaps.append(str(contract.get("id")))
+        if active_gaps:
+            fail(f"active known_gap blocks release: {sorted(active_gaps)}")
 
     print(
         f"OK: {len(headers)} headers, {len(symbols)} symbols, {len(macro_names)} macros, "

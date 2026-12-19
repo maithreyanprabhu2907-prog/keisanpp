@@ -1,0 +1,70 @@
+name: Release Gate
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  release-deterministic:
+    name: "Release — Deterministic + Strict Contract Linkage"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libomp-dev ninja-build python3-yaml
+      - name: Strict Manifest Validation
+        run: python3 verification/scripts/validate_contracts.py --release
+      - name: Full GoogleTests and Strict Linkage
+        run: |
+          cmake -B build-release -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-mavx2 -mfma" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-release --target keisan_gtest_targets
+          ctest --test-dir build-release -L 'full|nightly' --output-on-failure
+          python3 verification/scripts/check_contract_linkage.py \
+            --gate release build-release/gtest-json/*.json
+
+  release-formal:
+    name: "Release — Formal Assurance"
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MPFR + Clang + Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build libmpfr-dev
+      - name: Build & Run Macro-Matrix + 256-bit MPFR Oracle
+        run: |
+          cmake -B build-assurance -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON \
+            -DKEISAN_BUILD_MPFR_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-assurance
+          ctest --test-dir build-assurance --output-on-failure
+      - name: Install Lean 4 (elan) & Verify Deductive Proofs
+        run: |
+          curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd verification/lean
+          lake build | tee lean_build.log
+          if grep -q "sorry" lean_build.log; then
+            echo "ERROR: sorry detected in Lean proof build" >&2
+            exit 1
+          fi
+      - name: Run SeaHorn LLVM-IR Verification (Docker)
+        run: bash verification/scripts/run_seahorn.sh
