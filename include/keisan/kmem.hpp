@@ -162,9 +162,24 @@ namespace keisan {
         using const_iterator = iterator;
 
         constexpr StridedSpan() noexcept : ptr_(nullptr), size_(0), stride_(1) {}
-        constexpr StridedSpan(T* ptr, std::size_t size, std::size_t stride) noexcept
+        constexpr StridedSpan(T* ptr, std::size_t size, std::size_t stride)
             : ptr_(ptr), size_(size), stride_(stride) {
-            assert((size == 0 || stride > 0) && "keisan: StridedSpan stride must be > 0 when size > 0");
+#if !defined(KEISAN_NO_CHECKS)
+            if (size > 0) [[unlikely]] {
+                if (ptr == nullptr) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: StridedSpan null data pointer");
+                    return;
+                }
+                if (stride == 0) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: StridedSpan stride must be > 0 when size > 0");
+                    return;
+                }
+                if (size > std::numeric_limits<std::size_t>::max() / stride) {
+                    KEISAN_THROW_OR_ABORT(std::length_error, "keisan: StridedSpan extent overflow");
+                    return;
+                }
+            }
+#endif
         }
 
         [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
@@ -175,11 +190,23 @@ namespace keisan {
         [[nodiscard]] constexpr iterator begin() const noexcept { return iterator(ptr_, stride_); }
         [[nodiscard]] constexpr iterator end() const noexcept { return iterator(ptr_ + size_ * stride_, stride_); }
 
-        [[nodiscard]] constexpr StridedSpan subspan(std::size_t offset, std::size_t count = std::dynamic_extent) const noexcept {
-            assert(offset <= size_ && "keisan: StridedSpan subspan offset out of bounds");
-            const std::size_t actual_count = (count == std::dynamic_extent) ? (size_ - offset) : count;
-            assert(actual_count <= size_ - offset && "keisan: StridedSpan subspan count out of bounds");
+        [[nodiscard]] constexpr StridedSpan subspan(std::size_t offset, std::size_t count = std::dynamic_extent) const {
+#if !defined(KEISAN_NO_CHECKS)
+            if (offset > size_) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: StridedSpan subspan offset out of bounds");
+                return StridedSpan();
+            }
+            const std::size_t remaining = size_ - offset;
+            const std::size_t actual_count = (count == std::dynamic_extent) ? remaining : count;
+            if (actual_count > remaining) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::out_of_range, "keisan: StridedSpan subspan count out of bounds");
+                return StridedSpan();
+            }
             return StridedSpan(ptr_ + offset * stride_, actual_count, stride_);
+#else
+            const std::size_t actual_count = (count == std::dynamic_extent) ? (size_ - offset) : count;
+            return StridedSpan(ptr_ + offset * stride_, actual_count, stride_);
+#endif
         }
 
         [[nodiscard]] constexpr reference operator[](std::size_t index) const noexcept {

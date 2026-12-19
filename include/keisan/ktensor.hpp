@@ -800,16 +800,28 @@ namespace keisan {
 
         constexpr SoaBatchView() noexcept = default;
 
-        constexpr SoaBatchView(T* data, std::size_t batch_size) noexcept
+        constexpr SoaBatchView(T* data, std::size_t batch_size)
             : data_(data), batch_size_(batch_size), stride_(batch_size) {
-            assert((batch_size == 0 || Components == 0 || data != nullptr) && "keisan: SoaBatchView null data pointer");
+#if !defined(KEISAN_NO_CHECKS)
+            if (batch_size > 0 && Components > 0 && data == nullptr) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaBatchView null data pointer");
+                return;
+            }
+#endif
         }
 
-        constexpr SoaBatchView(T* data, std::size_t batch_size, std::size_t component_stride) noexcept
+        constexpr SoaBatchView(T* data, std::size_t batch_size, std::size_t component_stride)
             : data_(data), batch_size_(batch_size), stride_(component_stride) {
-            assert((batch_size == 0 || Components == 0 || data != nullptr) && "keisan: SoaBatchView null data pointer");
-            assert((batch_size == 0 || component_stride >= batch_size) &&
-                   "keisan: SoaBatchView component_stride must be >= batch_size");
+#if !defined(KEISAN_NO_CHECKS)
+            if (batch_size > 0 && Components > 0 && data == nullptr) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaBatchView null data pointer");
+                return;
+            }
+            if (batch_size > 0 && component_stride < batch_size) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaBatchView component_stride must be >= batch_size");
+                return;
+            }
+#endif
         }
 
         constexpr SoaBatchView(std::span<T> buffer, std::size_t batch_size)

@@ -29,6 +29,11 @@ function(keisan_add_gtest target)
     endif()
     keisan_apply_warnings(${target})
     keisan_apply_arch(${target})
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(${target} PRIVATE
+            "-fsanitize-ignorelist=${CMAKE_CURRENT_LIST_DIR}/../cmake/sanitizer-ignorelist.txt"
+        )
+    endif()
 
     add_test(
         NAME ${target}
@@ -43,5 +48,11 @@ endfunction()
 keisan_add_gtest(
     keisan_support_pilot_test
     SOURCES contracts/support_pilot_test.cpp
+    LABELS fast full
+)
+
+keisan_add_gtest(
+    keisan_views_kmem_contract_test
+    SOURCES contracts/views_kmem_contract_test.cpp
     LABELS fast full
 )

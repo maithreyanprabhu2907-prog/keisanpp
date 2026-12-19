@@ -11,6 +11,7 @@ All notable changes to `keisan++` are documented here. The project follows seman
 - Reject non-finite BlockJacobi inverse blocks and unstable pivot reciprocals, falling back to identity with diagnostics.
 - Treat only same-type spans as exact in-place preconditioner updates; reject same-size type-punning and partial overlaps.
 - Make view constructors consistently checked independent of `NDEBUG` and disable checks cleanly under `KEISAN_NO_CHECKS`.
+- Add cheap runtime validation for `StridedSpan` construction/`subspan()` and raw-pointer `SoaBatchView` setup independent of `NDEBUG`; those checked setup paths are no longer `noexcept`, while hot element accessors remain `noexcept` and precondition-only.
 
 ### Testing and Assurance
 

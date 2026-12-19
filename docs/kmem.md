@@ -1,9 +1,11 @@
 
 ---
 
-## `StridedSpan` Preconditions
+## `StridedSpan` Validation and Preconditions
 
-`StridedSpan` is a non-owning, `noexcept` strided view. Its constructor, `subspan()`, and `operator[]` are precondition-only: `stride > 0` when `size > 0`, `offset <= size()`, `count <= size() - offset`, and `index < size()`. Bounds are debug-only `assert`s that disappear under `NDEBUG`; violating a precondition is undefined behavior. `KEISAN_NO_CHECKS` does not add validation here because none exists in the API.
+`StridedSpan` is a non-owning strided view. When `KEISAN_NO_CHECKS` is not defined, its `(ptr, size, stride)` constructor validates setup and throws `std::invalid_argument` when `size > 0` and `ptr == nullptr` or `stride == 0`, and `std::length_error` when `size > std::numeric_limits<std::size_t>::max() / stride` (or aborts under `KEISAN_NO_EXCEPTIONS`). `subspan(offset, count)` validates `offset <= size()` and `count <= size() - offset` (with `std::dynamic_extent` meaning the remainder) and throws `std::out_of_range` otherwise. These checks do not depend on `NDEBUG`; defining `KEISAN_NO_CHECKS` disables them.
+
+The default constructor, copy/move operations, and hot-path `operator[]`/iterator accessors remain `noexcept`. `operator[]` remains precondition-only (`index < size()`, debug-only `assert`); the checked constructor and `subspan()` are not `noexcept`.
 
 ## Scoped Arena Checkpoints (`WorkspaceArena::Scope`)
 
