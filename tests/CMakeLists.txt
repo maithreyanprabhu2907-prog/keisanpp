@@ -103,6 +103,12 @@ keisan_add_gtest(
     LABELS nightly
 )
 
+keisan_add_gtest(
+    keisan_property_contracts_test
+    SOURCES unit/property_contracts_test.cpp
+    LABELS full
+)
+
 if(KEISAN_BUILD_EIGEN_TESTS)
     if(NOT TARGET support_eigen)
         message(FATAL_ERROR "KEISAN_BUILD_EIGEN_TESTS=ON requires Eigen3 5.0+ and support_eigen target")

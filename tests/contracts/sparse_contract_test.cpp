@@ -396,3 +396,156 @@ TEST(SparseContract, ValidationMetadataIndicesAliasingAndOverflow) {
     EXPECT_THROW(bicgstab_solve(A.view(), std::span<const double>(b_alias), x_alias, std::span<double>(big.data(), bicgstab_scratch_size(3)), 1e-10, 5), std::invalid_argument);
 #endif
 }
+
+TEST(SparseContract, CheckedSizeAndNonFinitePreservation) {
+    KEISAN_CONTRACT(
+        "sparse.validation.checked_sizes",
+        "sparse.validation.csr_metadata",
+        "sparse.solver.non_finite_recovery"
+    );
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
+    EXPECT_THROW((void)keisan::detail::checked_add_size(max_sz, 1, "overflow"), std::length_error);
+    EXPECT_THROW((void)keisan::detail::checked_mul_size(max_sz, 2, "overflow"), std::length_error);
+
+    EXPECT_THROW((void)keisan::detail::validate_csr_row_ptr<int>(2, nullptr), std::invalid_argument);
+    const int bad_base[3] = {1, 1, 2};
+    EXPECT_THROW((void)keisan::detail::validate_csr_row_ptr<int>(2, bad_base), std::invalid_argument);
+    const int bad_mono[3] = {0, 2, 1};
+    EXPECT_THROW((void)keisan::detail::validate_csr_row_ptr<int>(2, bad_mono), std::invalid_argument);
+
+    EXPECT_THROW(keisan::detail::validate_csr_col_idx<int>(2, 2, nullptr), std::invalid_argument);
+    const int bad_col[2] = {0, 2};
+    EXPECT_THROW(keisan::detail::validate_csr_col_idx<int>(2, 2, bad_col), std::out_of_range);
+#endif
+
+    // Overflow/NaN during Krylov iteration must leave x at its initial finite value.
+    const int rp[3] = {0, 1, 2};
+    const int ci[2] = {0, 1};
+    const double vals[2] = {1e308, 1e308};
+    const CsrMatrixView<const double, const int> A(2, 2, rp, ci, vals);
+    const double b[2] = {1e200, 1e200};
+
+    double x_cg[2] = {10.0, -10.0};
+    std::vector<double> sc_cg(cg_scratch_size(2));
+    const auto res_cg = cg_solve(A, std::span<const double>(b, 2), std::span<double>(x_cg, 2), std::span<double>(sc_cg), 1e-8, 5);
+    EXPECT_EQ(res_cg.status, KrylovStatus::non_finite);
+    EXPECT_DOUBLE_EQ(x_cg[0], 10.0);
+    EXPECT_DOUBLE_EQ(x_cg[1], -10.0);
+
+    double x_bi[2] = {10.0, -10.0};
+    std::vector<double> sc_bi(bicgstab_scratch_size(2));
+    const auto res_bi = bicgstab_solve(A, std::span<const double>(b, 2), std::span<double>(x_bi, 2), std::span<double>(sc_bi), 1e-8, 5);
+    EXPECT_EQ(res_bi.status, KrylovStatus::non_finite);
+    EXPECT_DOUBLE_EQ(x_bi[0], 10.0);
+    EXPECT_DOUBLE_EQ(x_bi[1], -10.0);
+
+    double x_gm[2] = {10.0, -10.0};
+    std::vector<double> sc_gm(gmres_scratch_size(2, 2));
+    const auto res_gm = gmres_solve(A, std::span<const double>(b, 2), std::span<double>(x_gm, 2), std::span<double>(sc_gm), 2, 1e-8, 5);
+    EXPECT_EQ(res_gm.status, KrylovStatus::non_finite);
+    EXPECT_DOUBLE_EQ(x_gm[0], 10.0);
+    EXPECT_DOUBLE_EQ(x_gm[1], -10.0);
+}
+
+TEST(SparseContract, Ilu0StateTransitions) {
+    KEISAN_CONTRACT(
+        "sparse.preconditioner.ilu0",
+        "sparse.preconditioner.status",
+        "sparse.solver.recovery"
+    );
+
+    const CsrMatrix<double, int> A1(
+        3, 3,
+        {0, 2, 4, 6},
+        {0, 1, 1, 2, 0, 2},
+        {4.0, -1.0, 4.0, -1.0, -1.0, 4.0}
+    );
+    const CsrMatrix<double, int> A2(
+        3, 3,
+        {0, 2, 4, 6},
+        {0, 2, 0, 1, 1, 2},
+        {4.0, -1.0, -1.0, 4.0, -1.0, 4.0}
+    );
+
+    auto check_invariants = [](const Ilu0Preconditioner<double, int>& p) {
+        if (p.is_factorized()) {
+            EXPECT_TRUE(p.is_analyzed());
+            EXPECT_NE(p.status(), PreconditionerStatus::uninitialized);
+        } else {
+            EXPECT_EQ(p.status(), PreconditionerStatus::uninitialized);
+        }
+    };
+
+    Ilu0Preconditioner<double, int> p;
+    EXPECT_FALSE(p.is_analyzed());
+    EXPECT_FALSE(p.is_factorized());
+    check_invariants(p);
+
+    p.analyze(A1);
+    EXPECT_TRUE(p.is_analyzed());
+    EXPECT_FALSE(p.is_factorized());
+    check_invariants(p);
+
+    p.factorize(A1);
+    EXPECT_TRUE(p.is_analyzed());
+    EXPECT_TRUE(p.is_factorized());
+    EXPECT_EQ(p.status(), PreconditionerStatus::ok);
+    check_invariants(p);
+
+    std::array<double, 3> in{1.0, 2.0, 3.0};
+    std::array<double, 3> out{};
+    {
+        ZeroMallocGuard guard("ilu0_transitions_apply");
+        p.apply(std::span<const double>(in), std::span<double>(out));
+    }
+    for (double v : out) {
+        EXPECT_TRUE(std::isfinite(v));
+    }
+
+    // Empty matrix analyze/factorize lifecycle.
+    const CsrMatrix<double, int> E(0, 0, {0}, {}, {});
+    Ilu0Preconditioner<double, int> pe;
+    pe.analyze(E);
+    EXPECT_TRUE(pe.is_analyzed());
+    EXPECT_FALSE(pe.is_factorized());
+    check_invariants(pe);
+    pe.factorize(E);
+    EXPECT_TRUE(pe.is_analyzed());
+    EXPECT_TRUE(pe.is_factorized());
+    EXPECT_EQ(pe.status(), PreconditionerStatus::ok);
+
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+    Ilu0Preconditioner<double, int> q_uninit;
+    EXPECT_THROW(q_uninit.factorize(A1), std::logic_error);
+    EXPECT_FALSE(q_uninit.is_analyzed());
+    check_invariants(q_uninit);
+
+    Ilu0Preconditioner<double, int> q_analyzed;
+    q_analyzed.analyze(A1);
+    EXPECT_THROW(q_analyzed.apply(std::span<const double>(in), std::span<double>(out)), std::logic_error);
+    check_invariants(q_analyzed);
+
+    // Failed factorize (pattern mismatch) invalidates factorized state; recovery succeeds.
+    q_analyzed.factorize(A1);
+    EXPECT_THROW(q_analyzed.factorize(A2), std::invalid_argument);
+    EXPECT_TRUE(q_analyzed.is_analyzed());
+    EXPECT_FALSE(q_analyzed.is_factorized());
+    EXPECT_EQ(q_analyzed.status(), PreconditionerStatus::uninitialized);
+    EXPECT_THROW(q_analyzed.apply(std::span<const double>(in), std::span<double>(out)), std::logic_error);
+    q_analyzed.factorize(A1);
+    EXPECT_TRUE(q_analyzed.is_factorized());
+    EXPECT_EQ(q_analyzed.status(), PreconditionerStatus::ok);
+
+    // Failed analyze resets to uninitialized; subsequent valid analyze succeeds.
+    Ilu0Preconditioner<double, int> q_rect;
+    const CsrMatrix<double, int> rect(2, 3, {0, 1, 2}, {0, 1}, {1.0, 1.0});
+    EXPECT_THROW(q_rect.analyze(rect), std::invalid_argument);
+    EXPECT_FALSE(q_rect.is_analyzed());
+    check_invariants(q_rect);
+    q_rect.analyze(A1);
+    EXPECT_TRUE(q_rect.is_analyzed());
+    EXPECT_FALSE(q_rect.is_factorized());
+#endif
+}

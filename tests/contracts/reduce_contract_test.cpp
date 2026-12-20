@@ -1206,3 +1206,46 @@ TEST(ReduceContract, ComplexIntMinParallelNormRegression) {
     EXPECT_TRUE(std::isfinite(got));
     EXPECT_NEAR(got, expected, expected * 1e-12);
 }
+
+TEST(ReduceContract, ComplexNanSubnormalAndFp32Swallowing) {
+    KEISAN_CONTRACT(
+        "reduce.nan_inf.contract",
+        "reduce.norm.edge_scales",
+        "reduce.sum.reproducible"
+    );
+
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    std::vector<std::complex<double>> vec_nan(11, {1.0, 2.0});
+    vec_nan[1] = {qnan, 3.0};
+    EXPECT_TRUE(std::isnan(keisan::norm_inf(vec_nan)));
+    EXPECT_TRUE(std::isnan(keisan::norm_l1(vec_nan)));
+
+    std::vector<std::complex<double>> vec_inf(11, {1.0, 2.0});
+    vec_inf[2] = {inf, qnan};
+    EXPECT_TRUE(std::isinf(keisan::norm_inf(vec_inf)));
+
+    std::vector<std::complex<double>> vec_l2_nan(8, {0.0, 0.0});
+    vec_l2_nan[3] = {qnan, 0.0};
+    EXPECT_TRUE(std::isnan(keisan::norm_l2(vec_l2_nan)));
+
+    // Subnormal norm_l2 & norm_l2_parallel (real & complex) must not overflow inv_scale.
+    const std::vector<double> sub_r{1e-315, 1e-315};
+    EXPECT_NEAR(keisan::norm_l2(sub_r), std::sqrt(2.0) * 1e-315, 1e-322);
+    std::vector<double> sub_par(131072, 0.0);
+    sub_par[0] = 1e-315;
+    sub_par[131071] = 1e-315;
+    EXPECT_NEAR(keisan::norm_l2_parallel(sub_par), std::sqrt(2.0) * 1e-315, 1e-322);
+    const std::vector<std::complex<double>> sub_c{{1e-315, 0.0}, {0.0, 1e-315}};
+    EXPECT_NEAR(keisan::norm_l2(sub_c), std::sqrt(2.0) * 1e-315, 1e-322);
+
+    // FP32 swallowing regression: sum_reproducible preserves precision over naive sequential sum.
+    constexpr std::size_t count = 100000;
+    std::vector<float> data(count + 1, 0.01f);
+    data[0] = 1000000.0f;
+    const float naive_sum = keisan::sum_deterministic(data);
+    const float repro_sum = keisan::sum_reproducible(data);
+    EXPECT_FLOAT_EQ(naive_sum, 1000000.0f);
+    EXPECT_GT(repro_sum, naive_sum);
+}

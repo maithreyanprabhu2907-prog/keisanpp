@@ -567,3 +567,126 @@ TEST(TensorContract, ContractAxisBatchedAndAliasing) {
     contract_axis<Axis::X>(mat.data(), single_alias.data(), single_alias.data(), nx, ny, nz);
     for (std::size_t i = 0; i < nx * ny * nz; ++i) EXPECT_TRUE(keisan_test::approx_equal(single_alias[i], single_ref[i], 1e-12, 1e-12));
 }
+
+TEST(TensorContract, BatchedSoaSingularSentinelHilbertAndNarrowing) {
+    KEISAN_CONTRACT(
+        "tensor.batched_soa.singularity",
+        "tensor.batched_soa.solve_accuracy",
+        "tensor.contract_axis.dense_reference",
+        "tensor.contract_axis_batched.aliasing"
+    );
+
+    // Singular lane in batched SoA LU leaves sentinel LU and pivot values untouched.
+    {
+        constexpr std::size_t B = 4;
+        std::array<std::vector<double>, 4> a_soa;
+        std::array<std::vector<double>, 4> lu_soa;
+        for (std::size_t k = 0; k < 4; ++k) {
+            a_soa[k].assign(B, 0.0);
+            lu_soa[k].assign(B, 999.0);
+        }
+        std::vector<std::uint8_t> piv_soa(B, 77);
+        for (std::size_t b = 0; b < B; ++b) {
+            if (b != 1) {
+                a_soa[0][b] = 2.0;
+                a_soa[3][b] = 2.0;
+            }
+        }
+        const double* a_ptrs[4] = {a_soa[0].data(), a_soa[1].data(), a_soa[2].data(), a_soa[3].data()};
+        double* lu_ptrs[4] = {lu_soa[0].data(), lu_soa[1].data(), lu_soa[2].data(), lu_soa[3].data()};
+        std::uint8_t* piv_ptrs[1] = {piv_soa.data()};
+        const auto lu_res = keisan::detail::try_lu_factor_batched_soa_impl<2, double, std::uint8_t>(a_ptrs, lu_ptrs, piv_ptrs, B);
+        EXPECT_FALSE(lu_res.ok);
+        EXPECT_EQ(lu_res.failed_batch_index, 1u);
+        for (std::size_t k = 0; k < 4; ++k) {
+            EXPECT_DOUBLE_EQ(lu_soa[k][1], 999.0);
+        }
+        EXPECT_EQ(piv_soa[1], 77u);
+    }
+
+    // solve_batched_soa<4>: pivoting (zero diagonal) + ill-conditioned Hilbert 4x4.
+    {
+        constexpr std::size_t B = 3;
+        std::array<std::vector<double>, 16> A;
+        std::array<std::vector<double>, 4> b;
+        std::array<std::vector<double>, 4> x;
+        for (std::size_t k = 0; k < 16; ++k) A[k].assign(B, 0.0);
+        for (std::size_t r = 0; r < 4; ++r) {
+            b[r].assign(B, 0.0);
+            x[r].assign(B, 0.0);
+        }
+        const double A0[4][4] = {{4, 1, 0, 0}, {1, 4, 1, 0}, {0, 1, 4, 1}, {0, 0, 1, 4}};
+        const double b0[4] = {5, 6, 6, 5};
+        const double A1[4][4] = {{0, 2, 0, 1}, {3, 0, 1, 0}, {0, 0, 0, 1}, {1, 2, 3, 0}};
+        const double b1[4] = {3, 4, 1, 6};
+        const double x2_exact[4] = {1.0, 2.0, 3.0, 4.0};
+        for (std::size_t r = 0; r < 4; ++r) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                A[r * 4 + c][0] = A0[r][c];
+                A[r * 4 + c][1] = A1[r][c];
+                const double h = 1.0 / static_cast<double>(r + c + 1);
+                A[r * 4 + c][2] = h;
+                b[r][2] += h * x2_exact[c];
+            }
+            b[r][0] = b0[r];
+            b[r][1] = b1[r];
+        }
+        std::array<const double*, 16> A_ptrs{};
+        std::array<const double*, 4> b_ptrs{};
+        std::array<double*, 4> x_ptrs{};
+        for (std::size_t k = 0; k < 16; ++k) A_ptrs[k] = A[k].data();
+        for (std::size_t r = 0; r < 4; ++r) {
+            b_ptrs[r] = b[r].data();
+            x_ptrs[r] = x[r].data();
+        }
+        solve_batched_soa<4>(A_ptrs.data(), b_ptrs.data(), x_ptrs.data(), B);
+        for (std::size_t r = 0; r < 4; ++r) {
+            EXPECT_NEAR(x[r][0], 1.0, 1e-12);
+            EXPECT_NEAR(x[r][1], 1.0, 1e-12);
+            EXPECT_NEAR(x[r][2], x2_exact[r], 1e-8);
+        }
+    }
+
+    // OpenMP narrowing in-place contract_axis_batched<0> (double -> float).
+    {
+        constexpr std::size_t batch_size = 64;
+        constexpr std::size_t dim = 4;
+        std::vector<float> op(dim * dim, 0.0f);
+        for (std::size_t i = 0; i < dim; ++i) op[i * dim + i] = 2.0f;
+        std::vector<double> in_ref(batch_size * 64);
+        for (std::size_t i = 0; i < in_ref.size(); ++i) in_ref[i] = static_cast<double>((i % 13) + 1);
+        std::vector<float> out_ref(batch_size * 64, 0.0f);
+        contract_axis_batched<0>(op.data(), in_ref.data(), out_ref.data(), dim, dim, dim, dim, batch_size);
+
+        std::vector<double> in_place_buf = in_ref;
+        float* out_aliased = reinterpret_cast<float*>(in_place_buf.data());
+        contract_axis_batched<0>(op.data(), in_place_buf.data(), out_aliased, dim, dim, dim, dim, batch_size);
+        for (std::size_t i = 0; i < out_ref.size(); ++i) {
+            EXPECT_FLOAT_EQ(out_aliased[i], out_ref[i]);
+        }
+    }
+
+    // Static-N contract_axis along X/Y/Z and large aliased (>1024) heap fallback.
+    {
+        constexpr std::size_t N = 4;
+        std::vector<double> D(N * N, 0.5);
+        for (std::size_t i = 0; i < N; ++i) D[i * N + i] = 2.0;
+
+        std::vector<double> in(24, 1.0), out(24, 0.0);
+        contract_axis<Axis::X, N>(D.data(), in.data(), out.data(), 4, 3, 2);
+        for (double v : out) EXPECT_NEAR(v, 3.5, 1e-12);
+        contract_axis<Axis::Y, N>(D.data(), in.data(), out.data(), 3, 4, 2);
+        for (double v : out) EXPECT_NEAR(v, 3.5, 1e-12);
+        contract_axis<Axis::Z, N>(D.data(), in.data(), out.data(), 3, 2, 4);
+        for (double v : out) EXPECT_NEAR(v, 3.5, 1e-12);
+
+        for (const auto [nx, ny, nz] : std::array<std::array<std::size_t, 3>, 2>{{{16, 16, 8}, {12, 12, 8}}}) {
+            std::vector<double> Dl(nx * nx, 0.1);
+            for (std::size_t i = 0; i < nx; ++i) Dl[i * nx + i] = 1.0;
+            std::vector<double> in_out(nx * ny * nz, 1.0);
+            contract_axis<Axis::X>(Dl.data(), in_out.data(), in_out.data(), nx, ny, nz);
+            const double expected = 1.0 + 0.1 * static_cast<double>(nx - 1);
+            for (double v : in_out) EXPECT_NEAR(v, expected, 1e-12);
+        }
+    }
+}
