@@ -24,6 +24,17 @@ inline std::string join_contract_ids(std::initializer_list<const char*> ids) {
     }
     return joined;
 }
+inline const char* current_build_mode() noexcept {
+#if defined(KEISAN_NO_CHECKS) && defined(KEISAN_NO_EXCEPTIONS)
+    return "no_checks+no_exceptions";
+#elif defined(KEISAN_NO_CHECKS)
+    return "no_checks";
+#elif defined(KEISAN_NO_EXCEPTIONS)
+    return "no_exceptions";
+#else
+    return "default";
+#endif
+}
 } // namespace keisan_test_detail
 
 // Multiple IDs may be passed in one call because GoogleTest replaces repeated
@@ -33,5 +44,9 @@ inline std::string join_contract_ids(std::initializer_list<const char*> ids) {
         ::testing::Test::RecordProperty(                                                    \
             "contract_ids",                                                                 \
             keisan_test_detail::join_contract_ids({__VA_ARGS__})                           \
+        );                                                                                  \
+        ::testing::Test::RecordProperty(                                                    \
+            "build_mode",                                                                   \
+            keisan_test_detail::current_build_mode()                                        \
         );                                                                                  \
     } while (false)

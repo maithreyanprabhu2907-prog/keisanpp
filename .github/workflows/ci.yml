@@ -184,6 +184,18 @@ jobs:
           ctest --test-dir build-full -L full --output-on-failure
           python3 verification/scripts/check_contract_linkage.py \
             --gate full build-full/gtest-json/*.json
+      - name: Deterministic Abort Death Tests (Debug)
+        run: |
+          cmake -B build-full-death -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-O1 -g" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-full-death --target keisan_deterministic_abort_death_test
+          ctest --test-dir build-full-death -L death --output-on-failure
 
   package-consumer:
     name: "Package — Installed find_package Consumer"

@@ -32,6 +32,8 @@ jobs:
           ctest --test-dir build-nightly -L 'full|nightly' --output-on-failure
           python3 verification/scripts/check_contract_linkage.py \
             --gate nightly build-nightly/gtest-json/*.json
+      - name: Tier-1 Curated Mutation Checks
+        run: python3 verification/scripts/run_mutation_checks.py --build-dir build-nightly
 
   avx512-contracts:
     name: "Nightly — AVX-512F (QEMU)"
@@ -55,10 +57,21 @@ jobs:
             -DKEISAN_BUILD_BENCHMARKS=OFF \
             -DKEISAN_BUILD_EXAMPLES=OFF
           cmake --build build-avx512 --target keisan_gtest_targets
-          qemu-x86_64 -cpu max ./build-avx512/tests/keisan_support_pilot_test \
-            "--gtest_output=json:build-avx512/gtest-json/avx512-pilot.json"
+          mkdir -p build-avx512/gtest-json
+          for target in \
+            keisan_support_pilot_test \
+            keisan_views_kmem_contract_test \
+            keisan_core_math_contract_test \
+            keisan_reduce_contract_test \
+            keisan_views_kmem_contract_ext_test \
+            keisan_tensor_contract_test \
+            keisan_sparse_contract_test \
+            keisan_api_sycl_contract_test; do
+            qemu-x86_64 -cpu max "./build-avx512/tests/${target}" \
+              "--gtest_output=json:build-avx512/gtest-json/${target}.json"
+          done
           python3 verification/scripts/check_contract_linkage.py \
-            --gate fast build-avx512/gtest-json/avx512-pilot.json
+            --gate nightly build-avx512/gtest-json/*.json
 
   arm64-contracts:
     name: "Nightly — Linux ARM64/NEON"

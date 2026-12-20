@@ -20,6 +20,20 @@ def fail(msg: str) -> None:
     raise SystemExit(f"contract linkage failed: {msg}")
 
 
+def prop_of(test: dict, key: str) -> str | None:
+    raw = test.get(key)
+    if isinstance(raw, str):
+        return raw
+    for prop in test.get("properties") or []:
+        if isinstance(prop, dict) and prop.get("name") == key:
+            return str(prop.get("value", ""))
+    return None
+
+
+def build_mode_of(test: dict) -> str:
+    return (prop_of(test, "build_mode") or "default").strip()
+
+
 def contract_ids_of(test: dict) -> list[str]:
     raw = test.get("contract_ids")
     values = [raw] if isinstance(raw, str) else []
@@ -53,8 +67,15 @@ def iter_tests(path: pathlib.Path):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gate", required=True, choices=GATE_ORDER)
+    parser.add_argument(
+        "--require-modes",
+        default="",
+        help="Comma-separated build_mode values that must execute mode-specific contracts "
+             "(e.g. default,no_checks,no_exceptions).",
+    )
     parser.add_argument("json", nargs="+", type=pathlib.Path)
     args = parser.parse_args()
+    required_modes = {m.strip() for m in args.require_modes.split(",") if m.strip()}
 
     contracts_doc = yaml.safe_load(CONTRACTS_PATH.read_text())
     migration_doc = yaml.safe_load(MIGRATION_PATH.read_text())
@@ -71,6 +92,7 @@ def main() -> None:
                 legacy_pending.update(case.get("target_contract_ids") or [])
 
     executed: set[str] = set()
+    executed_modes: dict[str, set[str]] = {}
     errors: list[str] = []
     test_count = 0
     for path in args.json:
@@ -80,10 +102,12 @@ def main() -> None:
             test_count += 1
             name = f"{suite_name}.{test.get('name', '')}"
             ids = contract_ids_of(test)
+            mode = build_mode_of(test)
             ran = (
                 test.get("status") == "RUN"
                 and test.get("result") == "COMPLETED"
                 and not test.get("failures")
+                and not test.get("skipped")
             )
             if not ids:
                 if name not in infrastructure:
@@ -94,6 +118,21 @@ def main() -> None:
                     errors.append(f"{name} ({source}) references unknown contract {ident}")
                 elif ran:
                     executed.add(ident)
+                    executed_modes.setdefault(ident, set()).add(mode)
+
+    mode_contract_map = {
+        "api.config.no_checks": "no_checks",
+        "api.config.no_exceptions": "no_exceptions",
+    }
+    for req_mode in sorted(required_modes):
+        for cid, target_mode in mode_contract_map.items():
+            if req_mode == target_mode:
+                modes_seen = executed_modes.get(cid, set())
+                if not any(target_mode in m.split("+") for m in modes_seen):
+                    errors.append(
+                        f"contract {cid} did not execute in required build_mode {target_mode} "
+                        f"(saw: {sorted(modes_seen) or ['none']})"
+                    )
 
     gate_index = GATE_ORDER.index(args.gate)
     required = {
