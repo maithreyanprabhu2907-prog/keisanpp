@@ -77,6 +77,30 @@ MUTANTS: list[Mutant] = [
         test_src="tests/contracts/tensor_contract_test.cpp",
         gtest_filter="TensorContract.BatchedSoaSingularity",
     ),
+    Mutant(
+        name="ilu0_stale_pattern_guard",
+        header="include/keisan/sparse.hpp",
+        target='KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::factorize matrix sparsity pattern does not match analyzed pattern");',
+        replacement="(void)a_col_idx;",
+        test_src="tests/contracts/sparse_contract_test.cpp",
+        gtest_filter="SparseContract.PreconditionerContractsAndStatus",
+    ),
+    Mutant(
+        name="gather_negative_index_guard",
+        header="include/keisan/ktensor.hpp",
+        target='KEISAN_THROW_OR_ABORT(std::out_of_range, neg_msg);\n                        return false;',
+        replacement="(void)neg_msg;",
+        test_src="tests/contracts/tensor_contract_test.cpp",
+        gtest_filter="TensorContract.GatherScatterReference",
+    ),
+    Mutant(
+        name="workspace_arena_commit_order_guard",
+        header="include/keisan/kmem.hpp",
+        target="T* ptr = ::new (static_cast<void*>(buffer_ + aligned_offset)) T[count];\n#endif\n            // Commit the bump offset only after element lifetime/construction succeeds.\n            offset_ = plan.next_offset;",
+        replacement="offset_ = plan.next_offset;\n            T* ptr = ::new (static_cast<void*>(buffer_ + aligned_offset)) T[count];\n#endif",
+        test_src="tests/contracts/views_kmem_contract_ext_test.cpp",
+        gtest_filter="ViewsKmemContractExt.ArenaAllocateRollbackOnCtorThrow",
+    ),
 ]
 
 

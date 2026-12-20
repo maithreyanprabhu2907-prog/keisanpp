@@ -337,6 +337,17 @@ TEST(TensorContract, BatchedSoaSingularity) {
     EXPECT_FALSE(sub_lu.ok);
     EXPECT_EQ(sub_lu.failed_batch_index, 5u);
 
+    // Also exercise scalar tail path (B = 1 < SIMD width).
+    std::array<double, N * N> m1{std::numeric_limits<double>::denorm_min(), 0.0, 0.0, std::numeric_limits<double>::denorm_min()};
+    std::array<double, N * N> lu1{};
+    std::array<std::uint8_t, N - 1> piv1{};
+    SoaBatchView<const double, N * N> m1_view(m1.data(), 1);
+    SoaBatchView<double, N * N> lu1_view(lu1.data(), 1);
+    SoaBatchView<std::uint8_t, N - 1> piv1_view(piv1.data(), 1);
+    const BatchSolveResult sub_lu_scalar = try_lu_factor_batched_soa<N, double>(m1_view, lu1_view, piv1_view);
+    EXPECT_FALSE(sub_lu_scalar.ok);
+    EXPECT_EQ(sub_lu_scalar.failed_batch_index, 0u);
+
     // Regression (ktensor BUG-2): non-finite pivot must fail cleanly.
     m_buf[0 * B + 5] = std::numeric_limits<double>::quiet_NaN();
     m_buf[3 * B + 5] = 1.0;

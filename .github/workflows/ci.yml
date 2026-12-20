@@ -135,7 +135,11 @@ jobs:
             -DKEISAN_BUILD_TESTS=ON \
             -DKEISAN_BUILD_BENCHMARKS=OFF \
             -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-fast --target keisan_gtest_targets
+          cmake --build build-fast --target \
+            keisan_support_pilot_test \
+            keisan_views_kmem_contract_test \
+            keisan_core_math_contract_test \
+            keisan_reduce_contract_test
           ctest --test-dir build-fast -L fast --output-on-failure
           python3 verification/scripts/check_contract_linkage.py \
             --gate fast build-fast/gtest-json/*.json
@@ -151,7 +155,11 @@ jobs:
             -DKEISAN_BUILD_TESTS=ON \
             -DKEISAN_BUILD_BENCHMARKS=OFF \
             -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-fast-asan --target keisan_gtest_targets
+          cmake --build build-fast-asan --target \
+            keisan_support_pilot_test \
+            keisan_views_kmem_contract_test \
+            keisan_core_math_contract_test \
+            keisan_reduce_contract_test
           ctest --test-dir build-fast-asan -L fast --output-on-failure
 
   full-gate:

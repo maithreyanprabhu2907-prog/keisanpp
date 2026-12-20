@@ -1,4 +1,5 @@
 #include "support/contract.hpp"
+#include "support/death_test.hpp"
 #include "support/rng.hpp"
 #include "support/tolerance.hpp"
 #include "support/zero_malloc.hpp"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cfenv>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -1961,6 +1963,34 @@ TEST(CoreMathContract, MathAbsSignbit) {
         conj_check <<= keisan::conj(first4);
     }
     expect_near_n(conj_check, 4, [&](std::size_t i) { return values[i]; }, 0.0);
+
+    // Regression (ksimd BUG-2): abs(-qNaN) must clear sign bit without FE_INVALID.
+    {
+        const double neg_qnan = -std::numeric_limits<double>::quiet_NaN();
+        std::array<double, 4> nan_in{neg_qnan, -0.0, -1.5, 2.0};
+        std::array<double, 4> nan_out{};
+        std::feclearexcept(FE_ALL_EXCEPT);
+        nan_out <<= keisan::abs(nan_in);
+        const int raised = std::fetestexcept(FE_INVALID);
+        EXPECT_TRUE(std::isnan(nan_out[0]));
+        EXPECT_FALSE(std::signbit(nan_out[0]));
+        EXPECT_EQ(raised, 0);
+        EXPECT_FALSE(std::signbit(nan_out[1]));
+    }
+
+    // Regression (ksimd BUG-1): FMA single-rounding must preserve cancellation residue.
+    {
+        constexpr double x = 1.0 + 0x1p-27;
+        constexpr double y = 1.0 - 0x1p-27;
+        std::array<double, 4> fa{x, x, x, x};
+        std::array<double, 4> fb{y, y, y, y};
+        std::array<double, 4> fc{-1.0, -1.0, -1.0, -1.0};
+        std::array<double, 4> fout{};
+        fout <<= keisan::fma(fa, fb, fc);
+        const double ref = std::fma(x, y, -1.0);
+        EXPECT_DOUBLE_EQ(fout[0], ref);
+        EXPECT_NE(fout[0], 0.0);
+    }
 }
 
 TEST(CoreMathContract, MathBoundarySizes) {
@@ -2550,6 +2580,16 @@ TEST(CoreMathContract, ApiConfigNoChecks) {
 #endif
 }
 
+#if defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS) && !defined(__SANITIZE_THREAD__)
+namespace {
+void trigger_no_exceptions_abort() {
+    std::array<double, 2> buf{1.0, 2.0};
+    StridedSpan<double> bad(buf.data(), 2, 0);
+    (void)bad;
+}
+} // namespace
+#endif
+
 TEST(CoreMathContract, ApiConfigNoExceptions) {
     KEISAN_CONTRACT("api.config.no_exceptions");
 
@@ -2567,6 +2607,10 @@ TEST(CoreMathContract, ApiConfigNoExceptions) {
     }
     EXPECT_DOUBLE_EQ(out[0], 6.0);
     EXPECT_DOUBLE_EQ(out[3], 12.0);
+#if !defined(KEISAN_NO_CHECKS) && !defined(__SANITIZE_THREAD__)
+    // Verify KEISAN_THROW_OR_ABORT terminates with SIGABRT under KEISAN_NO_EXCEPTIONS.
+    KEISAN_EXPECT_ABORT(trigger_no_exceptions_abort());
+#endif
 #else
     {
         std::array<double, 4> a = {1.0, 2.0, 3.0, 4.0};

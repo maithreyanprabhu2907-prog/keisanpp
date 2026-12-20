@@ -1191,3 +1191,18 @@ TEST(ReduceContract, ValidationNonFinite) {
     EXPECT_TRUE(std::isnan(keisan::reduce_min(nan_vec)));
     EXPECT_TRUE(std::isnan(keisan::reduce_max(nan_vec)));
 }
+
+TEST(ReduceContract, ComplexIntMinParallelNormRegression) {
+    KEISAN_CONTRACT("reduce.norm.edge_scales");
+
+    // Regression (kmem-kreduce BUG-1): MaxAbsCompTransform::eval must not call
+    // std::abs(int) on INT_MIN before widening to double in norm_l2_parallel.
+    constexpr std::size_t n = 131072;
+    std::vector<std::complex<int>> v(n, std::complex<int>{0, 0});
+    v[0] = std::complex<int>{std::numeric_limits<int>::min(), 0};
+    v[1] = std::complex<int>{0, std::numeric_limits<int>::min()};
+    const double expected = std::sqrt(2.0) * 2147483648.0;
+    const double got = keisan::norm_l2_parallel(v);
+    EXPECT_TRUE(std::isfinite(got));
+    EXPECT_NEAR(got, expected, expected * 1e-12);
+}

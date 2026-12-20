@@ -32,8 +32,37 @@ jobs:
             -DKEISAN_BUILD_EXAMPLES=OFF
           cmake --build build-release --target keisan_gtest_targets
           ctest --test-dir build-release -L 'full|nightly' --output-on-failure
+
+          cmake -B build-release-nochecks -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-DKEISAN_NO_CHECKS -mavx2 -mfma" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-release-nochecks --target keisan_gtest_targets
+          ctest --test-dir build-release-nochecks -L 'full|nightly' --output-on-failure
+
+          cmake -B build-release-noexc -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-DKEISAN_NO_EXCEPTIONS -fno-exceptions -mavx2 -mfma" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-release-noexc --target keisan_gtest_targets
+          ctest --test-dir build-release-noexc -L 'full|nightly' --output-on-failure
+
           python3 verification/scripts/check_contract_linkage.py \
-            --gate release build-release/gtest-json/*.json
+            --gate release \
+            --require-modes default,no_checks,no_exceptions \
+            build-release/gtest-json/*.json \
+            build-release-nochecks/gtest-json/*.json \
+            build-release-noexc/gtest-json/*.json
+      - name: Tier-1 Curated Mutation Checks
+        run: python3 verification/scripts/run_mutation_checks.py --build-dir build-release
 
   release-formal:
     name: "Release — Formal Assurance"

@@ -200,6 +200,14 @@ TEST(SparseContract, PreconditionerContractsAndStatus) {
 #if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
     const auto B = make_tridiag_spd<double>(4);
     EXPECT_THROW(ilu.factorize(B), std::invalid_argument);
+
+    // Same dimensions and nnz as A, different sparsity pattern (stale pattern).
+    auto rp_diff = aligned_vector<std::size_t>(A.row_ptr().begin(), A.row_ptr().end());
+    auto ci_diff = aligned_vector<std::size_t>(A.col_idx().begin(), A.col_idx().end());
+    auto val_diff = aligned_vector<double>(A.values().begin(), A.values().end());
+    ci_diff[1] = 2; // row 0: swap off-diag column 1 -> 2 (still sorted, same nnz).
+    const CsrMatrix<double> A_stale(A.rows(), A.cols(), std::move(rp_diff), std::move(ci_diff), std::move(val_diff));
+    EXPECT_THROW(ilu.factorize(A_stale), std::invalid_argument);
 #endif
     ilu.setup(A);
     EXPECT_EQ(ilu.status(), PreconditionerStatus::ok);
@@ -283,7 +291,8 @@ TEST(SparseContract, KrylovSolversAccuracyAndOverloads) {
 TEST(SparseContract, RecoveryAndNonFinite) {
     KEISAN_CONTRACT("sparse.solver.recovery", "sparse.solver.non_finite_recovery");
 
-    // Regression (prev BUG-2): zero matrix with non-zero RHS must NOT falsely report converged.
+    // Regression (prev BUG-2): zero matrix with non-zero RHS must report
+    // breakdown (not converged) and observer must never see a fake 0 residual.
     aligned_vector<std::size_t> rp{0, 0, 0};
     aligned_vector<std::size_t> ci;
     aligned_vector<double> val;
@@ -291,17 +300,27 @@ TEST(SparseContract, RecoveryAndNonFinite) {
     const std::array<double, 2> b{1.0, 2.0};
     std::array<double, 2> x{0.0, 0.0};
     std::vector<double> scratch(gmres_scratch_size(2, 4));
-    const auto zr = gmres_solve(Z.view(), std::span<const double>(b), std::span<double>(x), std::span<double>(scratch), 4, 1e-10, 20);
+    bool saw_zero_observer_res = false;
+    auto observer = [&](std::size_t, double res) {
+        if (res == 0.0) saw_zero_observer_res = true;
+    };
+    const auto zr = gmres_solve(Z.view(), std::span<const double>(b), std::span<double>(x), std::span<double>(scratch), observer, 4, 1e-10, 20);
     EXPECT_FALSE(zr.converged);
-    EXPECT_NE(zr.status, KrylovStatus::converged);
+    EXPECT_EQ(zr.status, KrylovStatus::breakdown);
+    EXPECT_FALSE(saw_zero_observer_res);
+    EXPECT_GT(zr.residual_norm, 0.0);
 
-    // Regression (prev BUG-1): subnormal RHS/matrix in GMRES must not falsely converge with inf/nan.
-    const std::array<double, 4> sub_dense{std::numeric_limits<double>::denorm_min(), 0.0, 0.0, std::numeric_limits<double>::denorm_min()};
+    // Regression (prev BUG-1): subnormal well-conditioned system in GMRES must
+    // not overflow 1/beta or 1/h_next to inf and return non_finite.
+    const double dm = std::numeric_limits<double>::denorm_min();
+    const std::array<double, 4> sub_dense{dm, 0.0, 0.0, dm};
     const auto S = CsrMatrix<double>::from_dense(sub_dense.data(), 2, 2);
-    const std::array<double, 2> sb{1.0, 0.0};
+    const std::array<double, 2> sb{dm, dm};
     x.fill(0.0);
     const auto sr = gmres_solve(S.view(), std::span<const double>(sb), std::span<double>(x), std::span<double>(scratch), 4, 1e-10, 10);
-    EXPECT_FALSE(sr.converged && (!std::isfinite(sr.residual_norm)));
+    EXPECT_NE(sr.status, KrylovStatus::non_finite);
+    EXPECT_TRUE(std::isfinite(sr.residual_norm));
+    EXPECT_TRUE(std::isfinite(x[0]) && std::isfinite(x[1]));
 
     // Non-finite RHS produces non_finite status in CG, GMRES, BiCGSTAB.
     const auto A = make_tridiag_spd<double>(3);

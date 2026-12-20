@@ -6,7 +6,9 @@
 #include <array>
 #include <complex>
 #include <cstdint>
+#include <string>
 #include <type_traits>
+#include <vector>
 
 TEST(ApiSyclContract, CompatibilityPredicatesAndHostFallback) {
     KEISAN_CONTRACT("api.compat.sycl");
@@ -17,6 +19,17 @@ TEST(ApiSyclContract, CompatibilityPredicatesAndHostFallback) {
     static_assert(keisan::is_sycl_compatible_v<std::complex<double>>);
     static_assert(keisan::is_sycl_compatible_v<keisan::simd::SimdVec<double>>);
     static_assert(std::is_trivially_copyable_v<keisan::simd::SimdVec<double>>);
+    static_assert(keisan::simd::SimdTraits<double>::width >= 1);
+    static_assert(std::is_trivially_copyable_v<keisan::simd::SimdMask<double>>);
+
+    struct NonTrivial {
+        int x;
+        ~NonTrivial() {}
+    };
+    static_assert(keisan::is_sycl_compatible_v<int*>);
+    static_assert(!keisan::is_sycl_compatible_v<std::vector<double>>);
+    static_assert(!keisan::is_sycl_compatible_v<NonTrivial>);
+    static_assert(!keisan::is_sycl_compatible_v<std::string>);
 
     using namespace keisan::ops;
     std::array<double, 8> a{1, 2, 3, 4, 5, 6, 7, 8};

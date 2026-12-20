@@ -1590,3 +1590,23 @@ TEST(ViewsKmemContractExt, ArenaZeroMallocContract) {
     EXPECT_DOUBLE_EQ(reused_value, 7.5);
     EXPECT_EQ(arena.allocated_bytes(), 64u);
 }
+
+#if !defined(KEISAN_NO_EXCEPTIONS)
+namespace {
+struct ThrowingTrivial {
+    int x;
+    ThrowingTrivial() : x(0) { throw std::runtime_error("boom"); }
+};
+static_assert(std::is_trivially_destructible_v<ThrowingTrivial>);
+} // namespace
+
+TEST(ViewsKmemContractExt, ArenaAllocateRollbackOnCtorThrow) {
+    KEISAN_CONTRACT("kmem.arena.checkpoint_scope");
+
+    // Regression (kmem-kreduce BUG-3): offset_ must not commit if T's ctor throws.
+    keisan::WorkspaceArena arena(256);
+    EXPECT_EQ(arena.allocated_bytes(), 0u);
+    EXPECT_THROW((void)arena.allocate<ThrowingTrivial>(1), std::runtime_error);
+    EXPECT_EQ(arena.allocated_bytes(), 0u);
+}
+#endif

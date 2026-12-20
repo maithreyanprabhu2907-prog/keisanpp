@@ -95,6 +95,12 @@ def main() -> None:
     executed_modes: dict[str, set[str]] = {}
     errors: list[str] = []
     test_count = 0
+    valid_modes = {"default", "no_checks", "no_exceptions"}
+    unknown_modes = sorted(required_modes - valid_modes)
+    if unknown_modes:
+        fail(f"unknown --require-modes value(s): {', '.join(unknown_modes)}")
+
+    saw_default_mode = False
     for path in args.json:
         if not path.is_file():
             fail(f"missing JSON report {path}")
@@ -113,12 +119,17 @@ def main() -> None:
                 if name not in infrastructure:
                     errors.append(f"{name} ({source}) has no KEISAN_CONTRACT id")
                 continue
+            if ran and mode == "default":
+                saw_default_mode = True
             for ident in ids:
                 if ident not in contracts:
                     errors.append(f"{name} ({source}) references unknown contract {ident}")
                 elif ran:
                     executed.add(ident)
                     executed_modes.setdefault(ident, set()).add(mode)
+
+    if "default" in required_modes and not saw_default_mode:
+        errors.append("no executed contract tests found in required build_mode default")
 
     mode_contract_map = {
         "api.config.no_checks": "no_checks",
