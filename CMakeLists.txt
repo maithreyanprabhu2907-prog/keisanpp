@@ -58,6 +58,7 @@ option(KEISAN_ENABLE_AVX512 "Enable AVX-512F/FMA flags on tests, examples, and b
 option(KEISAN_BUILD_MACRO_MATRIX_TESTS "Build configuration-macro matrix test targets" OFF)
 option(KEISAN_BUILD_SYCL_TESTS "Build optional SYCL kernel test" OFF)
 option(KEISAN_BUILD_MPFR_TESTS "Build 256-bit MPFR differential numerical oracle tests" OFF)
+option(KEISAN_BUILD_EIGEN_TESTS "Build Eigen 5.0.0 differential oracle tests" OFF)
 option(KEISAN_BUILD_FUZZERS "Build structure-aware libFuzzer targets" OFF)
 option(KEISAN_BUILD_FUZZ_REPLAY "Build standalone fuzz corpus replay targets" ON)
 

@@ -3,6 +3,7 @@ if(NOT KEISAN_BUILD_TESTS)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/GoogleTest.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/Eigen.cmake")
 add_subdirectory(support)
 
 set(KEISAN_GTEST_JSON_DIR "${CMAKE_BINARY_DIR}/gtest-json")
@@ -11,7 +12,7 @@ file(MAKE_DIRECTORY "${KEISAN_GTEST_JSON_DIR}")
 add_custom_target(keisan_gtest_targets)
 
 function(keisan_add_gtest target)
-    cmake_parse_arguments(ARG "" "" "SOURCES;LABELS" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;LABELS;LINK_LIBS;INCLUDE_DIRS" ${ARGN})
     if(ARG_SOURCES)
         set(_sources ${ARG_SOURCES})
     else()
@@ -29,6 +30,12 @@ function(keisan_add_gtest target)
     endif()
     if(TARGET keisan_test_support)
         target_link_libraries(${target} PRIVATE keisan_test_support)
+    endif()
+    if(ARG_LINK_LIBS)
+        target_link_libraries(${target} PRIVATE ${ARG_LINK_LIBS})
+    endif()
+    if(ARG_INCLUDE_DIRS)
+        target_include_directories(${target} PRIVATE ${ARG_INCLUDE_DIRS})
     endif()
     keisan_apply_warnings(${target})
     keisan_apply_arch(${target})
@@ -95,6 +102,55 @@ keisan_add_gtest(
     SOURCES contracts/api_sycl_contract_test.cpp
     LABELS nightly
 )
+
+if(KEISAN_BUILD_EIGEN_TESTS)
+    if(NOT TARGET support_eigen)
+        message(FATAL_ERROR "KEISAN_BUILD_EIGEN_TESTS=ON requires Eigen3 5.0+ and support_eigen target")
+    endif()
+    keisan_add_gtest(
+        keisan_eigen_kcore_test
+        SOURCES differential/eigen/test_kcore.cpp
+        LINK_LIBS support_eigen
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_eigen_kreduce_test
+        SOURCES differential/eigen/test_kreduce.cpp
+        LINK_LIBS support_eigen
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_eigen_ktensor_test
+        SOURCES differential/eigen/test_ktensor.cpp
+        LINK_LIBS support_eigen
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_eigen_views_test
+        SOURCES differential/eigen/test_views.cpp
+        LINK_LIBS support_eigen
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_eigen_sparse_test
+        SOURCES differential/eigen/test_sparse.cpp
+        LINK_LIBS support_eigen
+        LABELS full
+    )
+endif()
+
+if(KEISAN_BUILD_MPFR_TESTS)
+    find_path(MPFR_INCLUDE_DIR mpfr.h REQUIRED)
+    find_library(MPFR_LIBRARY mpfr REQUIRED)
+    find_library(GMP_LIBRARY gmp REQUIRED)
+    keisan_add_gtest(
+        keisan_mpfr_oracle_gtest
+        SOURCES differential/mpfr/mpfr_oracle_test.cpp
+        LINK_LIBS ${MPFR_LIBRARY} ${GMP_LIBRARY}
+        INCLUDE_DIRS ${MPFR_INCLUDE_DIR}
+        LABELS full
+    )
+endif()
 
 set(_keisan_death_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_DEBUG} ${CMAKE_CXX_FLAGS_RELEASE} ${CMAKE_CXX_FLAGS_RELWITHDEBINFO} ${CMAKE_CXX_FLAGS_MINSIZEREL}")
 set(_keisan_skip_death FALSE)

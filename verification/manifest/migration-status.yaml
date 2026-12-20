@@ -92,19 +92,23 @@ legacy_files:
   notes: Optional KEISAN_BUILD_MPFR_TESTS target; keep deterministic fixed inputs.
   cases:
   - id: tests/mpfr_oracle_test.cpp::check_reduction_bounds[random_2048]
-    status: pending
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.ReductionBoundsRandom2048
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.roundoff.expected_bound]
   - id: tests/mpfr_oracle_test.cpp::check_reduction_bounds[ill_conditioned]
-    status: pending
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.ReductionBoundsIllConditioned
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.compensated.accuracy]
   - id: tests/mpfr_oracle_test.cpp::check_reduction_bounds[parallel_140k]
-    status: pending
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.ReductionBoundsParallel140k
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.parallel.determinism]
   - id: tests/mpfr_oracle_test.cpp::check_op_fma
-    status: pending
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.OpFmaRoundoffBound
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [math.fma.roundoff_bound]
 - path: tests/vector_math_test.cpp
@@ -402,31 +406,38 @@ legacy_files:
   notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
   cases:
   - id: tools/test_kcore.cpp::kcore_arithmetic_and_expr_float_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.ArithmeticAndExprFloatDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [core.expression.arithmetic.reference, core.ops.compound_assignment]
   - id: tools/test_kcore.cpp::kcore_compound_and_views_float_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.CompoundAndViewsFloatDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [core.ops.compound_assignment, kmem.strided_span.contract]
   - id: tools/test_kcore.cpp::kcore_mixed_containers_and_mixed_types
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.MixedContainersAndMixedTypes
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [core.expression.mixed_types]
   - id: tools/test_kcore.cpp::kcore_overlap_aliasing
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.OverlapAliasing
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [core.expression.aliasing, core.ops.compound_assignment]
   - id: tools/test_kcore.cpp::kcore_math_and_limiters
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.MathAndLimiters
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [math.elementwise.reference, math.limiters.clamp_min_max]
   - id: tools/test_kcore.cpp::kcore_complex_arithmetic_conj_abs
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.ComplexArithmeticConjAbs
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [core.complex.arithmetic, math.elementwise.abs_signbit]
   - id: tools/test_kcore.cpp::kcore_workspace_arena_and_aligned_alloc
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.WorkspaceArenaAndAlignedAlloc
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [kmem.arena.checkpoint_scope, kmem.aligned_allocator.alignment]
 - path: tools/test_kreduce.cpp
@@ -436,27 +447,33 @@ legacy_files:
   notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
   cases:
   - id: tools/test_kreduce.cpp::kreduce_small_and_medium
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.SmallAndMedium
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.sum.policies, reduce.dot.policies, reduce.norm.policies, reduce.minmax.policies]
   - id: tools/test_kreduce.cpp::kreduce_large_parallel_threshold
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.LargeParallelThreshold
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.parallel.determinism, reduce.sum.policies, reduce.dot.policies]
   - id: tools/test_kreduce.cpp::kreduce_complex_float_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.ComplexFloatDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.complex.reference, reduce.sum.policies, reduce.dot.policies]
   - id: tools/test_kreduce.cpp::kreduce_strided_span_and_containers
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.StridedSpanAndContainers
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [kmem.strided_span.contract, reduce.sum.policies, reduce.dot.policies]
   - id: tools/test_kreduce.cpp::kreduce_compensated_and_mixed_acc
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.CompensatedAndMixedAcc
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.compensated.accuracy, reduce.mixed_types.reference]
   - id: tools/test_kreduce.cpp::kreduce_norm_l2_extreme_scales
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.NormL2ExtremeScales
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [reduce.norm.edge_scales]
 - path: tools/test_ktensor.cpp
@@ -466,39 +483,48 @@ legacy_files:
   notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
   cases:
   - id: tools/test_ktensor.cpp::ktensor_matvec_dynamic_float_and_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.MatvecDynamicFloatAndDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.matvec.dense_reference, tensor.matvec.zero_extent]
   - id: tools/test_ktensor.cpp::ktensor_matvec_static_and_mixed_types
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.MatvecStaticAndMixedTypes
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.matvec.static_extent, tensor.matvec.mixed_types]
   - id: tools/test_ktensor.cpp::ktensor_broadcast_gather_scatter_float_and_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BroadcastGatherScatterFloatAndDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.broadcast.reference, tensor.gather_scatter.reference]
   - id: tools/test_ktensor.cpp::ktensor_aos_soa_transpose_float_and_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.AosSoaTransposeFloatAndDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.transpose.reference]
   - id: tools/test_ktensor.cpp::ktensor_batched_soa_solvers_all_regime_sizes
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BatchedSoaSolversAllRegimeSizes
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.batched_soa.solve_accuracy, tensor.batched_soa.lu_accuracy]
   - id: tools/test_ktensor.cpp::ktensor_batched_soa_ptr_span_and_strided_overloads
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BatchedSoaPtrSpanAndStridedOverloads
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.batched_soa.overloads, tensor.batched_soa.strided_view]
   - id: tools/test_ktensor.cpp::ktensor_batched_soa_singularity_detection
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BatchedSoaSingularityDetection
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.batched_soa.singularity]
   - id: tools/test_ktensor.cpp::ktensor_contract_axis_all_axes_float_and_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.ContractAxisAllAxesFloatAndDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.contract_axis.dense_reference, tensor.contract_axis.aliasing]
   - id: tools/test_ktensor.cpp::ktensor_contract_axis_batched_all_axes
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.ContractAxisBatchedAllAxes
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [tensor.contract_axis_batched.reference, tensor.contract_axis_batched.aliasing]
 - path: tools/test_views.cpp
@@ -508,23 +534,28 @@ legacy_files:
   notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
   cases:
   - id: tools/test_views.cpp::views_matrix_view_methods_and_conversions
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.MatrixViewMethodsAndConversions
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.matrix.contract, views.mdspan.interop]
   - id: tools/test_views.cpp::views_tensor_view_3d_methods_and_conversions
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.TensorView3DMethodsAndConversions
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.tensor3d.contract, views.mdspan.interop]
   - id: tools/test_views.cpp::views_matvec_strided_aliased_and_static
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.MatvecStridedAliasedAndStatic
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.matrix.tensor.contract, tensor.matvec.aliasing]
   - id: tools/test_views.cpp::views_contract_axis_strided_all_axes
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.ContractAxisStridedAllAxes
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.tensor3d.contract, tensor.contract_axis.dense_reference]
   - id: tools/test_views.cpp::views_contract_axis_batched_all_axes_and_cross_alias
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.ContractAxisBatchedAllAxesAndCrossAlias
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.tensor3d.contract, tensor.contract_axis_batched.aliasing]
 - path: tools/test_sparse.cpp
@@ -534,62 +565,77 @@ legacy_files:
   notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
   cases:
   - id: tools/test_sparse.cpp::sparse_csr_construction_and_views_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CsrConstructionAndViewsDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.csr.construction, sparse.csr.views]
   - id: tools/test_sparse.cpp::sparse_csr_construction_and_views_float
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CsrConstructionAndViewsFloat
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.csr.construction, sparse.csr.views]
   - id: tools/test_sparse.cpp::sparse_spmv_vs_eigen_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.SpmvVsEigenDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.spmv.reference]
   - id: tools/test_sparse.cpp::sparse_spmv_vs_eigen_float
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.SpmvVsEigenFloat
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.spmv.reference]
   - id: tools/test_sparse.cpp::sparse_preconditioners_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.PreconditionersDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.preconditioner.jacobi, sparse.preconditioner.block_jacobi, sparse.preconditioner.ilu0]
   - id: tools/test_sparse.cpp::sparse_preconditioners_float
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.PreconditionersFloat
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.preconditioner.jacobi, sparse.preconditioner.block_jacobi, sparse.preconditioner.ilu0]
   - id: tools/test_sparse.cpp::sparse_cg_vs_eigen_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CgVsEigenDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.cg_accuracy]
   - id: tools/test_sparse.cpp::sparse_cg_vs_eigen_float
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CgVsEigenFloat
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.cg_accuracy]
   - id: tools/test_sparse.cpp::sparse_gmres_vs_eigen_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.GmresVsEigenDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.gmres_accuracy]
   - id: tools/test_sparse.cpp::sparse_gmres_vs_eigen_float
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.GmresVsEigenFloat
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.gmres_accuracy]
   - id: tools/test_sparse.cpp::sparse_bicgstab_vs_eigen_double
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.BicgstabVsEigenDouble
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.bicgstab_accuracy]
   - id: tools/test_sparse.cpp::sparse_bicgstab_vs_eigen_float
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.BicgstabVsEigenFloat
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.bicgstab_accuracy]
   - id: tools/test_sparse.cpp::sparse_csr_edge_cases_and_spmv_overloads
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CsrEdgeCasesAndSpmvOverloads
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.validation.csr_metadata, sparse.spmv.overloads]
   - id: tools/test_sparse.cpp::sparse_preconditioner_edge_cases
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.PreconditionerEdgeCases
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.preconditioner.status, sparse.validation.aliasing]
   - id: tools/test_sparse.cpp::sparse_all_solver_overloads_and_edges
-    status: pending
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.AllSolverOverloadsAndEdges
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.overloads, sparse.solver.aliasing, sparse.validation.aliasing]
