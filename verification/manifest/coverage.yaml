@@ -102,25 +102,26 @@ modules:
 # Separate top-level key so formal-proof `modules:` entries above remain untouched.
 numeric_coverage:
   baseline_suite: "GoogleTest suite (16 targets incl. Eigen 5.0, MPFR, nightly, death test) + 5 fuzz_replay_* targets; excludes legacy tests/*.cpp so Phase 4 deletion does not drop baselines"
-  compiler_flags: "Clang 23.1.4 Debug (-fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g -DKEISAN_ENABLE_AVX2=ON, OMP_NUM_THREADS=2)"
-  measured_from_commit: "20d9d40"
-  notes: "-fprofile-update=atomic + OMP_NUM_THREADS=2 is deterministic within a build dir; cross-worktree llvm-cov merges emit a 1-branch (kcore.hpp) / 3-line (kreduce.hpp) variance (likely from 'functions have mismatched data' across 21 separate instrumented binaries — track as Phase 4 follow-up)."
+  compiler_flags: "Clang 21.1.8 (ubuntu-latest CI) / Clang 23.1.4 (Arch) Debug (-fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g -DKEISAN_ENABLE_AVX2=ON, OMP_NUM_THREADS=2)"
+  measured_from_commit: "20d9d40 (Arch) / a3cf9ab (ubuntu-latest CI)"
+  notes: "-fprofile-update=atomic + OMP_NUM_THREADS=2 is deterministic within a build dir; Ubuntu CI (Clang 21.1.8, C++20 without std::mdspan/std::start_lifetime_as) reports lower line counts on kmem.hpp (82.64%), views.hpp (79.82%), ksimd.hpp (97.06%), and kcore.hpp (91.26%) than Arch Clang 23.1.4 (C++26)."
   global_floor:
     lines: 80.0
     branches: 60.0
-  # Sticky per-header baselines: math.floor(measured_pct * 10) / 10 from 3 identical atomic OMP_NUM_THREADS=2 runs (kcore.hpp branches set to 75.0 to clear cross-worktree 260/346 = 75.14%)
+  # Sticky per-header baselines: floor(min(Arch Clang 23, ubuntu-latest Clang 21) * 10) / 10
+  # Arch Clang 23 line baselines were kcore=91.6, kmem=93.7, ksimd=98.5, views=85.3.
   modules:
     include/keisan/kcore.hpp:
-      lines: 91.6
+      lines: 91.2
       branches: 75.0
     include/keisan/kmem.hpp:
-      lines: 93.7
+      lines: 82.6
       branches: 82.4
     include/keisan/kreduce.hpp:
       lines: 86.0
       branches: 80.2
     include/keisan/ksimd.hpp:
-      lines: 98.5
+      lines: 97.0
       branches: 80.0
     include/keisan/ktensor.hpp:
       lines: 85.3
@@ -129,7 +130,7 @@ numeric_coverage:
       lines: 83.2
       branches: 63.3
     include/keisan/views.hpp:
-      lines: 85.3
+      lines: 79.8
       branches: 65.3
   exclusions:
     - path: include/keisan/keisan.hpp
