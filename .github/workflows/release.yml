@@ -113,12 +113,14 @@ jobs:
       - name: Verify Public API Inventory
         run: python3 verification/scripts/check_api_inventory.py
       - name: Run llvm-cov Branch Coverage Ratchet
+        env:
+          OMP_NUM_THREADS: "2"
         run: |
           cmake -B build-cov -S . -G Ninja \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g" \
             -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" \
             -DKEISAN_ENABLE_AVX2=ON \
             -DKEISAN_BUILD_TESTS=ON \

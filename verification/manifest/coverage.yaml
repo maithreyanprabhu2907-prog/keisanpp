@@ -102,28 +102,28 @@ modules:
 # Separate top-level key so formal-proof `modules:` entries above remain untouched.
 numeric_coverage:
   baseline_suite: "GoogleTest suite (16 targets incl. Eigen 5.0, MPFR, nightly, death test) + 5 fuzz_replay_* targets; excludes legacy tests/*.cpp so Phase 4 deletion does not drop baselines"
-  compiler_flags: "Clang 23.1.4 Debug (-fprofile-instr-generate -fcoverage-mapping -O0 -g -DKEISAN_ENABLE_AVX2=ON)"
+  compiler_flags: "Clang 23.1.4 Debug (-fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g -DKEISAN_ENABLE_AVX2=ON, OMP_NUM_THREADS=2)"
   measured_from_commit: "20d9d40"
   global_floor:
     lines: 80.0
     branches: 60.0
-  # Sticky per-header baselines: math.floor(measured_pct * 10) / 10 from cov-gtest-fuzz.json
+  # Sticky per-header baselines: math.floor(measured_pct * 10) / 10 from 3 identical atomic OMP_NUM_THREADS=2 runs
   modules:
     include/keisan/kcore.hpp:
       lines: 91.6
-      branches: 75.7
+      branches: 75.4
     include/keisan/kmem.hpp:
       lines: 93.7
       branches: 82.4
     include/keisan/kreduce.hpp:
-      lines: 86.2
-      branches: 82.3
+      lines: 86.0
+      branches: 80.2
     include/keisan/ksimd.hpp:
       lines: 98.5
       branches: 80.0
     include/keisan/ktensor.hpp:
       lines: 85.3
-      branches: 68.0
+      branches: 66.6
     include/keisan/sparse.hpp:
       lines: 83.2
       branches: 63.3

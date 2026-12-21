@@ -482,12 +482,14 @@ jobs:
             ./build-fuzz/fuzz_${target} -runs=1 fuzz/corpus/${target}
           done
       - name: Run llvm-cov Branch Coverage Ratchet (global + sticky per-module baselines)
+        env:
+          OMP_NUM_THREADS: "2"
         run: |
           cmake -B build-cov -S . -G Ninja \
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g" \
             -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" \
             -DKEISAN_ENABLE_AVX2=ON \
             -DKEISAN_BUILD_TESTS=ON \
