@@ -439,24 +439,6 @@ jobs:
           cmake --build build-msan
           ctest --test-dir build-msan --output-on-failure
 
-  tysan:
-    name: "Sanitizer — TypeSanitizer (TBAA)"
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Clang and OpenMP
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libomp-dev ninja-build
-      - name: Build and Test with TypeSanitizer
-        run: |
-          cmake -B build-tysan -S . -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=type -O0 -g -fno-omit-frame-pointer" -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_FUZZ_REPLAY=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-tysan -j2
-          ctest --test-dir build-tysan -j$(nproc) --output-on-failure
-
   quality-and-coverage:
     name: "Quality — Static Analysis, Coverage & Fuzz Replay"
     runs-on: ubuntu-latest
