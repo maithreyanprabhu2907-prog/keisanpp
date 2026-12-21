@@ -454,7 +454,7 @@ jobs:
       - name: Build and Test with TypeSanitizer
         run: |
           cmake -B build-tysan -S . -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=type -O0 -g -fno-omit-frame-pointer" -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_FUZZ_REPLAY=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-tysan
+          cmake --build build-tysan -j2
           ctest --test-dir build-tysan -j$(nproc) --output-on-failure
 
   quality-and-coverage:
