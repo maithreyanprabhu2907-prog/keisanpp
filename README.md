@@ -82,7 +82,7 @@ include/keisan/ktensor.hpp         matvec*, contract_axis*, batched NxN solvers,
 include/keisan/views.hpp           Non-owning MatrixView, TensorView3D, and std::mdspan interop
 include/keisan/sparse.hpp          CSR matrices, spmv, Jacobi/BlockJacobi/ILU(0) preconditioners, cg/gmres/bicgstab solvers
 examples/                          Runnable micro-examples (01..05)
-tests/                             CTest suite (vector_math_test, audit_math, edge_cases_test, no_intrinsics_test)
+tests/                             GoogleTest suites (contracts, unit, differential, death, fuzz, package_consumer)
 benchmarks/                        regression_bench, benchmark, opt_compare
 docs/                              In-repo Git Wiki (Home, Setup, Cheatsheet, kcore..ksimd, Benchmarks)
 CMakeLists.txt                     C++20 build, CTest targets, and install/export rules

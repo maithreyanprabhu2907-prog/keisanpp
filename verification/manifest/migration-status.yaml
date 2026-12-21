@@ -1,0 +1,725 @@
+schema_version: 1
+kind: legacy-test-migration-status
+phase: 0
+owner: maithreyanprabhu2907-prog
+plan: /home/void_zlr/.opencode/plan/keisanpp-test-suite-implementation-plan.md
+design: /home/void_zlr/.opencode/plan/keisanpp-test-suite-design.md
+status_vocabulary: [pending, ported, retired]
+notes: [Every legacy test case starts as pending in Phase 0; do not move or delete legacy files yet., 'Allowed status values: pending | ported | retired.', 'Phase 4 deletion gate for an area: no pending rows, every target contract mapped to executed GoogleTest cases, full deterministic gate and coverage ratchet pass, and no open unaccepted known_gap.', target_contract_ids are Phase 0 provisional stable IDs; Phase 1 contracts.yaml is authoritative and must reconcile every reference before legacy retirement.]
+legacy_files:
+- path: tests/coverage_boost_test.cpp
+  cmake_target: coverage_boost_test
+  priority: 1
+  notes: Smallest self-contained root suite; Phase 3 pilot.
+  cases:
+  - id: tests/coverage_boost_test.cpp::test_kmem_branches
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ArenaPlanAllocateContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.arena.plan_allocate, kmem.aligned_allocator.overflow]
+  - id: tests/coverage_boost_test.cpp::test_views_branches
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ValidationConstructorsContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.validation.constructors, views.validation.subview]
+  - id: tests/coverage_boost_test.cpp::test_sparse_branches
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.CheckedSizeAndNonFinitePreservation
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.validation.checked_sizes, sparse.validation.csr_metadata, sparse.batched_soa.singularity]
+  - id: tests/coverage_boost_test.cpp::test_bug_hunter_regressions
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ComplexNanSubnormalAndFp32Swallowing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.abs_signbit, api.config.no_checks]
+- path: tests/audit_math.cpp
+  cmake_target: audit_math
+  priority: 2
+  cases:
+  - id: tests/audit_math.cpp::audit_contract_axis
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.BatchedSoaSingularSentinelHilbertAndNarrowing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.contract_axis.dense_reference, tensor.contract_axis.aliasing]
+  - id: tests/audit_math.cpp::audit_matvec
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.MatvecReferenceAndDense
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.matvec.dense_reference, tensor.matvec.aliasing]
+  - id: tests/audit_math.cpp::audit_solve_4x4
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.BatchedSoaSingularSentinelHilbertAndNarrowing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.batched_soa.solve_accuracy, kmem.arena.zero_malloc]
+  - id: tests/audit_math.cpp::audit_sum_dot_repro
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ComplexNanSubnormalAndFp32Swallowing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.sum.policies, reduce.dot.policies, reduce.reproducible.determinism]
+  - id: tests/audit_math.cpp::audit_workspace_arena
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ArenaAlignmentContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.arena.checkpoint_scope, kmem.arena.alignment]
+  - id: tests/audit_math.cpp::audit_primitives
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.GatherScatterReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.gather_scatter.reference, tensor.broadcast.reference]
+- path: tests/property_test.cpp
+  cmake_target: property_test
+  priority: 3
+  notes: Preserve fixed master seed, --seed/--dump-oracle/--compare-oracle modes, and oracle policy.
+  cases:
+  - id: tests/property_test.cpp::test_vector_expressions
+    status: ported
+    ported_to: keisan_property_contracts_test::PropertyContracts.VectorExpressionsDenormalAndOddLengths
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.arithmetic.reference, core.expression.fused.reference, math.elementwise.reference]
+  - id: tests/property_test.cpp::test_reductions_nan_inf_denormal
+    status: ported
+    ported_to: keisan_property_contracts_test::PropertyContracts.ReductionsNanInfDenormal
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.sum.policies, reduce.dot.policies, reduce.norm.edge_scales, reduce.nan_inf.contract]
+  - id: tests/property_test.cpp::test_tensor_contractions
+    status: ported
+    ported_to: keisan_property_contracts_test::PropertyContracts.TensorContractionsOddAndZeroShapes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.contract_axis.dense_reference, tensor.contract_axis.aliasing, tensor.contract_axis_batched.reference]
+  - id: tests/property_test.cpp::test_batched_soa_for_n
+    status: ported
+    ported_to: keisan_property_contracts_test::PropertyContracts.BatchedSoaOddBatchesAndNanLane
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.batched_soa.solve_accuracy, tensor.batched_soa.lu_accuracy, tensor.batched_soa.singularity]
+  - id: tests/property_test.cpp::test_sparse_krylov
+    status: ported
+    ported_to: keisan_property_contracts_test::PropertyContracts.SparseKrylovOddSizesAndNonFinite
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.cg_accuracy, sparse.solver.gmres_accuracy, sparse.solver.bicgstab_accuracy, sparse.preconditioner.contracts]
+  - id: tests/property_test.cpp::test_inplace_vs_out_of_place
+    status: ported
+    ported_to: keisan_property_contracts_test::PropertyContracts.InplaceVsOutOfPlaceEquivalence
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, tensor.matvec.aliasing, tensor.contract_axis.aliasing, tensor.transpose.aliasing]
+- path: tests/mpfr_oracle_test.cpp
+  cmake_target: mpfr_oracle_test
+  priority: 4
+  gate: full
+  notes: Optional KEISAN_BUILD_MPFR_TESTS target; keep deterministic fixed inputs.
+  cases:
+  - id: tests/mpfr_oracle_test.cpp::check_reduction_bounds[random_2048]
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.ReductionBoundsRandom2048
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.roundoff.expected_bound]
+  - id: tests/mpfr_oracle_test.cpp::check_reduction_bounds[ill_conditioned]
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.ReductionBoundsIllConditioned
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.compensated.accuracy]
+  - id: tests/mpfr_oracle_test.cpp::check_reduction_bounds[parallel_140k]
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.ReductionBoundsParallel140k
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.parallel.determinism]
+  - id: tests/mpfr_oracle_test.cpp::check_op_fma
+    status: ported
+    ported_to: keisan_mpfr_oracle_gtest::MpfrOracleTest.OpFmaRoundoffBound
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.fma.roundoff_bound]
+- path: tests/vector_math_test.cpp
+  cmake_target: vector_math_test
+  priority: 5
+  notes: Large mixed battle suite; split into contract/unit areas while preserving every section.
+  cases:
+  - id: tests/vector_math_test.cpp::sycl_compat_and_trivially_copyable_static_assertions
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionTriviallyCopyable
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [api.compat.sycl, core.expression.trivially_copyable]
+  - id: tests/vector_math_test.cpp::battle_01_compound_operations
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.OpsCompoundAssignment
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.ops.compound_assignment]
+  - id: tests/vector_math_test.cpp::battle_02_fused_expression_template
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionFusedReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.fused.reference]
+  - id: tests/vector_math_test.cpp::battle_03_scalar_lhs
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.OpsScalarLhs
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.ops.scalar_lhs]
+  - id: tests/vector_math_test.cpp::battle_04_rvalue_recycling
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionRvalueRecycle
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.rvalue_recycle]
+  - id: tests/vector_math_test.cpp::battle_05_self_aliasing
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing]
+  - id: tests/vector_math_test.cpp::battle_06_custom_allocator_mixed_types
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionMixedTypes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.mixed_types, core.allocator.custom]
+  - id: tests/vector_math_test.cpp::battle_07_empty_vectors
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionEmptyExtent
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.empty_extent]
+  - id: tests/vector_math_test.cpp::extended_math_utilities
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.DotPolicies
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.dot.policies, reduce.sum.policies, reduce.norm.policies, math.fma.reference]
+  - id: tests/vector_math_test.cpp::dg_operator_overloading_axpy_axpby_dot_operator
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.OpsAxpyAxpby
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.ops.axpy_axpby, reduce.dot.policies]
+  - id: tests/vector_math_test.cpp::aligned_allocator_and_aligned_vector_64b
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.AlignedAllocatorAlignmentContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.aligned_allocator.alignment]
+  - id: tests/vector_math_test.cpp::assign_stream_non_temporal
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.AssignStreamReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.assign_stream.reference]
+  - id: tests/vector_math_test.cpp::explicit_parallel_helpers
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.AssignParallelReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.assign_parallel.reference, reduce.dot.policies, reduce.sum.policies]
+  - id: tests/vector_math_test.cpp::cfl_and_timestepping_reductions
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.MinMaxPolicies
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.minmax.policies, reduce.norm_inf.policies, reduce.norm_l1.policies]
+  - id: tests/vector_math_test.cpp::elementwise_limiters
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.MathLimitersClampMinMax
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.limiters.clamp_min_max]
+  - id: tests/vector_math_test.cpp::elementwise_scientific_functions
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.MathElementwiseReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.reference]
+  - id: tests/vector_math_test.cpp::error_handling
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ValidationSizeMismatch
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.validation.size_mismatch, api.config.no_exceptions]
+  - id: tests/vector_math_test.cpp::dg_math_core_and_review_probes
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.OpsCompoundAssignment
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.ops.compound_assignment, core.expression.aliasing, tensor.matvec.reference, tensor.contract_axis.dense_reference]
+  - id: tests/vector_math_test.cpp::hard_gate_g3_repro_reductions
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.SumReproducible
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.sum.reproducible, reduce.dot.reproducible, reduce.parallel.determinism]
+  - id: tests/vector_math_test.cpp::hard_gate_g5_aliasing_matrix
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, tensor.matvec.aliasing, tensor.contract_axis.aliasing]
+  - id: tests/vector_math_test.cpp::property_c1_c4_gather_scatter_nonconst_spans
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.GatherScatterReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.gather_scatter.reference]
+  - id: tests/vector_math_test.cpp::property_b2_b3_b4_parallel_reductions_zero_false_sharing
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ParallelDeterminism
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.parallel.determinism, kmem.aligned_allocator.alignment]
+- path: tests/edge_cases_test.cpp
+  cmake_targets: [edge_cases_test, no_intrinsics_test]
+  priority: 6
+  notes: Largest integration/regression suite; migrate last in Phase 3 and split into contract/unit areas.
+  cases:
+  - id: tests/edge_cases_test.cpp::test_complex_runtime
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ComplexArithmetic
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.complex.arithmetic, reduce.complex.reference]
+  - id: tests/edge_cases_test.cpp::test_concepts_and_constexpr
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ConceptsConstraints
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.concepts.constraints, core.expression.constexpr]
+  - id: tests/edge_cases_test.cpp::test_sizes_for_type
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.MathBoundarySizes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.boundary_sizes, reduce.norm.edge_scales]
+  - id: tests/edge_cases_test.cpp::test_integral_types
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.MathIntegral
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.integral]
+  - id: tests/edge_cases_test.cpp::test_strided_span_and_views
+    status: ported
+    ported_to: keisan_views_kmem_contract_test::ViewsKmemContract.StridedSpanSetupChecks
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.strided_span.contract, views.matrix.tensor.contract]
+  - id: tests/edge_cases_test.cpp::test_dg_kernels_edge_cases
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.MatvecReferenceAndDense
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.matvec.reference, tensor.contract_axis.dense_reference, tensor.batched_soa.solve_accuracy]
+  - id: tests/edge_cases_test.cpp::test_nan_inf_and_errors
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.NanInfContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.nan_inf.contract, reduce.validation.non_finite]
+  - id: tests/edge_cases_test.cpp::test_openmp_determinism
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ParallelDeterminism
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.parallel.determinism, reduce.reproducible.determinism]
+  - id: tests/edge_cases_test.cpp::test_simd_tails_reductions_and_fused
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.SimdTailsReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.simd_tails.reference, math.elementwise.reference]
+  - id: tests/edge_cases_test.cpp::test_assign_par_paths
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.AssignParallelReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.assign_parallel.reference, core.expression.aliasing]
+  - id: tests/edge_cases_test.cpp::test_audit_regressions
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.MathAbsSignbit
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.abs_signbit, reduce.dot.policies, core.expression.empty_extent]
+  - id: tests/edge_cases_test.cpp::test_option_a_for_type
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.ContractAxisReferenceAndDense
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.matvec.reference, tensor.contract_axis.reference, reduce.validation.non_finite]
+  - id: tests/edge_cases_test.cpp::test_static_extent_preservation
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.MatrixStaticExtentContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.concepts.constraints, views.matrix.static_extent]
+  - id: tests/edge_cases_test.cpp::test_ast_lifetime_and_deleted_rvalues
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionDeletedOverloads
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.rvalue_recycle, core.expression.deleted_overloads]
+  - id: tests/edge_cases_test.cpp::test_scratch_span_large_zero_malloc
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ArenaZeroMallocContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.arena.zero_malloc, core.assign_parallel.reference]
+  - id: tests/edge_cases_test.cpp::test_complex_extended_and_repro
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ComplexReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.complex.reference, reduce.reproducible.determinism]
+  - id: tests/edge_cases_test.cpp::test_new_math_functions
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.MathElementwiseReference
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.reference, math.limiters.clamp_min_max]
+  - id: tests/edge_cases_test.cpp::test_strided_span_operators_and_iterators
+    status: ported
+    ported_to: keisan_views_kmem_contract_test::ViewsKmemContract.StridedSpanSetupChecks
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.strided_span.contract, core.ops.compound_assignment]
+  - id: tests/edge_cases_test.cpp::test_ode_rk4_convergence_and_quadrature_exactness
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExamplesOdeAccuracy
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [examples.ode.accuracy]
+  - id: tests/edge_cases_test.cpp::test_batched_solvers_large_n_and_try_api
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.BatchedSoaSolveAccuracy
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.batched_soa.solve_accuracy, tensor.batched_soa.singularity]
+  - id: tests/edge_cases_test.cpp::test_views_and_sparse_krylov
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.KrylovSolversAccuracyAndOverloads
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.matrix.tensor.contract, sparse.solver.accuracy, sparse.preconditioner.contracts]
+  - id: tests/edge_cases_test.cpp::test_openmp_large_parallel_and_repro
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ReproducibleDeterminism
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.parallel.determinism, reduce.reproducible.determinism]
+  - id: tests/edge_cases_test.cpp::test_zero_malloc_guard_catches_aligned_new
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ComplexNanSubnormalAndFp32Swallowing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.aligned_allocator.zero_malloc_tracking]
+  - id: tests/edge_cases_test.cpp::test_matvec_fixed_extent_span
+    status: ported
+    ported_to: keisan_tensor_contract_test::TensorContract.MatvecStaticMixedZeroAndAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.matvec.static_extent, tensor.matvec.aliasing]
+  - id: tests/edge_cases_test.cpp::test_parallel_compensated_policy
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.CompensatedAccuracy
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.compensated.accuracy, reduce.parallel.determinism]
+  - id: tests/edge_cases_test.cpp::test_zero_extent_view_slicing
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.MatrixZeroExtentContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.matrix.zero_extent, views.tensor3d.zero_extent]
+  - id: tests/edge_cases_test.cpp::test_issue_41_and_45_regressions
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ValidationStridesContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.validation.strides, views.validation.subview]
+  - id: tests/edge_cases_test.cpp::test_issue_36_37_43_regressions
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, kmem.strided_span.contract]
+  - id: tests/edge_cases_test.cpp::test_sparse_validation_and_safety
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.ValidationMetadataIndicesAliasingAndOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.validation.csr_metadata, sparse.validation.csr_indices, sparse.validation.overflow]
+  - id: tests/edge_cases_test.cpp::test_issues_39_40_44
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.ValidationMetadataIndicesAliasingAndOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.aliasing, sparse.preconditioner.contracts, sparse.validation.csr_metadata]
+  - id: tests/edge_cases_test.cpp::test_issue_52_mdspan_regressions
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.MdspanInteropContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.mdspan.interop, views.validation.strides]
+  - id: tests/edge_cases_test.cpp::test_issues_47_51
+    status: ported
+    ported_to: keisan_reduce_contract_test::ReduceContract.ValidationNonFinite
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.validation.size_mismatch, reduce.validation.non_finite]
+  - id: tests/edge_cases_test.cpp::test_validation_and_overflow_hardening
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ValidationOverflowContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.validation.overflow, views.validation.overflow, sparse.validation.overflow]
+  - id: tests/edge_cases_test.cpp::test_issue_48_regressions
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.PreconditionerContractsAndStatus
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.preconditioner.block_jacobi, tensor.batched_soa.singularity]
+  - id: tests/edge_cases_test.cpp::test_issues_46_49_50_53
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, kmem.strided_span.contract, sparse.validation.csr_metadata]
+  - id: tests/edge_cases_test.cpp::test_issue_55_regressions
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.ValidationMetadataIndicesAliasingAndOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.validation.csr_metadata, reduce.validation.non_finite]
+  - id: tests/edge_cases_test.cpp::test_issue_56_overlap_distinct_allocations
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ExpressionAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, kmem.strided_span.contract]
+  - id: tests/edge_cases_test.cpp::test_issue_54_kmem_regressions
+    status: ported
+    ported_to: keisan_views_kmem_contract_ext_test::ViewsKmemContractExt.ArenaPlanAllocateContract
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.arena.plan_allocate, kmem.arena.checkpoint_scope]
+  - id: tests/edge_cases_test.cpp::test_issue_59_alias_assertions
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.ValidationMetadataIndicesAliasingAndOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, sparse.validation.aliasing]
+  - id: tests/edge_cases_test.cpp::test_preconditioner_status_and_staging
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.PreconditionerContractsAndStatus
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.staging, sparse.preconditioner.status, sparse.solver.non_finite_recovery]
+  - id: tests/edge_cases_test.cpp::test_no_checks_debug_does_not_assert
+    status: ported
+    ported_to: keisan_core_math_contract_test::CoreMathContract.ApiConfigNoChecks
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [api.config.no_checks]
+  - id: tests/edge_cases_test.cpp::test_krylov_overload_conformance
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.KrylovSolversAccuracyAndOverloads
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.cg_accuracy, sparse.solver.gmres_accuracy, sparse.solver.bicgstab_accuracy, sparse.preconditioner.jacobi]
+  - id: tests/edge_cases_test.cpp::test_ilu0_state_transitions
+    status: ported
+    ported_to: keisan_sparse_contract_test::SparseContract.Ilu0StateTransitions
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.preconditioner.ilu0, sparse.preconditioner.status, sparse.solver.recovery]
+- path: tests/sycl_test.cpp
+  cmake_target: sycl_test
+  priority: 7
+  gate: nightly
+  notes: Optional SYCL path; host fallback is deterministic, device path requires SYCL toolchain.
+  cases:
+  - id: tests/sycl_test.cpp::check_sycl_compatible_types
+    status: ported
+    ported_to: keisan_api_sycl_contract_test::ApiSyclContract.SyclCompatibleViewsAndAstTypes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [api.compat.sycl]
+  - id: tests/sycl_test.cpp::run_sycl_kernels
+    status: pending
+    notes: Requires icpx/dpcpp and a live SYCL runtime (KEISAN_TEST_HAS_SYCL); not executed on host GCC/Clang CI.
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [api.compat.sycl]
+  - id: tests/sycl_test.cpp::run_host_fallback_check
+    status: ported
+    ported_to: keisan_api_sycl_contract_test::ApiSyclContract.HostFallbackKernels
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [api.compat.sycl]
+- path: tools/test_kcore.cpp
+  cmake_target: keisan_eigen_compare
+  priority: 2
+  gate: full
+  notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
+  cases:
+  - id: tools/test_kcore.cpp::kcore_arithmetic_and_expr_float_double
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.ArithmeticAndExprFloatDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.arithmetic.reference, core.ops.compound_assignment]
+  - id: tools/test_kcore.cpp::kcore_compound_and_views_float_double
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.CompoundAndViewsFloatDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.ops.compound_assignment, kmem.strided_span.contract]
+  - id: tools/test_kcore.cpp::kcore_mixed_containers_and_mixed_types
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.MixedContainersAndMixedTypes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.mixed_types]
+  - id: tools/test_kcore.cpp::kcore_overlap_aliasing
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.OverlapAliasing
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.expression.aliasing, core.ops.compound_assignment]
+  - id: tools/test_kcore.cpp::kcore_math_and_limiters
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.MathAndLimiters
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [math.elementwise.reference, math.limiters.clamp_min_max]
+  - id: tools/test_kcore.cpp::kcore_complex_arithmetic_conj_abs
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.ComplexArithmeticConjAbs
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [core.complex.arithmetic, math.elementwise.abs_signbit]
+  - id: tools/test_kcore.cpp::kcore_workspace_arena_and_aligned_alloc
+    status: ported
+    ported_to: keisan_eigen_kcore_test::EigenKcoreTest.WorkspaceArenaAndAlignedAlloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.arena.checkpoint_scope, kmem.aligned_allocator.alignment]
+- path: tools/test_kreduce.cpp
+  cmake_target: keisan_eigen_compare
+  priority: 2
+  gate: full
+  notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
+  cases:
+  - id: tools/test_kreduce.cpp::kreduce_small_and_medium
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.SmallAndMedium
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.sum.policies, reduce.dot.policies, reduce.norm.policies, reduce.minmax.policies]
+  - id: tools/test_kreduce.cpp::kreduce_large_parallel_threshold
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.LargeParallelThreshold
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.parallel.determinism, reduce.sum.policies, reduce.dot.policies]
+  - id: tools/test_kreduce.cpp::kreduce_complex_float_double
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.ComplexFloatDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.complex.reference, reduce.sum.policies, reduce.dot.policies]
+  - id: tools/test_kreduce.cpp::kreduce_strided_span_and_containers
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.StridedSpanAndContainers
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [kmem.strided_span.contract, reduce.sum.policies, reduce.dot.policies]
+  - id: tools/test_kreduce.cpp::kreduce_compensated_and_mixed_acc
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.CompensatedAndMixedAcc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.compensated.accuracy, reduce.mixed_types.reference]
+  - id: tools/test_kreduce.cpp::kreduce_norm_l2_extreme_scales
+    status: ported
+    ported_to: keisan_eigen_kreduce_test::EigenKreduceTest.NormL2ExtremeScales
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [reduce.norm.edge_scales]
+- path: tools/test_ktensor.cpp
+  cmake_target: keisan_eigen_compare
+  priority: 2
+  gate: full
+  notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
+  cases:
+  - id: tools/test_ktensor.cpp::ktensor_matvec_dynamic_float_and_double
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.MatvecDynamicFloatAndDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.matvec.dense_reference, tensor.matvec.zero_extent]
+  - id: tools/test_ktensor.cpp::ktensor_matvec_static_and_mixed_types
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.MatvecStaticAndMixedTypes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.matvec.static_extent, tensor.matvec.mixed_types]
+  - id: tools/test_ktensor.cpp::ktensor_broadcast_gather_scatter_float_and_double
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BroadcastGatherScatterFloatAndDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.broadcast.reference, tensor.gather_scatter.reference]
+  - id: tools/test_ktensor.cpp::ktensor_aos_soa_transpose_float_and_double
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.AosSoaTransposeFloatAndDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.transpose.reference]
+  - id: tools/test_ktensor.cpp::ktensor_batched_soa_solvers_all_regime_sizes
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BatchedSoaSolversAllRegimeSizes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.batched_soa.solve_accuracy, tensor.batched_soa.lu_accuracy]
+  - id: tools/test_ktensor.cpp::ktensor_batched_soa_ptr_span_and_strided_overloads
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BatchedSoaPtrSpanAndStridedOverloads
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.batched_soa.overloads, tensor.batched_soa.strided_view]
+  - id: tools/test_ktensor.cpp::ktensor_batched_soa_singularity_detection
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.BatchedSoaSingularityDetection
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.batched_soa.singularity]
+  - id: tools/test_ktensor.cpp::ktensor_contract_axis_all_axes_float_and_double
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.ContractAxisAllAxesFloatAndDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.contract_axis.dense_reference, tensor.contract_axis.aliasing]
+  - id: tools/test_ktensor.cpp::ktensor_contract_axis_batched_all_axes
+    status: ported
+    ported_to: keisan_eigen_ktensor_test::EigenKtensorTest.ContractAxisBatchedAllAxes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [tensor.contract_axis_batched.reference, tensor.contract_axis_batched.aliasing]
+- path: tools/test_views.cpp
+  cmake_target: keisan_eigen_compare
+  priority: 2
+  gate: full
+  notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
+  cases:
+  - id: tools/test_views.cpp::views_matrix_view_methods_and_conversions
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.MatrixViewMethodsAndConversions
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.matrix.contract, views.mdspan.interop]
+  - id: tools/test_views.cpp::views_tensor_view_3d_methods_and_conversions
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.TensorView3DMethodsAndConversions
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.tensor3d.contract, views.mdspan.interop]
+  - id: tools/test_views.cpp::views_matvec_strided_aliased_and_static
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.MatvecStridedAliasedAndStatic
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.matrix.tensor.contract, tensor.matvec.aliasing]
+  - id: tools/test_views.cpp::views_contract_axis_strided_all_axes
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.ContractAxisStridedAllAxes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.tensor3d.contract, tensor.contract_axis.dense_reference]
+  - id: tools/test_views.cpp::views_contract_axis_batched_all_axes_and_cross_alias
+    status: ported
+    ported_to: keisan_eigen_views_test::EigenViewsTest.ContractAxisBatchedAllAxesAndCrossAlias
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.tensor3d.contract, tensor.contract_axis_batched.aliasing]
+- path: tools/test_sparse.cpp
+  cmake_target: keisan_eigen_compare
+  priority: 2
+  gate: full
+  notes: Eigen 5.0.0 differential oracle suite; Phase 3 moves sources under tests/differential/eigen/.
+  cases:
+  - id: tools/test_sparse.cpp::sparse_csr_construction_and_views_double
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CsrConstructionAndViewsDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.csr.construction, sparse.csr.views]
+  - id: tools/test_sparse.cpp::sparse_csr_construction_and_views_float
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CsrConstructionAndViewsFloat
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.csr.construction, sparse.csr.views]
+  - id: tools/test_sparse.cpp::sparse_spmv_vs_eigen_double
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.SpmvVsEigenDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.spmv.reference]
+  - id: tools/test_sparse.cpp::sparse_spmv_vs_eigen_float
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.SpmvVsEigenFloat
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.spmv.reference]
+  - id: tools/test_sparse.cpp::sparse_preconditioners_double
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.PreconditionersDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.preconditioner.jacobi, sparse.preconditioner.block_jacobi, sparse.preconditioner.ilu0]
+  - id: tools/test_sparse.cpp::sparse_preconditioners_float
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.PreconditionersFloat
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.preconditioner.jacobi, sparse.preconditioner.block_jacobi, sparse.preconditioner.ilu0]
+  - id: tools/test_sparse.cpp::sparse_cg_vs_eigen_double
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CgVsEigenDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.cg_accuracy]
+  - id: tools/test_sparse.cpp::sparse_cg_vs_eigen_float
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CgVsEigenFloat
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.cg_accuracy]
+  - id: tools/test_sparse.cpp::sparse_gmres_vs_eigen_double
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.GmresVsEigenDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.gmres_accuracy]
+  - id: tools/test_sparse.cpp::sparse_gmres_vs_eigen_float
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.GmresVsEigenFloat
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.gmres_accuracy]
+  - id: tools/test_sparse.cpp::sparse_bicgstab_vs_eigen_double
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.BicgstabVsEigenDouble
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.bicgstab_accuracy]
+  - id: tools/test_sparse.cpp::sparse_bicgstab_vs_eigen_float
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.BicgstabVsEigenFloat
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.bicgstab_accuracy]
+  - id: tools/test_sparse.cpp::sparse_csr_edge_cases_and_spmv_overloads
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.CsrEdgeCasesAndSpmvOverloads
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.validation.csr_metadata, sparse.spmv.overloads]
+  - id: tools/test_sparse.cpp::sparse_preconditioner_edge_cases
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.PreconditionerEdgeCases
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.preconditioner.status, sparse.validation.aliasing]
+  - id: tools/test_sparse.cpp::sparse_all_solver_overloads_and_edges
+    status: ported
+    ported_to: keisan_eigen_sparse_test::EigenSparseTest.AllSolverOverloadsAndEdges
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [sparse.solver.overloads, sparse.solver.aliasing, sparse.validation.aliasing]

@@ -428,9 +428,18 @@ namespace keisan {
                     using std::abs;
                     return abs(x);
                 } else if constexpr (std::is_floating_point_v<T>) {
-                    return x == static_cast<T>(0)
-                        ? static_cast<T>(0)
-                        : (x < static_cast<T>(0) ? -x : x);
+                    if (!std::is_constant_evaluated()) {
+                        return std::fabs(x);
+                    }
+                    if constexpr (sizeof(T) == sizeof(std::uint64_t) && std::numeric_limits<T>::is_iec559) {
+                        return std::bit_cast<T>(std::bit_cast<std::uint64_t>(x) & 0x7FFFFFFFFFFFFFFFULL);
+                    } else if constexpr (sizeof(T) == sizeof(std::uint32_t) && std::numeric_limits<T>::is_iec559) {
+                        return std::bit_cast<T>(std::bit_cast<std::uint32_t>(x) & 0x7FFFFFFFU);
+                    } else {
+                        return x == static_cast<T>(0)
+                            ? static_cast<T>(0)
+                            : (x < static_cast<T>(0) ? -x : x);
+                    }
                 } else if constexpr (std::is_signed_v<T>) {
                     using U = std::make_unsigned_t<T>;
                     return x < static_cast<T>(0)
@@ -1670,6 +1679,8 @@ namespace keisan {
             CompoundFn fn) noexcept {
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
+            // Never read past the source view even when size checks are compiled out.
+            if (storage.size() < n) { n = storage.size(); }
             auto load_p = [&](std::size_t idx) -> V {
                 if constexpr (DstAligned) { return V::loada(p + idx); }
                 else { return V::loadu(p + idx); }

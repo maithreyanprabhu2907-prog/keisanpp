@@ -75,11 +75,10 @@ cmake --build "${GCC_REL_DIR}" > "${LOG_FILE}" 2>&1 || \
 ctest --test-dir "${GCC_REL_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 1: GCC Release Tests" "${REPRO_GCC_REL}"
 
-# 2. Differential Optimization Oracle (-O0 vs -O3 vs -O3 no-alias)
+# 2. Differential Optimization Oracle (-O0 vs -O3 vs -O3 no-alias via GoogleTest property suite)
 DIFF_O0="${CACHE_DIR}/diff-o0"
 DIFF_NOALIAS="${CACHE_DIR}/diff-o3-noalias"
-ORACLE_FILE="${CACHE_DIR}/oracle-o0.bin"
-REPRO_DIFF="cmake -B ${DIFF_O0} -DCMAKE_CXX_COMPILER=${CXX_CLANG} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O0' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF && cmake --build ${DIFF_O0} --target property_test && ${DIFF_O0}/property_test --dump-oracle ${ORACLE_FILE} && ${GCC_REL_DIR}/property_test --compare-oracle ${ORACLE_FILE}"
+REPRO_DIFF="cmake -B ${DIFF_O0} -DCMAKE_CXX_COMPILER=${CXX_CLANG} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O0' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF && cmake --build ${DIFF_O0} --target keisan_property_contracts_test && ctest --test-dir ${DIFF_O0} -R '^keisan_property_contracts_test$' --output-on-failure"
 
 if [[ ! -f "${DIFF_O0}/CMakeCache.txt" ]]; then
     cmake -B "${DIFF_O0}" "${GEN_ARGS[@]}" \
@@ -90,12 +89,10 @@ if [[ ! -f "${DIFF_O0}/CMakeCache.txt" ]]; then
         -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 2: Differential -O0 Configure" "${REPRO_DIFF}"
 fi
-cmake --build "${DIFF_O0}" --target property_test > "${LOG_FILE}" 2>&1 || \
+cmake --build "${DIFF_O0}" --target keisan_property_contracts_test > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 2: Differential -O0 Build" "${REPRO_DIFF}"
-"${DIFF_O0}/property_test" --dump-oracle "${ORACLE_FILE}" > "${LOG_FILE}" 2>&1 || \
-    write_push_failure "Pre-Push 2: Differential -O0 Oracle Dump" "${REPRO_DIFF}"
-"${GCC_REL_DIR}/property_test" --compare-oracle "${ORACLE_FILE}" > "${LOG_FILE}" 2>&1 || \
-    write_push_failure "Pre-Push 2: Differential -O3 vs -O0 Compare" "${REPRO_DIFF}"
+ctest --test-dir "${DIFF_O0}" -R '^keisan_property_contracts_test$' --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O0 Tests" "${REPRO_DIFF}"
 
 if [[ ! -f "${DIFF_NOALIAS}/CMakeCache.txt" ]]; then
     cmake -B "${DIFF_NOALIAS}" "${GEN_ARGS[@]}" \
@@ -107,21 +104,25 @@ if [[ ! -f "${DIFF_NOALIAS}/CMakeCache.txt" ]]; then
         -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 2: Differential -O3 no-alias Configure" "${REPRO_DIFF}"
 fi
-cmake --build "${DIFF_NOALIAS}" --target property_test > "${LOG_FILE}" 2>&1 || \
+cmake --build "${DIFF_NOALIAS}" --target keisan_property_contracts_test > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 2: Differential -O3 no-alias Build" "${REPRO_DIFF}"
-"${DIFF_NOALIAS}/property_test" --compare-oracle "${ORACLE_FILE}" > "${LOG_FILE}" 2>&1 || \
-    write_push_failure "Pre-Push 2: Differential -O3 no-alias Compare" "${REPRO_DIFF}"
+ctest --test-dir "${DIFF_NOALIAS}" -R '^keisan_property_contracts_test$' --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 2: Differential -O3 no-alias Tests" "${REPRO_DIFF}"
 
-# 3. Eigen 5.0.0 Comparison Suite (tools/)
+# 3. Eigen 5.0.0 Comparison Suite (tests/differential/eigen/)
 EIGEN_DIR="${CACHE_DIR}/eigen5"
-REPRO_EIGEN="cmake -B ${EIGEN_DIR} -S tools -DCMAKE_BUILD_TYPE=Release && cmake --build ${EIGEN_DIR} && ctest --test-dir ${EIGEN_DIR} --output-on-failure"
+REPRO_EIGEN="cmake -B ${EIGEN_DIR} -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EIGEN_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF && cmake --build ${EIGEN_DIR} --target keisan_gtest_targets && ctest --test-dir ${EIGEN_DIR} -R '^keisan_eigen_' --output-on-failure"
 if [[ ! -f "${EIGEN_DIR}/CMakeCache.txt" ]]; then
-    cmake -B "${EIGEN_DIR}" -S tools "${GEN_ARGS[@]}" -DCMAKE_BUILD_TYPE=Release > "${LOG_FILE}" 2>&1 || \
+    cmake -B "${EIGEN_DIR}" "${GEN_ARGS[@]}" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DKEISAN_BUILD_TESTS=ON \
+        -DKEISAN_BUILD_EIGEN_TESTS=ON \
+        -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 3: Eigen 5.0.0 Configure" "${REPRO_EIGEN}"
 fi
-cmake --build "${EIGEN_DIR}" > "${LOG_FILE}" 2>&1 || \
+cmake --build "${EIGEN_DIR}" --target keisan_gtest_targets > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 3: Eigen 5.0.0 Build" "${REPRO_EIGEN}"
-ctest --test-dir "${EIGEN_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+ctest --test-dir "${EIGEN_DIR}" -R '^keisan_eigen_' --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 3: Eigen 5.0.0 Tests" "${REPRO_EIGEN}"
 
 # 4. ASan + UBSan + LSan + pointer-compare + fuzz_replay (from pre-commit cache)

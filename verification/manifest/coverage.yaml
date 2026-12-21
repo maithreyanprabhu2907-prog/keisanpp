@@ -1,4 +1,7 @@
 schema_version: 1
+# NOTE: Lean 4 entries in this manifest are model-level proofs over definitions in
+# verification/lean/KeisanProofs/; they do not establish C++ source-to-model refinement.
+# See docs/Verification.md#lean-model-scope for scope and implementation evidence.
 release_baseline:
   os: "archlinux (pinned digest per release)"
   clang: "23.1.4 (libstdc++ / libc++ + libomp)"
@@ -94,3 +97,71 @@ modules:
       evidence:
         - "verification/lean/KeisanProofs/SolverStates.lean"
         - "verification/lean/KeisanProofs/SparseKrylov.lean"
+
+# Numeric branch/line coverage ratchet (enforced by verification/scripts/check_coverage.py).
+# Separate top-level key so formal-proof `modules:` entries above remain untouched.
+numeric_coverage:
+  baseline_suite: "GoogleTest suite (16 targets incl. Eigen 5.0, MPFR, nightly, death test) + 5 fuzz_replay_* targets; excludes legacy tests/*.cpp so Phase 4 deletion does not drop baselines"
+  compiler_flags: "Clang 21.1.8 (ubuntu-latest CI) / Clang 23.1.4 (Arch) Debug (-fprofile-instr-generate -fcoverage-mapping -fprofile-update=atomic -O0 -g -DKEISAN_ENABLE_AVX2=ON, OMP_NUM_THREADS=2)"
+  measured_from_commit: "20d9d40 (Arch) / a3cf9ab (ubuntu-latest CI)"
+  notes: "-fprofile-update=atomic + OMP_NUM_THREADS=2 is deterministic within a build dir; Ubuntu CI (Clang 21.1.8, C++20 without std::mdspan/std::start_lifetime_as) reports lower line counts on kmem.hpp (82.64%), views.hpp (79.82%), ksimd.hpp (97.06%), and kcore.hpp (91.26%) than Arch Clang 23.1.4 (C++26)."
+  global_floor:
+    lines: 80.0
+    branches: 60.0
+  # Sticky per-header baselines: floor(min(Arch Clang 23, ubuntu-latest Clang 21) * 10) / 10
+  # Arch Clang 23 line baselines were kcore=91.6, kmem=93.7, ksimd=98.5, views=85.3.
+  modules:
+    include/keisan/kcore.hpp:
+      lines: 91.2
+      branches: 75.0
+    include/keisan/kmem.hpp:
+      lines: 82.6
+      branches: 82.4
+    include/keisan/kreduce.hpp:
+      lines: 86.0
+      branches: 79.0
+    include/keisan/ksimd.hpp:
+      lines: 97.0
+      branches: 80.0
+    include/keisan/ktensor.hpp:
+      lines: 85.3
+      branches: 66.6
+    include/keisan/sparse.hpp:
+      lines: 83.2
+      branches: 63.3
+    include/keisan/views.hpp:
+      lines: 79.8
+      branches: 65.3
+  exclusions:
+    - path: include/keisan/keisan.hpp
+      scope: file
+      owner: maithreyanprabhu2907-prog
+      reason: "Umbrella header containing only #include directives and documentation comments (0/0 executable lines and branches)."
+    - path: include/keisan/kcore.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "Platform/toolchain-guarded branches (__SYCL_DEVICE_ONLY__, KEISAN_HAS_NEON, __AVX512F__, KEISAN_STRICT_ZERO_MALLOC) and defensive assert/unreachable paths not active in the host x86_64 AVX2 coverage build; covered separately by macro matrix, AVX-512, and ASan/UBSan jobs."
+    - path: include/keisan/kmem.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "SYCL/no-exceptions guards (__SYCL_DEVICE_ONLY__, KEISAN_NO_EXCEPTIONS) and allocation-failure fallback branches covered by macro matrix and death/sanitizer builds."
+    - path: include/keisan/kreduce.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "Platform/toolchain-guarded branches (__SYCL_DEVICE_ONLY__, KEISAN_HAS_NEON, non-OpenMP fallback) not active in the host x86_64 OpenMP AVX2 coverage build."
+    - path: include/keisan/ksimd.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "SYCL device traps (__SYCL_DEVICE_ONLY__), NEON (KEISAN_HAS_NEON), AVX-512F (__AVX512F__), and KEISAN_NO_EXCEPTIONS/KEISAN_NO_INTRINSICS branches not compiled in the host x86_64 AVX2 coverage build; covered by macro matrix and AVX-512/QEMU jobs."
+    - path: include/keisan/ktensor.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "NEON-only paths (KEISAN_HAS_NEON) and KEISAN_NO_CHECKS/internal invariant fallback branches not active in the host x86_64 AVX2 coverage build."
+    - path: include/keisan/sparse.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "KEISAN_NO_CHECKS compile-time branches and rare defensive breakdown/overflow error paths verified by SeaHorn/Lean proofs and fuzzing."
+    - path: include/keisan/views.hpp
+      scope: branches
+      owner: maithreyanprabhu2907-prog
+      reason: "KEISAN_NO_CHECKS and KEISAN_HAS_STD_MDSPAN conditional branches; alternate modes covered by macro matrix."

@@ -1,0 +1,3420 @@
+schema_version: 1
+kind: behavioral-contracts-manifest
+phase: 1
+owner: maithreyanprabhu2907-prog
+derived_from_baseline: verification/manifest/migration-status.yaml
+status_vocabulary:
+- tested
+- precondition_only
+- excluded_unsupported
+- known_gap
+sweep_mode_vocabulary:
+- exhaustive
+- boundary
+- seeded_property
+supported_modes_vocabulary:
+- default
+- no_checks
+- no_exceptions
+- no_intrinsics
+- no_std_simd
+- strict_zero_malloc
+- host_fallback
+- sycl_device
+gate_tier_vocabulary:
+- fast
+- full
+- nightly
+- release
+known_gap_policy: Every known_gap requires owner, issue URL, and expiry date. Expired gaps fail validation; any active known_gap
+  blocks release.
+infrastructure_tests:
+- SupportPilot.InfrastructureDeterministicRng
+contracts:
+- id: api.compat.sycl
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::is_sycl_compatible_v
+  - keisan::simd::SimdMask
+  - keisan::simd::SimdTraits
+  - keisan::simd::SimdVec
+  validation_semantics: SYCL compatibility predicates and host fallback preserve documented results; device kernels require
+    a SYCL toolchain.
+  supported_modes:
+  - default
+  - host_fallback
+  - sycl_device
+  - no_std_simd
+  - no_intrinsics
+  sweep_mode: exhaustive
+  required_gate: nightly
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("api.compat.sycl") in required_gate
+    nightly; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::sycl_compat_and_trivially_copyable_static_assertions
+  - tests/sycl_test.cpp::check_sycl_compatible_types
+  - tests/sycl_test.cpp::run_sycl_kernels
+  - tests/sycl_test.cpp::run_host_fallback_check
+  status: active
+  known_gap: null
+- id: api.config.no_checks
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - KEISAN_NO_CHECKS
+  validation_semantics: Behavior matches the documented policy under the named configuration macro.
+  supported_modes:
+  - default
+  - no_checks
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("api.config.no_checks") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_bug_hunter_regressions
+  - tests/edge_cases_test.cpp::test_no_checks_debug_does_not_assert
+  status: active
+  known_gap: null
+- id: api.config.no_exceptions
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - KEISAN_NO_EXCEPTIONS
+  validation_semantics: Behavior matches the documented policy under the named configuration macro.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("api.config.no_exceptions") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::error_handling
+  status: active
+  known_gap: null
+- id: core.allocator.custom
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::aligned_allocator
+  - keisan::aligned_vector
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.allocator.custom") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::battle_06_custom_allocator_mixed_types
+  status: active
+  known_gap: null
+- id: core.assign_parallel.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::assign_parallel
+  - keisan::WorkspaceArena
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.assign_parallel.reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::explicit_parallel_helpers
+  - tests/edge_cases_test.cpp::test_assign_par_paths
+  - tests/edge_cases_test.cpp::test_scratch_span_large_zero_malloc
+  status: active
+  known_gap: null
+- id: core.assign_stream.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::assign_parallel
+  - keisan::WorkspaceArena
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.assign_stream.reference") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::assign_stream_non_temporal
+  status: active
+  known_gap: null
+- id: core.complex.arithmetic
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::conj
+  - keisan::abs
+  - keisan::ops::operator+
+  - keisan::ops::operator*
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.complex.arithmetic") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_complex_runtime
+  - tools/test_kcore.cpp::kcore_complex_arithmetic_conj_abs
+  status: active
+  known_gap: null
+- id: core.concepts.constraints
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.concepts.constraints") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_concepts_and_constexpr
+  - tests/edge_cases_test.cpp::test_static_extent_preservation
+  status: active
+  known_gap: null
+- id: core.expression.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.aliasing") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_inplace_vs_out_of_place
+  - tests/vector_math_test.cpp::battle_05_self_aliasing
+  - tests/vector_math_test.cpp::dg_math_core_and_review_probes
+  - tests/vector_math_test.cpp::hard_gate_g5_aliasing_matrix
+  - tests/edge_cases_test.cpp::test_assign_par_paths
+  - tests/edge_cases_test.cpp::test_issue_36_37_43_regressions
+  - tests/edge_cases_test.cpp::test_issues_46_49_50_53
+  - tests/edge_cases_test.cpp::test_issue_56_overlap_distinct_allocations
+  - tests/edge_cases_test.cpp::test_issue_59_alias_assertions
+  - tools/test_kcore.cpp::kcore_overlap_aliasing
+  status: active
+  known_gap: null
+- id: core.expression.arithmetic.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.arithmetic.reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_vector_expressions
+  - tools/test_kcore.cpp::kcore_arithmetic_and_expr_float_double
+  status: active
+  known_gap: null
+- id: core.expression.constexpr
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.constexpr") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_concepts_and_constexpr
+  status: active
+  known_gap: null
+- id: core.expression.deleted_overloads
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.deleted_overloads")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_ast_lifetime_and_deleted_rvalues
+  status: active
+  known_gap: null
+- id: core.expression.empty_extent
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.empty_extent") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::battle_07_empty_vectors
+  - tests/edge_cases_test.cpp::test_audit_regressions
+  status: active
+  known_gap: null
+- id: core.expression.fused.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.fused.reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_vector_expressions
+  - tests/vector_math_test.cpp::battle_02_fused_expression_template
+  status: active
+  known_gap: null
+- id: core.expression.mixed_types
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.mixed_types") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::battle_06_custom_allocator_mixed_types
+  - tools/test_kcore.cpp::kcore_mixed_containers_and_mixed_types
+  status: active
+  known_gap: null
+- id: core.expression.rvalue_recycle
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.rvalue_recycle")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::battle_04_rvalue_recycling
+  - tests/edge_cases_test.cpp::test_ast_lifetime_and_deleted_rvalues
+  status: active
+  known_gap: null
+- id: core.expression.trivially_copyable
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.expression.trivially_copyable")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::sycl_compat_and_trivially_copyable_static_assertions
+  status: active
+  known_gap: null
+- id: core.ops.axpy_axpby
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.ops.axpy_axpby") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::dg_operator_overloading_axpy_axpby_dot_operator
+  status: active
+  known_gap: null
+- id: core.ops.compound_assignment
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.ops.compound_assignment") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::battle_01_compound_operations
+  - tests/vector_math_test.cpp::dg_math_core_and_review_probes
+  - tests/edge_cases_test.cpp::test_strided_span_operators_and_iterators
+  - tools/test_kcore.cpp::kcore_arithmetic_and_expr_float_double
+  - tools/test_kcore.cpp::kcore_compound_and_views_float_double
+  - tools/test_kcore.cpp::kcore_overlap_aliasing
+  status: active
+  known_gap: null
+- id: core.ops.scalar_lhs
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.ops.scalar_lhs") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::battle_03_scalar_lhs
+  status: active
+  known_gap: null
+- id: core.validation.size_mismatch
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ops::operator+
+  - keisan::ops::operator-
+  - keisan::ops::operator*
+  - keisan::ops::operator/
+  - keisan::ops::operator+=
+  - keisan::ops::operator-=
+  - keisan::ops::operator*=
+  - keisan::ops::operator/=
+  - keisan::ops::operator<<=
+  - keisan::assign
+  - keisan::assign_into
+  - keisan::assign_fixed_extent
+  - keisan::assign_stream
+  - keisan::Scalar
+  - keisan::NumericVector
+  - keisan::real_of
+  - keisan::real_of_t
+  - keisan::is_sycl_compatible_v
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("core.validation.size_mismatch") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::error_handling
+  - tests/edge_cases_test.cpp::test_issues_47_51
+  status: active
+  known_gap: null
+- id: examples.ode.accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::assign
+  - keisan::sum
+  - keisan::norm
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("examples.ode.accuracy") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_ode_rk4_convergence_and_quadrature_exactness
+  status: active
+  known_gap: null
+- id: kmem.aligned_allocator.alignment
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::aligned_allocator
+  - keisan::aligned_vector
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.aligned_allocator.alignment")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::aligned_allocator_and_aligned_vector_64b
+  - tests/vector_math_test.cpp::property_b2_b3_b4_parallel_reductions_zero_false_sharing
+  - tools/test_kcore.cpp::kcore_workspace_arena_and_aligned_alloc
+  status: active
+  known_gap: null
+- id: kmem.aligned_allocator.overflow
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::aligned_allocator
+  - keisan::aligned_vector
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.aligned_allocator.overflow")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_kmem_branches
+  status: active
+  known_gap: null
+- id: kmem.aligned_allocator.zero_malloc_tracking
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::aligned_allocator
+  - keisan::aligned_vector
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.aligned_allocator.zero_malloc_tracking")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_zero_malloc_guard_catches_aligned_new
+  status: active
+  known_gap: null
+- id: kmem.arena.alignment
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::WorkspaceArena
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.arena.alignment") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_workspace_arena
+  status: active
+  known_gap: null
+- id: kmem.arena.checkpoint_scope
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::WorkspaceArena
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.arena.checkpoint_scope") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_workspace_arena
+  - tests/edge_cases_test.cpp::test_issue_54_kmem_regressions
+  - tools/test_kcore.cpp::kcore_workspace_arena_and_aligned_alloc
+  status: active
+  known_gap: null
+- id: kmem.arena.plan_allocate
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::WorkspaceArena
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.arena.plan_allocate") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_kmem_branches
+  - tests/edge_cases_test.cpp::test_issue_54_kmem_regressions
+  status: active
+  known_gap: null
+- id: kmem.arena.zero_malloc
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::WorkspaceArena
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.arena.zero_malloc") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_solve_4x4
+  - tests/edge_cases_test.cpp::test_scratch_span_large_zero_malloc
+  status: active
+  known_gap: null
+- id: kmem.strided_span.contract
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::StridedSpan
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.strided_span.contract") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_strided_span_and_views
+  - tests/edge_cases_test.cpp::test_strided_span_operators_and_iterators
+  - tests/edge_cases_test.cpp::test_issue_36_37_43_regressions
+  - tests/edge_cases_test.cpp::test_issues_46_49_50_53
+  - tests/edge_cases_test.cpp::test_issue_56_overlap_distinct_allocations
+  - tools/test_kcore.cpp::kcore_compound_and_views_float_double
+  - tools/test_kreduce.cpp::kreduce_strided_span_and_containers
+  status: active
+  known_gap: null
+- id: kmem.validation.overflow
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::StridedSpan
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("kmem.validation.overflow") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_validation_and_overflow_hardening
+  status: active
+  known_gap: null
+- id: math.elementwise.abs_signbit
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.elementwise.abs_signbit") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_bug_hunter_regressions
+  - tests/edge_cases_test.cpp::test_audit_regressions
+  - tools/test_kcore.cpp::kcore_complex_arithmetic_conj_abs
+  status: active
+  known_gap: null
+- id: math.elementwise.boundary_sizes
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.elementwise.boundary_sizes")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_sizes_for_type
+  status: active
+  known_gap: null
+- id: math.elementwise.integral
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.elementwise.integral") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_integral_types
+  status: active
+  known_gap: null
+- id: math.elementwise.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.elementwise.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_vector_expressions
+  - tests/vector_math_test.cpp::elementwise_scientific_functions
+  - tests/edge_cases_test.cpp::test_simd_tails_reductions_and_fused
+  - tests/edge_cases_test.cpp::test_new_math_functions
+  - tools/test_kcore.cpp::kcore_math_and_limiters
+  status: active
+  known_gap: null
+- id: math.fma.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.fma.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::extended_math_utilities
+  status: active
+  known_gap: null
+- id: math.fma.roundoff_bound
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.fma.roundoff_bound") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/mpfr_oracle_test.cpp::check_op_fma
+  status: active
+  known_gap: null
+- id: math.limiters.clamp_min_max
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::abs
+  - keisan::atan2
+  - keisan::clamp
+  - keisan::conj
+  - keisan::copysign
+  - keisan::cos
+  - keisan::exp
+  - keisan::expm1
+  - keisan::fma
+  - keisan::log
+  - keisan::log1p
+  - keisan::max
+  - keisan::min
+  - keisan::pow
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("math.limiters.clamp_min_max") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::elementwise_limiters
+  - tests/edge_cases_test.cpp::test_new_math_functions
+  - tools/test_kcore.cpp::kcore_math_and_limiters
+  status: active
+  known_gap: null
+- id: reduce.compensated.accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.compensated.accuracy") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/mpfr_oracle_test.cpp::check_reduction_bounds[ill_conditioned]
+  - tests/edge_cases_test.cpp::test_parallel_compensated_policy
+  - tools/test_kreduce.cpp::kreduce_compensated_and_mixed_acc
+  status: active
+  known_gap: null
+- id: reduce.complex.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.complex.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_complex_runtime
+  - tests/edge_cases_test.cpp::test_complex_extended_and_repro
+  - tools/test_kreduce.cpp::kreduce_complex_float_double
+  status: active
+  known_gap: null
+- id: reduce.dot.policies
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.dot.policies") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_sum_dot_repro
+  - tests/property_test.cpp::test_reductions_nan_inf_denormal
+  - tests/vector_math_test.cpp::extended_math_utilities
+  - tests/vector_math_test.cpp::dg_operator_overloading_axpy_axpby_dot_operator
+  - tests/vector_math_test.cpp::explicit_parallel_helpers
+  - tests/edge_cases_test.cpp::test_audit_regressions
+  - tools/test_kreduce.cpp::kreduce_small_and_medium
+  - tools/test_kreduce.cpp::kreduce_large_parallel_threshold
+  - tools/test_kreduce.cpp::kreduce_complex_float_double
+  - tools/test_kreduce.cpp::kreduce_strided_span_and_containers
+  status: active
+  known_gap: null
+- id: reduce.dot.reproducible
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.dot.reproducible") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::hard_gate_g3_repro_reductions
+  status: active
+  known_gap: null
+- id: reduce.minmax.policies
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.minmax.policies") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::cfl_and_timestepping_reductions
+  - tools/test_kreduce.cpp::kreduce_small_and_medium
+  status: active
+  known_gap: null
+- id: reduce.mixed_types.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.mixed_types.reference") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_kreduce.cpp::kreduce_compensated_and_mixed_acc
+  status: active
+  known_gap: null
+- id: reduce.nan_inf.contract
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.nan_inf.contract") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_reductions_nan_inf_denormal
+  - tests/edge_cases_test.cpp::test_nan_inf_and_errors
+  status: active
+  known_gap: null
+- id: reduce.norm.edge_scales
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.norm.edge_scales") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_reductions_nan_inf_denormal
+  - tests/edge_cases_test.cpp::test_sizes_for_type
+  - tools/test_kreduce.cpp::kreduce_norm_l2_extreme_scales
+  status: active
+  known_gap: null
+- id: reduce.norm.policies
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.norm.policies") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::extended_math_utilities
+  - tools/test_kreduce.cpp::kreduce_small_and_medium
+  status: active
+  known_gap: null
+- id: reduce.norm_inf.policies
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.norm_inf.policies") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::cfl_and_timestepping_reductions
+  status: active
+  known_gap: null
+- id: reduce.norm_l1.policies
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.norm_l1.policies") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::cfl_and_timestepping_reductions
+  status: active
+  known_gap: null
+- id: reduce.parallel.determinism
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.parallel.determinism") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/mpfr_oracle_test.cpp::check_reduction_bounds[parallel_140k]
+  - tests/vector_math_test.cpp::hard_gate_g3_repro_reductions
+  - tests/vector_math_test.cpp::property_b2_b3_b4_parallel_reductions_zero_false_sharing
+  - tests/edge_cases_test.cpp::test_openmp_determinism
+  - tests/edge_cases_test.cpp::test_openmp_large_parallel_and_repro
+  - tests/edge_cases_test.cpp::test_parallel_compensated_policy
+  - tools/test_kreduce.cpp::kreduce_large_parallel_threshold
+  status: active
+  known_gap: null
+- id: reduce.reproducible.determinism
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.reproducible.determinism")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_sum_dot_repro
+  - tests/edge_cases_test.cpp::test_openmp_determinism
+  - tests/edge_cases_test.cpp::test_complex_extended_and_repro
+  - tests/edge_cases_test.cpp::test_openmp_large_parallel_and_repro
+  status: active
+  known_gap: null
+- id: reduce.roundoff.expected_bound
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.roundoff.expected_bound")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/mpfr_oracle_test.cpp::check_reduction_bounds[random_2048]
+  status: active
+  known_gap: null
+- id: reduce.simd_tails.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.simd_tails.reference") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_simd_tails_reductions_and_fused
+  status: active
+  known_gap: null
+- id: reduce.sum.policies
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.sum.policies") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_sum_dot_repro
+  - tests/property_test.cpp::test_reductions_nan_inf_denormal
+  - tests/vector_math_test.cpp::extended_math_utilities
+  - tests/vector_math_test.cpp::explicit_parallel_helpers
+  - tools/test_kreduce.cpp::kreduce_small_and_medium
+  - tools/test_kreduce.cpp::kreduce_large_parallel_threshold
+  - tools/test_kreduce.cpp::kreduce_complex_float_double
+  - tools/test_kreduce.cpp::kreduce_strided_span_and_containers
+  status: active
+  known_gap: null
+- id: reduce.sum.reproducible
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.sum.reproducible") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::hard_gate_g3_repro_reductions
+  status: active
+  known_gap: null
+- id: reduce.validation.non_finite
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::ReductionPolicy
+  - keisan::sum
+  - keisan::sum_reproducible
+  - keisan::sum_deterministic
+  - keisan::sum_compensated
+  - keisan::sum_parallel
+  - keisan::dot
+  - keisan::dot_reproducible
+  - keisan::dot_deterministic
+  - keisan::dot_compensated
+  - keisan::dot_parallel
+  - keisan::dot_conj
+  - keisan::dot_conj_compensated
+  - keisan::norm
+  - keisan::norm_l2
+  - keisan::norm_l2_squared
+  - keisan::norm_l2_parallel
+  - keisan::norm_l1
+  - keisan::norm_l1_parallel
+  - keisan::norm_inf
+  - keisan::norm_inf_parallel
+  - keisan::reduce_min
+  - keisan::reduce_max
+  - keisan::ops::operator|
+  - keisan::assign_parallel
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("reduce.validation.non_finite") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_nan_inf_and_errors
+  - tests/edge_cases_test.cpp::test_option_a_for_type
+  - tests/edge_cases_test.cpp::test_issues_47_51
+  - tests/edge_cases_test.cpp::test_issue_55_regressions
+  status: active
+  known_gap: null
+- id: sparse.batched_soa.singularity
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  - keisan::JacobiPreconditioner
+  - keisan::BlockJacobiPreconditioner
+  - keisan::Ilu0Preconditioner
+  - keisan::KrylovResult
+  - keisan::KrylovStatus
+  - keisan::PreconditionerStatus
+  - keisan::cg_solve
+  - keisan::cg_scratch_size
+  - keisan::cg_preconditioned_scratch_size
+  - keisan::gmres_solve
+  - keisan::gmres_scratch_size
+  - keisan::gmres_preconditioned_scratch_size
+  - keisan::bicgstab_solve
+  - keisan::bicgstab_scratch_size
+  - keisan::bicgstab_preconditioned_scratch_size
+  validation_semantics: Failure/recovery and status transitions preserve the documented state machine; failed elements or
+    updates leave outputs untouched and later calls recover.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.batched_soa.singularity")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_sparse_branches
+  status: active
+  known_gap: null
+- id: sparse.csr.construction
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.csr.construction") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_sparse.cpp::sparse_csr_construction_and_views_double
+  - tools/test_sparse.cpp::sparse_csr_construction_and_views_float
+  status: active
+  known_gap: null
+- id: sparse.csr.views
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.csr.views") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_sparse.cpp::sparse_csr_construction_and_views_double
+  - tools/test_sparse.cpp::sparse_csr_construction_and_views_float
+  status: active
+  known_gap: null
+- id: sparse.preconditioner.block_jacobi
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::BlockJacobiPreconditioner
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.preconditioner.block_jacobi")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_issue_48_regressions
+  - tools/test_sparse.cpp::sparse_preconditioners_double
+  - tools/test_sparse.cpp::sparse_preconditioners_float
+  status: active
+  known_gap: null
+- id: sparse.preconditioner.contracts
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::JacobiPreconditioner
+  - keisan::BlockJacobiPreconditioner
+  - keisan::Ilu0Preconditioner
+  - keisan::PreconditionerStatus
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.preconditioner.contracts")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_sparse_krylov
+  - tests/edge_cases_test.cpp::test_views_and_sparse_krylov
+  - tests/edge_cases_test.cpp::test_issues_39_40_44
+  status: active
+  known_gap: null
+- id: sparse.preconditioner.ilu0
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::Ilu0Preconditioner
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.preconditioner.ilu0") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_ilu0_state_transitions
+  - tools/test_sparse.cpp::sparse_preconditioners_double
+  - tools/test_sparse.cpp::sparse_preconditioners_float
+  status: active
+  known_gap: null
+- id: sparse.preconditioner.jacobi
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::JacobiPreconditioner
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.preconditioner.jacobi") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_krylov_overload_conformance
+  - tools/test_sparse.cpp::sparse_preconditioners_double
+  - tools/test_sparse.cpp::sparse_preconditioners_float
+  status: active
+  known_gap: null
+- id: sparse.preconditioner.status
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::JacobiPreconditioner
+  - keisan::BlockJacobiPreconditioner
+  - keisan::Ilu0Preconditioner
+  - keisan::PreconditionerStatus
+  validation_semantics: Failure/recovery and status transitions preserve the documented state machine; failed elements or
+    updates leave outputs untouched and later calls recover.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.preconditioner.status") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_preconditioner_status_and_staging
+  - tests/edge_cases_test.cpp::test_ilu0_state_transitions
+  - tools/test_sparse.cpp::sparse_preconditioner_edge_cases
+  status: active
+  known_gap: null
+- id: sparse.solver.accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::KrylovStatus
+  - keisan::KrylovResult
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.accuracy") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_views_and_sparse_krylov
+  status: active
+  known_gap: null
+- id: sparse.solver.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::KrylovStatus
+  - keisan::KrylovResult
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.aliasing") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_issues_39_40_44
+  - tools/test_sparse.cpp::sparse_all_solver_overloads_and_edges
+  status: active
+  known_gap: null
+- id: sparse.solver.bicgstab_accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::bicgstab_solve
+  - keisan::bicgstab_scratch_size
+  - keisan::bicgstab_preconditioned_scratch_size
+  - keisan::KrylovResult
+  - keisan::KrylovStatus
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.bicgstab_accuracy")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_sparse_krylov
+  - tests/edge_cases_test.cpp::test_krylov_overload_conformance
+  - tools/test_sparse.cpp::sparse_bicgstab_vs_eigen_double
+  - tools/test_sparse.cpp::sparse_bicgstab_vs_eigen_float
+  status: active
+  known_gap: null
+- id: sparse.solver.cg_accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::cg_solve
+  - keisan::cg_scratch_size
+  - keisan::cg_preconditioned_scratch_size
+  - keisan::KrylovResult
+  - keisan::KrylovStatus
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.cg_accuracy") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_sparse_krylov
+  - tests/edge_cases_test.cpp::test_krylov_overload_conformance
+  - tools/test_sparse.cpp::sparse_cg_vs_eigen_double
+  - tools/test_sparse.cpp::sparse_cg_vs_eigen_float
+  status: active
+  known_gap: null
+- id: sparse.solver.gmres_accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::gmres_solve
+  - keisan::gmres_scratch_size
+  - keisan::gmres_preconditioned_scratch_size
+  - keisan::KrylovResult
+  - keisan::KrylovStatus
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.gmres_accuracy") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_sparse_krylov
+  - tests/edge_cases_test.cpp::test_krylov_overload_conformance
+  - tools/test_sparse.cpp::sparse_gmres_vs_eigen_double
+  - tools/test_sparse.cpp::sparse_gmres_vs_eigen_float
+  status: active
+  known_gap: null
+- id: sparse.solver.non_finite_recovery
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::KrylovStatus
+  - keisan::KrylovResult
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.non_finite_recovery")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_preconditioner_status_and_staging
+  status: active
+  known_gap: null
+- id: sparse.solver.overloads
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::KrylovStatus
+  - keisan::KrylovResult
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.overloads") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_sparse.cpp::sparse_all_solver_overloads_and_edges
+  status: active
+  known_gap: null
+- id: sparse.solver.recovery
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::KrylovStatus
+  - keisan::KrylovResult
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  validation_semantics: Failure/recovery and status transitions preserve the documented state machine; failed elements or
+    updates leave outputs untouched and later calls recover.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.recovery") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_ilu0_state_transitions
+  status: active
+  known_gap: null
+- id: sparse.solver.staging
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::KrylovStatus
+  - keisan::KrylovResult
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  validation_semantics: Failure/recovery and status transitions preserve the documented state machine; failed elements or
+    updates leave outputs untouched and later calls recover.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.solver.staging") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_preconditioner_status_and_staging
+  status: active
+  known_gap: null
+- id: sparse.spmv.overloads
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.spmv.overloads") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_sparse.cpp::sparse_csr_edge_cases_and_spmv_overloads
+  status: active
+  known_gap: null
+- id: sparse.spmv.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.spmv.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_sparse.cpp::sparse_spmv_vs_eigen_double
+  - tools/test_sparse.cpp::sparse_spmv_vs_eigen_float
+  status: active
+  known_gap: null
+- id: sparse.validation.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.validation.aliasing") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_issue_59_alias_assertions
+  - tools/test_sparse.cpp::sparse_preconditioner_edge_cases
+  - tools/test_sparse.cpp::sparse_all_solver_overloads_and_edges
+  status: active
+  known_gap: null
+- id: sparse.validation.checked_sizes
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.validation.checked_sizes")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_sparse_branches
+  status: active
+  known_gap: null
+- id: sparse.validation.csr_indices
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.validation.csr_indices") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_sparse_validation_and_safety
+  status: active
+  known_gap: null
+- id: sparse.validation.csr_metadata
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.validation.csr_metadata")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_sparse_branches
+  - tests/edge_cases_test.cpp::test_sparse_validation_and_safety
+  - tests/edge_cases_test.cpp::test_issues_39_40_44
+  - tests/edge_cases_test.cpp::test_issues_46_49_50_53
+  - tests/edge_cases_test.cpp::test_issue_55_regressions
+  - tools/test_sparse.cpp::sparse_csr_edge_cases_and_spmv_overloads
+  status: active
+  known_gap: null
+- id: sparse.validation.overflow
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::CsrMatrix
+  - keisan::CsrMatrixView
+  - keisan::spmv
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("sparse.validation.overflow") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_sparse_validation_and_safety
+  - tests/edge_cases_test.cpp::test_validation_and_overflow_hardening
+  status: active
+  known_gap: null
+- id: tensor.batched_soa.lu_accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::SoaBatchView
+  - keisan::SoaLuWorkspace
+  - keisan::BatchSolveResult
+  - keisan::solve_batched_soa
+  - keisan::try_solve_batched_soa
+  - keisan::lu_factor_batched_soa
+  - keisan::try_lu_factor_batched_soa
+  - keisan::lu_solve_batched_soa
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.batched_soa.lu_accuracy")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_batched_soa_for_n
+  - tools/test_ktensor.cpp::ktensor_batched_soa_solvers_all_regime_sizes
+  status: active
+  known_gap: null
+- id: tensor.batched_soa.overloads
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::SoaBatchView
+  - keisan::SoaLuWorkspace
+  - keisan::BatchSolveResult
+  - keisan::solve_batched_soa
+  - keisan::try_solve_batched_soa
+  - keisan::lu_factor_batched_soa
+  - keisan::try_lu_factor_batched_soa
+  - keisan::lu_solve_batched_soa
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.batched_soa.overloads") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_ktensor.cpp::ktensor_batched_soa_ptr_span_and_strided_overloads
+  status: active
+  known_gap: null
+- id: tensor.batched_soa.singularity
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::SoaBatchView
+  - keisan::SoaLuWorkspace
+  - keisan::BatchSolveResult
+  - keisan::solve_batched_soa
+  - keisan::try_solve_batched_soa
+  - keisan::lu_factor_batched_soa
+  - keisan::try_lu_factor_batched_soa
+  - keisan::lu_solve_batched_soa
+  validation_semantics: Failure/recovery and status transitions preserve the documented state machine; failed elements or
+    updates leave outputs untouched and later calls recover.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.batched_soa.singularity")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_batched_soa_for_n
+  - tests/edge_cases_test.cpp::test_batched_solvers_large_n_and_try_api
+  - tests/edge_cases_test.cpp::test_issue_48_regressions
+  - tools/test_ktensor.cpp::ktensor_batched_soa_singularity_detection
+  status: active
+  known_gap: null
+- id: tensor.batched_soa.solve_accuracy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::SoaBatchView
+  - keisan::SoaLuWorkspace
+  - keisan::BatchSolveResult
+  - keisan::solve_batched_soa
+  - keisan::try_solve_batched_soa
+  - keisan::lu_factor_batched_soa
+  - keisan::try_lu_factor_batched_soa
+  - keisan::lu_solve_batched_soa
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.batched_soa.solve_accuracy")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_solve_4x4
+  - tests/property_test.cpp::test_batched_soa_for_n
+  - tests/edge_cases_test.cpp::test_dg_kernels_edge_cases
+  - tests/edge_cases_test.cpp::test_batched_solvers_large_n_and_try_api
+  - tools/test_ktensor.cpp::ktensor_batched_soa_solvers_all_regime_sizes
+  status: active
+  known_gap: null
+- id: tensor.batched_soa.strided_view
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::SoaBatchView
+  - keisan::SoaLuWorkspace
+  - keisan::BatchSolveResult
+  - keisan::solve_batched_soa
+  - keisan::try_solve_batched_soa
+  - keisan::lu_factor_batched_soa
+  - keisan::try_lu_factor_batched_soa
+  - keisan::lu_solve_batched_soa
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.batched_soa.strided_view")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_ktensor.cpp::ktensor_batched_soa_ptr_span_and_strided_overloads
+  status: active
+  known_gap: null
+- id: tensor.broadcast.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::gather
+  - keisan::scatter_add
+  - keisan::broadcast_multiply
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.broadcast.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_primitives
+  - tools/test_ktensor.cpp::ktensor_broadcast_gather_scatter_float_and_double
+  status: active
+  known_gap: null
+- id: tensor.contract_axis.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::contract_axis
+  - keisan::contract_axis_rectangular
+  - keisan::contract_axis_batched
+  - keisan::Axis
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.contract_axis.aliasing") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_contract_axis
+  - tests/property_test.cpp::test_tensor_contractions
+  - tests/property_test.cpp::test_inplace_vs_out_of_place
+  - tests/vector_math_test.cpp::hard_gate_g5_aliasing_matrix
+  - tools/test_ktensor.cpp::ktensor_contract_axis_all_axes_float_and_double
+  status: active
+  known_gap: null
+- id: tensor.contract_axis.dense_reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::contract_axis
+  - keisan::contract_axis_rectangular
+  - keisan::contract_axis_batched
+  - keisan::Axis
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.contract_axis.dense_reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_contract_axis
+  - tests/property_test.cpp::test_tensor_contractions
+  - tests/vector_math_test.cpp::dg_math_core_and_review_probes
+  - tests/edge_cases_test.cpp::test_dg_kernels_edge_cases
+  - tools/test_ktensor.cpp::ktensor_contract_axis_all_axes_float_and_double
+  - tools/test_views.cpp::views_contract_axis_strided_all_axes
+  status: active
+  known_gap: null
+- id: tensor.contract_axis.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::contract_axis
+  - keisan::contract_axis_rectangular
+  - keisan::contract_axis_batched
+  - keisan::Axis
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.contract_axis.reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_option_a_for_type
+  status: active
+  known_gap: null
+- id: tensor.contract_axis_batched.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::contract_axis
+  - keisan::contract_axis_rectangular
+  - keisan::contract_axis_batched
+  - keisan::Axis
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.contract_axis_batched.aliasing")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_ktensor.cpp::ktensor_contract_axis_batched_all_axes
+  - tools/test_views.cpp::views_contract_axis_batched_all_axes_and_cross_alias
+  status: active
+  known_gap: null
+- id: tensor.contract_axis_batched.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::contract_axis
+  - keisan::contract_axis_rectangular
+  - keisan::contract_axis_batched
+  - keisan::Axis
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.contract_axis_batched.reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_tensor_contractions
+  - tools/test_ktensor.cpp::ktensor_contract_axis_batched_all_axes
+  status: active
+  known_gap: null
+- id: tensor.gather_scatter.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::gather
+  - keisan::scatter_add
+  - keisan::broadcast_multiply
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.gather_scatter.reference")
+    in required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_primitives
+  - tests/vector_math_test.cpp::property_c1_c4_gather_scatter_nonconst_spans
+  - tools/test_ktensor.cpp::ktensor_broadcast_gather_scatter_float_and_double
+  status: active
+  known_gap: null
+- id: tensor.matvec.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matvec
+  - keisan::matvec_static
+  - keisan::matvec_transposed
+  - keisan::matvec_transposed_static
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.matvec.aliasing") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_matvec
+  - tests/property_test.cpp::test_inplace_vs_out_of_place
+  - tests/vector_math_test.cpp::hard_gate_g5_aliasing_matrix
+  - tests/edge_cases_test.cpp::test_matvec_fixed_extent_span
+  - tools/test_views.cpp::views_matvec_strided_aliased_and_static
+  status: active
+  known_gap: null
+- id: tensor.matvec.dense_reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matvec
+  - keisan::matvec_static
+  - keisan::matvec_transposed
+  - keisan::matvec_transposed_static
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.matvec.dense_reference") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/audit_math.cpp::audit_matvec
+  - tools/test_ktensor.cpp::ktensor_matvec_dynamic_float_and_double
+  status: active
+  known_gap: null
+- id: tensor.matvec.mixed_types
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matvec
+  - keisan::matvec_static
+  - keisan::matvec_transposed
+  - keisan::matvec_transposed_static
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.matvec.mixed_types") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_ktensor.cpp::ktensor_matvec_static_and_mixed_types
+  status: active
+  known_gap: null
+- id: tensor.matvec.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matvec
+  - keisan::matvec_static
+  - keisan::matvec_transposed
+  - keisan::matvec_transposed_static
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.matvec.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/vector_math_test.cpp::dg_math_core_and_review_probes
+  - tests/edge_cases_test.cpp::test_dg_kernels_edge_cases
+  - tests/edge_cases_test.cpp::test_option_a_for_type
+  status: active
+  known_gap: null
+- id: tensor.matvec.static_extent
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matvec
+  - keisan::matvec_static
+  - keisan::matvec_transposed
+  - keisan::matvec_transposed_static
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.matvec.static_extent") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_matvec_fixed_extent_span
+  - tools/test_ktensor.cpp::ktensor_matvec_static_and_mixed_types
+  status: active
+  known_gap: null
+- id: tensor.matvec.zero_extent
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matvec
+  - keisan::matvec_static
+  - keisan::matvec_transposed
+  - keisan::matvec_transposed_static
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.matvec.zero_extent") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_ktensor.cpp::ktensor_matvec_dynamic_float_and_double
+  status: active
+  known_gap: null
+- id: tensor.transpose.aliasing
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::transpose_aos_to_soa
+  - keisan::transpose_soa_to_aos
+  validation_semantics: Detects, rejects, or safely handles aliased/overlapping buffers per documented scratch and no-partial-write
+    rules under each macro mode.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.transpose.aliasing") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/property_test.cpp::test_inplace_vs_out_of_place
+  status: active
+  known_gap: null
+- id: tensor.transpose.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::transpose_aos_to_soa
+  - keisan::transpose_soa_to_aos
+  validation_semantics: Numerical results and reduction policies match documented tolerances or bit-reproducibility against
+    independent Eigen/MPFR/scalar references.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: seeded_property
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.transpose.reference") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_ktensor.cpp::ktensor_aos_soa_transpose_float_and_double
+  status: active
+  known_gap: null
+- id: views.matrix.contract
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.matrix.contract") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_views.cpp::views_matrix_view_methods_and_conversions
+  status: active
+  known_gap: null
+- id: views.matrix.static_extent
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.matrix.static_extent") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_static_extent_preservation
+  status: active
+  known_gap: null
+- id: views.matrix.tensor.contract
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.matrix.tensor.contract") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_strided_span_and_views
+  - tests/edge_cases_test.cpp::test_views_and_sparse_krylov
+  - tools/test_views.cpp::views_matvec_strided_aliased_and_static
+  status: active
+  known_gap: null
+- id: views.matrix.zero_extent
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.matrix.zero_extent") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_zero_extent_view_slicing
+  status: active
+  known_gap: null
+- id: views.mdspan.interop
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.mdspan.interop") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_issue_52_mdspan_regressions
+  - tools/test_views.cpp::views_matrix_view_methods_and_conversions
+  - tools/test_views.cpp::views_tensor_view_3d_methods_and_conversions
+  status: active
+  known_gap: null
+- id: views.tensor3d.contract
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Public API behavior matches the documented contract semantics and validation rules.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.tensor3d.contract") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tools/test_views.cpp::views_tensor_view_3d_methods_and_conversions
+  - tools/test_views.cpp::views_contract_axis_strided_all_axes
+  - tools/test_views.cpp::views_contract_axis_batched_all_axes_and_cross_alias
+  status: active
+  known_gap: null
+- id: views.tensor3d.zero_extent
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
+    specified outputs and diagnostics.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.tensor3d.zero_extent") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_zero_extent_view_slicing
+  status: active
+  known_gap: null
+- id: views.validation.constructors
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.validation.constructors") in
+    required_gate full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_views_branches
+  status: active
+  known_gap: null
+- id: views.validation.overflow
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.validation.overflow") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_validation_and_overflow_hardening
+  status: active
+  known_gap: null
+- id: views.validation.strides
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.validation.strides") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/edge_cases_test.cpp::test_issue_41_and_45_regressions
+  - tests/edge_cases_test.cpp::test_issue_52_mdspan_regressions
+  status: active
+  known_gap: null
+- id: views.validation.subview
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::MatrixView
+  - keisan::TensorView3D
+  validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
+    constrained with no writes before validation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - no_intrinsics
+  - no_std_simd
+  - strict_zero_malloc
+  sweep_mode: exhaustive
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.validation.subview") in required_gate
+    full; legacy coverage tracked until Phase 4.
+  legacy_tests:
+  - tests/coverage_boost_test.cpp::test_views_branches
+  - tests/edge_cases_test.cpp::test_issue_41_and_45_regressions
+  status: active
+  known_gap: null

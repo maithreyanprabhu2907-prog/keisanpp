@@ -58,8 +58,10 @@ Thumbs.db
 # Generated benchmark output
 benchmark_results.md
 
-# Standalone comparison tools build directory
-tools/build/
+# Coverage / local temp build artifacts
+build-*/
+*.profraw
+*.profdata
 
 # Formal verification build/log artifacts
 verification/lean/.lake/

@@ -42,6 +42,8 @@ All three solvers support unpreconditioned and right-preconditioned overloads, `
 | `gmres_solve` | `gmres_scratch_size(n, restart)` / `gmres_preconditioned_scratch_size(n, restart)` | General non-symmetric systems (restarted GMRES(m)) |
 | `bicgstab_solve` | `bicgstab_scratch_size(n)` (`6*n`) / `bicgstab_preconditioned_scratch_size(n)` (`7*n`) | Non-symmetric systems with fixed small memory footprint |
 
+All scratch-size helpers are `constexpr` and validate `std::size_t` overflow, throwing `std::length_error` (or aborting under `KEISAN_NO_EXCEPTIONS`) rather than returning a wrapped size; they are not `noexcept`.
+
 ```cpp
 #include <keisan/keisan.hpp>
 
