@@ -179,3 +179,55 @@ else()
         LABELS full death
     )
 endif()
+
+if(KEISAN_BUILD_MACRO_MATRIX_TESTS)
+    set(KEISAN_GTEST_MATRIX_JSON_DIR "${CMAKE_BINARY_DIR}/gtest-json-matrix")
+    file(MAKE_DIRECTORY "${KEISAN_GTEST_MATRIX_JSON_DIR}")
+
+    function(keisan_add_matrix_gtest target_name source_file)
+        cmake_parse_arguments(ARG "NO_EXCEPTIONS" "" "DEFS" ${ARGN})
+        add_executable(${target_name} ${source_file})
+        target_link_libraries(${target_name} PRIVATE keisan::keisan GTest::gtest_main)
+        if(TARGET OpenMP::OpenMP_CXX)
+            target_link_libraries(${target_name} PRIVATE OpenMP::OpenMP_CXX)
+        endif()
+        if(TARGET keisan_test_support)
+            target_link_libraries(${target_name} PRIVATE keisan_test_support)
+        endif()
+        if(ARG_DEFS)
+            target_compile_definitions(${target_name} PRIVATE ${ARG_DEFS})
+        endif()
+        if(ARG_NO_EXCEPTIONS)
+            target_compile_options(${target_name} PRIVATE -fno-exceptions)
+        endif()
+        keisan_apply_warnings(${target_name})
+        keisan_apply_arch(${target_name})
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(${target_name} PRIVATE
+                "-fsanitize-ignorelist=${CMAKE_CURRENT_LIST_DIR}/../cmake/sanitizer-ignorelist.txt"
+            )
+        endif()
+        add_test(
+            NAME ${target_name}
+            COMMAND ${target_name}
+                    "--gtest_output=json:${KEISAN_GTEST_MATRIX_JSON_DIR}/${target_name}.json"
+        )
+        set_tests_properties(${target_name} PROPERTIES LABELS "macro_matrix")
+    endfunction()
+
+    foreach(_pair
+            "core_math:contracts/core_math_contract_test.cpp"
+            "reduce:contracts/reduce_contract_test.cpp"
+            "views_kmem_ext:contracts/views_kmem_contract_ext_test.cpp")
+        string(REPLACE ":" ";" _parts "${_pair}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _src)
+
+        keisan_add_matrix_gtest(${_name}_strict_zero_malloc_test ${_src} DEFS KEISAN_STRICT_ZERO_MALLOC)
+        keisan_add_matrix_gtest(${_name}_no_checks_test ${_src} DEFS KEISAN_NO_CHECKS)
+        keisan_add_matrix_gtest(${_name}_no_intrinsics_test ${_src} DEFS KEISAN_NO_INTRINSICS)
+        keisan_add_matrix_gtest(${_name}_no_std_simd_test ${_src} DEFS KEISAN_NO_STD_SIMD)
+        keisan_add_matrix_gtest(${_name}_no_exceptions_test ${_src} DEFS KEISAN_NO_EXCEPTIONS NO_EXCEPTIONS)
+        keisan_add_matrix_gtest(${_name}_no_exceptions_no_checks_test ${_src} DEFS KEISAN_NO_EXCEPTIONS KEISAN_NO_CHECKS NO_EXCEPTIONS)
+    endforeach()
+endif()

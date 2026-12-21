@@ -27,8 +27,8 @@ The plan extends—rather than replaces—the verification already present:
 
 - **Public modules (`include/keisan/keisan.hpp`):** `kcore`, `kmem`, `kreduce`, `ktensor`, `views`, `sparse`, and **`ksimd`** (7 modules total; `SimdTraits<T>::is_supported` is `true` for `float` and `double`, while complex and integer types use scalar paths).
 - [`Verification.md`](Verification.md) describes an Eigen 5.0.0 comparison suite covering `kcore`, `kmem`, `kreduce`, `ktensor`, `views`, and `sparse`, with documented edge cases and numerical tolerances.
-- `tests/` includes audit, property, vector-math, edge-case, and optional SYCL tests.
-- `fuzz/` contains structure-aware fuzz targets and checked-in replay corpora.
+- `tests/` includes GoogleTest contract, unit, property, differential (Eigen/MPFR), death, and optional SYCL tests.
+- `tests/fuzz/` contains structure-aware fuzz targets and checked-in replay corpora.
 - [`CMakeLists.txt`](../CMakeLists.txt) provides scalar/no-intrinsics, optional AVX2/AVX-512 and SYCL configurations, and `KEISAN_BUILD_MACRO_MATRIX_TESTS` covering all 5 documented macros (`KEISAN_STRICT_ZERO_MALLOC`, `KEISAN_NO_CHECKS`, `KEISAN_NO_INTRINSICS`, `KEISAN_NO_STD_SIMD`, `KEISAN_NO_EXCEPTIONS`).
 - [`AGENTS.md`](../AGENTS.md) documents the pre-commit gates (ASan/UBSan/LSan, TSan, fuzz replay, `clang-tidy-diff`, and the macro matrix) and pre-push checks (GCC Release, differential `-O0`/`-O3`/`-O3 no-alias` oracle, Eigen comparison, sanitizers, fuzz replay, and macro builds).
 

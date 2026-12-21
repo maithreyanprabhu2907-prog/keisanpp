@@ -294,8 +294,8 @@ jobs:
             -DKEISAN_BUILD_BENCHMARKS=OFF \
             -DKEISAN_BUILD_EXAMPLES=OFF
           if [ "${{ matrix.strict_zero_malloc }}" = "true" ]; then
-            cmake --build build --target vector_math_test edge_cases_test no_intrinsics_test
-            ctest --test-dir build -R '^(vector_math_test|edge_cases_test|no_intrinsics_test)$' --output-on-failure
+            cmake --build build --target keisan_core_math_contract_test keisan_reduce_contract_test keisan_views_kmem_contract_ext_test
+            ctest --test-dir build -R '^(keisan_core_math_contract_test|keisan_reduce_contract_test|keisan_views_kmem_contract_ext_test)$' --output-on-failure
           else
             cmake --build build
             ctest --test-dir build --output-on-failure
@@ -316,16 +316,16 @@ jobs:
       - name: Compare -O0, -O3, and -O3 No-Alias
         run: |
           cmake -B build-o0 -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-O0" -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-o0 --target property_test
-          ./build-o0/property_test --dump-oracle oracle-o0.bin
+          cmake --build build-o0 --target keisan_property_contracts_test
+          ctest --test-dir build-o0 -R '^keisan_property_contracts_test$' --output-on-failure
 
           cmake -B build-o3 -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-O3 -fstrict-aliasing" -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-o3 --target property_test
-          ./build-o3/property_test --compare-oracle oracle-o0.bin
+          cmake --build build-o3 --target keisan_property_contracts_test
+          ctest --test-dir build-o3 -R '^keisan_property_contracts_test$' --output-on-failure
 
           cmake -B build-noalias -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-O3 -fno-strict-aliasing -DKEISAN_RESTRICT= -DKEISAN_PRAGMA_SIMD=" -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-noalias --target property_test
-          ./build-noalias/property_test --compare-oracle oracle-o0.bin
+          cmake --build build-noalias --target keisan_property_contracts_test
+          ctest --test-dir build-noalias -R '^keisan_property_contracts_test$' --output-on-failure
 
   simd-vs-scalar:
     name: "Oracle — SIMD vs Scalar (Scalar / AVX2 / AVX-512F)"
@@ -342,19 +342,19 @@ jobs:
       - name: Compare Scalar, AVX2, and AVX-512F
         run: |
           cmake -B build-scalar -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-O3 -DKEISAN_NO_INTRINSICS" -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-scalar --target property_test
-          ./build-scalar/property_test --dump-oracle oracle-scalar.bin
+          cmake --build build-scalar --target keisan_property_contracts_test
+          ctest --test-dir build-scalar -R '^keisan_property_contracts_test$' --output-on-failure
 
           cmake -B build-avx2 -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-avx2 --target property_test
-          ./build-avx2/property_test --compare-oracle oracle-scalar.bin
+          cmake --build build-avx2 --target keisan_property_contracts_test
+          ctest --test-dir build-avx2 -R '^keisan_property_contracts_test$' --output-on-failure
 
           cmake -B build-avx512 -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DKEISAN_ENABLE_AVX512=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-avx512
-          if qemu-x86_64 -cpu max ./build-avx512/vector_math_test >/dev/null 2>&1; then
-            qemu-x86_64 -cpu max ./build-avx512/property_test --compare-oracle oracle-scalar.bin
-            qemu-x86_64 -cpu max ./build-avx512/vector_math_test
-            qemu-x86_64 -cpu max ./build-avx512/edge_cases_test
+          cmake --build build-avx512 --target keisan_gtest_targets
+          if qemu-x86_64 -cpu max ./build-avx512/tests/keisan_property_contracts_test >/dev/null 2>&1; then
+            qemu-x86_64 -cpu max ./build-avx512/tests/keisan_core_math_contract_test
+            qemu-x86_64 -cpu max ./build-avx512/tests/keisan_reduce_contract_test
+            qemu-x86_64 -cpu max ./build-avx512/tests/keisan_views_kmem_contract_ext_test
           else
             echo "::warning::Installed qemu-x86_64 TCG lacks AVX-512F support; skipping AVX-512F execution (build succeeded)."
           fi
@@ -373,9 +373,9 @@ jobs:
           sudo apt-get install -y libomp-dev ninja-build
       - name: Build and Run Eigen 5.0.0 Suite
         run: |
-          cmake -B build-tools -S tools -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-tools
-          ctest --test-dir build-tools --output-on-failure
+          cmake -B build-eigen -S . -G Ninja -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EIGEN_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-eigen --target keisan_gtest_targets
+          ctest --test-dir build-eigen -R '^keisan_eigen_' --output-on-failure
 
   libcxx-hardening:
     name: "Sanitizer — libc++ Extensive Hardening"
@@ -473,13 +473,13 @@ jobs:
         run: |
           scan-build cmake -B build-scan -S . -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
           scan-build --status-bugs -plist-html -o scan-build-reports cmake --build build-scan
-          clang-tidy -p build-scan tests/vector_math_test.cpp tests/audit_math.cpp tests/edge_cases_test.cpp tests/property_test.cpp
+          clang-tidy -p build-scan tests/contracts/core_math_contract_test.cpp tests/contracts/reduce_contract_test.cpp tests/contracts/sparse_contract_test.cpp tests/contracts/tensor_contract_test.cpp tests/unit/property_contracts_test.cpp
       - name: Run libFuzzer Corpus Replay
         run: |
           cmake -B build-fuzz -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DKEISAN_BUILD_TESTS=OFF -DKEISAN_BUILD_FUZZERS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
           cmake --build build-fuzz
           for target in kmem kcore ktensor views sparse; do
-            ./build-fuzz/fuzz_${target} -runs=1 fuzz/corpus/${target}
+            ./build-fuzz/fuzz_${target} -runs=1 tests/fuzz/corpus/${target}
           done
       - name: Run llvm-cov Branch Coverage Ratchet (global + sticky per-module baselines)
         env:

@@ -2,7 +2,7 @@
 
 # Verification Suite
 
-The `tools/` directory contains a standalone verification suite (`keisan_eigen_compare`) that cross-checks `keisan++` against **Eigen 5.0.0** across `kcore`, `kmem`, `kreduce`, `ktensor`, `views`, and `sparse`.
+The `tests/differential/eigen/` directory contains the GoogleTest verification suite (`keisan_eigen_*_test`) that cross-checks `keisan++` against **Eigen 5.0.0** across `kcore`, `kmem`, `kreduce`, `ktensor`, `views`, and `sparse`. The retired standalone `tools/` runner was removed in Phase 4 after parity verification in `verification/manifest/migration-status.yaml`.
 
 ---
 
@@ -209,7 +209,7 @@ Sparse categories are instantiated for both `double` (with `std::size_t` or both
 
 ## Formal Assurance Suite (`verification/`)
 
-In addition to the Eigen 5.0.0 differential suite in `tools/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([Formal-Proof-Plan.md](Formal-Proof-Plan.md), [ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
+In addition to the Eigen 5.0.0 differential suite in `tests/differential/eigen/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([Formal-Proof-Plan.md](Formal-Proof-Plan.md), [ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
 
 ```bash
 bash verification/scripts/run_all.sh
@@ -219,7 +219,7 @@ bash verification/scripts/test_proof_mutants.sh   # negative/mutation sanity che
 - **SeaHorn (LLVM IR, Podman/Docker, pinned `@sha256:c5c595f8...`):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`, `Proved`).
 - **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 model-level theorems, zero `sorry`/`admit`/`axiom` declarations in source (`Proved` for the stated Lean models — see [Lean Model Scope](#lean-model-scope)).
 - **Alive2 (`verification/alive2/`):** `ksimd_equiv.cpp` (9/9 `<4 x double>` and `<8 x float>` ops) and `soa_chunk_equiv.cpp` (2/2 SoA singular-lane preservation & `first_true_lane` min-failed-index) (`Equivalence-Checked`).
-- **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
+- **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/differential/mpfr/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
 - **CTest Macro Matrix & Fuzz Replay:** `Tested`.
 
 Machine-readable gate summary: [`verification/reports/assurance-report.json`](../verification/reports/assurance-report.json).

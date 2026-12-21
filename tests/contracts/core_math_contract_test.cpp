@@ -1346,7 +1346,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out = std::move(a) + b;
             }
             EXPECT_EQ(out.size(), n);
-            if (n != 0) EXPECT_EQ(out.data(), a_ptr);
+            if (n != 0) { EXPECT_EQ(out.data(), a_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out[i], static_cast<double>(i + 1) + b[i]);
             }
@@ -1362,7 +1362,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out = std::move(a) - b;
             }
             EXPECT_EQ(out.size(), n);
-            if (n != 0) EXPECT_EQ(out.data(), a_ptr);
+            if (n != 0) { EXPECT_EQ(out.data(), a_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out[i], static_cast<double>(i + 1) - b[i]);
             }
@@ -1374,7 +1374,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out_mul = std::move(c) * b;
             }
             EXPECT_EQ(out_mul.size(), n);
-            if (n != 0) EXPECT_EQ(out_mul.data(), c_ptr);
+            if (n != 0) { EXPECT_EQ(out_mul.data(), c_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out_mul[i], static_cast<double>(i + 1) * b[i]);
             }
@@ -1386,7 +1386,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out_div = std::move(d) / b;
             }
             EXPECT_EQ(out_div.size(), n);
-            if (n != 0) EXPECT_EQ(out_div.data(), d_ptr);
+            if (n != 0) { EXPECT_EQ(out_div.data(), d_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out_div[i], static_cast<double>(i + 1) / b[i]);
             }
@@ -1401,7 +1401,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out = -std::move(a);
             }
             EXPECT_EQ(out.size(), n);
-            if (n != 0) EXPECT_EQ(out.data(), a_ptr);
+            if (n != 0) { EXPECT_EQ(out.data(), a_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out[i], -static_cast<double>(i + 1));
             }
@@ -1413,7 +1413,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out_pos = +std::move(c);
             }
             EXPECT_EQ(out_pos.size(), n);
-            if (n != 0) EXPECT_EQ(out_pos.data(), c_ptr);
+            if (n != 0) { EXPECT_EQ(out_pos.data(), c_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out_pos[i], static_cast<double>(i + 1));
             }
@@ -1428,7 +1428,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out = std::move(a) * 2.5;
             }
             EXPECT_EQ(out.size(), n);
-            if (n != 0) EXPECT_EQ(out.data(), a_ptr);
+            if (n != 0) { EXPECT_EQ(out.data(), a_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out[i], static_cast<double>(i + 1) * 2.5);
             }
@@ -1441,7 +1441,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out_lhs = 10.0 - std::move(b);
             }
             EXPECT_EQ(out_lhs.size(), n);
-            if (n != 0) EXPECT_EQ(out_lhs.data(), b_ptr);
+            if (n != 0) { EXPECT_EQ(out_lhs.data(), b_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out_lhs[i], 10.0 - static_cast<double>(i + 1));
             }
@@ -1454,7 +1454,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out_div = 10.0 / std::move(c);
             }
             EXPECT_EQ(out_div.size(), n);
-            if (n != 0) EXPECT_EQ(out_div.data(), c_ptr);
+            if (n != 0) { EXPECT_EQ(out_div.data(), c_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out_div[i], 10.0 / static_cast<double>(i + 1));
             }
@@ -1471,7 +1471,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out = b + std::move(a);
             }
             EXPECT_EQ(out.size(), n);
-            if (n != 0) EXPECT_EQ(out.data(), a_ptr);
+            if (n != 0) { EXPECT_EQ(out.data(), a_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out[i], static_cast<double>(i + 1) + b[i]);
             }
@@ -1484,7 +1484,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
                 out_both = std::move(c) * std::move(d);
             }
             EXPECT_EQ(out_both.size(), n);
-            if (n != 0) EXPECT_EQ(out_both.data(), c_ptr);
+            if (n != 0) { EXPECT_EQ(out_both.data(), c_ptr); }
             for (std::size_t i = 0; i < n; ++i) {
                 EXPECT_DOUBLE_EQ(out_both[i], static_cast<double>(i + 1) * b[i]);
             }
@@ -1496,7 +1496,7 @@ TEST(CoreMathContract, ExpressionRvalueRecycle) {
             for (std::size_t i = 0; i < n; ++i) {
                 af[i] = static_cast<float>(i + 1);
             }
-            std::array<double, 33> out{};
+            std::vector<double> out(n, 0.0);
             std::vector<double> b = make_b();
             {
                 ZeroMallocGuard guard("rvalue_recycle_mixed_owned_leaf");

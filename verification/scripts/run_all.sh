@@ -47,7 +47,7 @@ if cmake -B "${BUILD_DIR}" -S "${ROOT_DIR}" -G Ninja \
   cmake --build "${BUILD_DIR}" > "${REPORT_DIR}/cmake_build.log" 2>&1 && \
   ctest --test-dir "${BUILD_DIR}" --output-on-failure > "${REPORT_DIR}/ctest.log" 2>&1; then
   status_ctest="Tested"
-  if grep -q "mpfr_oracle_test .*Passed" "${REPORT_DIR}/ctest.log"; then
+  if grep -q "keisan_mpfr_oracle_gtest .*Passed" "${REPORT_DIR}/ctest.log"; then
     status_mpfr="Round-Off Bounded"
   fi
 fi

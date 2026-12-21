@@ -220,10 +220,10 @@ fi
 
 if [[ -n "${CLANG_TIDY_DIFF_BIN}" ]]; then
     # Run against ASAN_DIR for all non-optional-oracle staged hunks
-    NON_DIFF_STAGED="$(git diff --cached --name-only --diff-filter=ACMR -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' || true)"
+    NON_DIFF_STAGED="$(git diff --cached --name-only --diff-filter=ACMR -- 'include/*' 'tests/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' ':!tests/fuzz/corpus/*' || true)"
     if [[ -n "${NON_DIFF_STAGED}" ]]; then
-        REPRO_TIDY_DIFF="git diff -U0 --cached -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
-        git diff -U0 --cached -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' | \
+        REPRO_TIDY_DIFF="git diff -U0 --cached -- 'include/*' 'tests/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' ':!tests/fuzz/corpus/*' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
+        git diff -U0 --cached -- 'include/*' 'tests/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' ':!tests/fuzz/corpus/*' | \
             "${CLANG_TIDY_DIFF_BIN}" -p1 -path "${ASAN_DIR}" -quiet > "${LOG_FILE}" 2>&1 || \
             write_agent_failure "Gate 5: clang-tidy-diff on Staged Hunks" "${REPRO_TIDY_DIFF}"
     fi
