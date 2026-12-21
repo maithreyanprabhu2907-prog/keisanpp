@@ -14,8 +14,10 @@ TEST(SupportPilot, ContractIdAndZeroMallocTracking) {
     const std::size_t before = keisan_test::g_alloc_count.load(std::memory_order_acquire);
     keisan_test::g_track_allocs.store(true, std::memory_order_release);
     keisan::aligned_vector<double> values(16, 1.0);
+    double* volatile data_sink = values.data();
     keisan_test::g_track_allocs.store(false, std::memory_order_release);
     const std::size_t after = keisan_test::g_alloc_count.load(std::memory_order_acquire);
+    EXPECT_NE(data_sink, nullptr);
     EXPECT_GT(after, before);
 #else
     keisan::aligned_vector<double> values(16, 1.0);
