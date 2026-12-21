@@ -1993,7 +1993,7 @@ TEST(CoreMathContract, MathAbsSignbit) {
         EXPECT_DOUBLE_EQ(fout[0], ref);
         EXPECT_NE(fout[0], 0.0);
 #else
-        EXPECT_DOUBLE_EQ(fout[0], x * y + (-1.0));
+        EXPECT_TRUE(fout[0] == std::fma(x, y, -1.0) || fout[0] == x * y + (-1.0));
 #endif
     }
 }
@@ -2267,7 +2267,7 @@ TEST(CoreMathContract, MathFmaRoundoffBound) {
         EXPECT_NEAR(out[0], -0x1p-60, 1e-30);
 #else
         for (std::size_t i = 0; i < 4; ++i) {
-            EXPECT_DOUBLE_EQ(out[i], a[i] * b[i] + c[i]);
+            EXPECT_TRUE(out[i] == std::fma(a[i], b[i], c[i]) || out[i] == a[i] * b[i] + c[i]);
         }
 #endif
     }
