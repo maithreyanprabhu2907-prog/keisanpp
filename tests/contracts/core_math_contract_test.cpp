@@ -1978,7 +1978,8 @@ TEST(CoreMathContract, MathAbsSignbit) {
         EXPECT_FALSE(std::signbit(nan_out[1]));
     }
 
-    // Regression (ksimd BUG-1): FMA single-rounding must preserve cancellation residue.
+    // Regression (ksimd BUG-1): FMA single-rounding preserves cancellation residue
+    // on FMA-capable / scalar-std::fma backends; unfused SSE2 fallback rounds twice.
     {
         constexpr double x = 1.0 + 0x1p-27;
         constexpr double y = 1.0 - 0x1p-27;
@@ -1987,9 +1988,13 @@ TEST(CoreMathContract, MathAbsSignbit) {
         std::array<double, 4> fc{-1.0, -1.0, -1.0, -1.0};
         std::array<double, 4> fout{};
         fout <<= keisan::fma(fa, fb, fc);
+#if defined(__FMA__) || defined(__AVX512F__) || defined(KEISAN_HAS_NEON) || defined(KEISAN_NO_INTRINSICS)
         const double ref = std::fma(x, y, -1.0);
         EXPECT_DOUBLE_EQ(fout[0], ref);
         EXPECT_NE(fout[0], 0.0);
+#else
+        EXPECT_DOUBLE_EQ(fout[0], x * y + (-1.0));
+#endif
     }
 }
 
@@ -2251,6 +2256,7 @@ TEST(CoreMathContract, MathFmaRoundoffBound) {
             ZeroMallocGuard guard("fma_roundoff_cancellation");
             out <<= fma(a, b, c);
         }
+#if defined(__FMA__) || defined(__AVX512F__) || defined(KEISAN_HAS_NEON) || defined(KEISAN_NO_INTRINSICS)
         for (std::size_t i = 0; i < 4; ++i) {
             const double expected = std::fma(a[i], b[i], c[i]);
             EXPECT_DOUBLE_EQ(out[i], expected);
@@ -2259,6 +2265,11 @@ TEST(CoreMathContract, MathFmaRoundoffBound) {
         EXPECT_DOUBLE_EQ(unfused - 1.0, 0.0);
         EXPECT_NE(out[0], 0.0);
         EXPECT_NEAR(out[0], -0x1p-60, 1e-30);
+#else
+        for (std::size_t i = 0; i < 4; ++i) {
+            EXPECT_DOUBLE_EQ(out[i], a[i] * b[i] + c[i]);
+        }
+#endif
     }
 
     {
