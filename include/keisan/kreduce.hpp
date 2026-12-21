@@ -80,7 +80,19 @@ namespace keisan {
                     return static_cast<ResType>(std::abs(static_cast<Val>(x)));
                 }
             } else {
-                return static_cast<ResType>(std::abs(static_cast<ResType>(x)));
+                if constexpr (std::is_unsigned_v<ResType>) {
+                    if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) {
+                        if (x < T{0}) {
+                            using U = std::make_unsigned_t<T>;
+                            return static_cast<ResType>(static_cast<U>(U{0} - static_cast<U>(x)));
+                        }
+                    } else if constexpr (std::is_floating_point_v<T>) {
+                        return static_cast<ResType>(std::abs(x));
+                    }
+                    return static_cast<ResType>(x);
+                } else {
+                    return static_cast<ResType>(std::abs(static_cast<ResType>(x)));
+                }
             }
         }
 
@@ -218,9 +230,10 @@ namespace keisan {
             KEISAN_HOST_DEVICE_INLINE ResType eval(std::size_t i) const {
                 if constexpr (is_complex_v<Val>) {
                     const auto v = op[i];
-                    const ResType ar = static_cast<ResType>(std::abs(v.real()));
-                    const ResType ai = static_cast<ResType>(std::abs(v.imag()));
-                    return (std::isnan(ar) || ar > ai) ? ar : ai;
+                    using RealVal = typename real_of<Val>::type;
+                    const ResType ar = abs_as_res<ResType, RealVal>(v.real());
+                    const ResType ai = abs_as_res<ResType, RealVal>(v.imag());
+                    return ReduceMaxNan<ResType>::combine(ar, ai);
                 } else {
                     return abs_as_res<ResType, Val>(op[i]);
                 }
@@ -800,7 +813,7 @@ namespace keisan {
                 if (op.stride() == 1) {
                     return sum<AccT>(std::span<const DefaultT>(op.data(), op.size()), policy);
                 }
-#if defined(KEISAN_HAS_NEON)
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
                 if (policy == ReductionPolicy::FAST && std::is_same_v<ResType, DefaultT> &&
                     (std::is_same_v<DefaultT, float> || std::is_same_v<DefaultT, double>)) {
                     const std::size_t n = op.size();
@@ -916,42 +929,21 @@ namespace keisan {
         using ResType = detail::select_acc_t<AccT, DefaultT>;
         const std::size_t n = op_ref.size();
         if (n == 0) { return ResType{0}; }
-        if constexpr (detail::is_complex_v<Val>) {
-            ResType scale{0};
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto v = op_ref[i];
-                const ResType ar = static_cast<ResType>(std::abs(static_cast<ResType>(v.real())));
-                const ResType ai = static_cast<ResType>(std::abs(static_cast<ResType>(v.imag())));
-                const ResType m = (std::isnan(ar) || ar > ai) ? ar : ai;
-                if (std::isnan(m) || m > scale) { scale = m; }
-            }
-            if (scale == ResType{0} || !std::isfinite(scale)) {
-                return scale;
-            }
-            const ResType inv_scale = ResType{1} / scale;
-            const bool use_div = !std::isfinite(inv_scale);
-            const ResType sum_sq = detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
-                n,
-                detail::ScaledMag2Transform<OpT, Val, ResType>{op_ref, scale, inv_scale, use_div},
-                detail::exec_mode_for(policy, false));
-            return scale * std::sqrt(sum_sq);
-        } else {
-            ResType scale{0};
-            for (std::size_t i = 0; i < n; ++i) {
-                const ResType av = static_cast<ResType>(std::abs(static_cast<ResType>(op_ref[i])));
-                if (std::isnan(av) || av > scale) { scale = av; }
-            }
-            if (scale == ResType{0} || !std::isfinite(scale)) {
-                return scale;
-            }
-            const ResType inv_scale = ResType{1} / scale;
-            const bool use_div = !std::isfinite(inv_scale);
-            const ResType sum_sq = detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
-                n,
-                detail::ScaledMag2Transform<OpT, Val, ResType>{op_ref, scale, inv_scale, use_div},
-                detail::exec_mode_for(policy, false));
-            return scale * std::sqrt(sum_sq);
+        const detail::MaxAbsCompTransform<OpT, Val, ResType> max_abs_fn{op_ref};
+        ResType scale{0};
+        for (std::size_t i = 0; i < n; ++i) {
+            scale = detail::ReduceMaxNan<ResType>::combine(scale, max_abs_fn.eval(i));
         }
+        if (scale == ResType{0} || !std::isfinite(scale)) {
+            return scale;
+        }
+        const ResType inv_scale = ResType{1} / scale;
+        const bool use_div = !std::isfinite(inv_scale);
+        const ResType sum_sq = detail::reduce_engine<ResType, detail::ReduceAdd<ResType>>(
+            n,
+            detail::ScaledMag2Transform<OpT, Val, ResType>{op_ref, scale, inv_scale, use_div},
+            detail::exec_mode_for(policy, false));
+        return scale * std::sqrt(sum_sq);
     }
 
     // norm: alias for norm_l2

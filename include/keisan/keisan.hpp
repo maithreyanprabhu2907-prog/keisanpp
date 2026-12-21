@@ -31,7 +31,8 @@
  *   - KEISAN_NO_INTRINSICS      : Disables SIMD intrinsics and std::simd (uses portable scalar fallback).
  *   - KEISAN_NO_STD_SIMD        : Disables C++26 std::simd (uses C++20 intrinsics or scalar fallback).
  *   - KEISAN_NO_EXCEPTIONS      : Replaces exception throws with assert + std::abort().
- *   - KEISAN_NO_CHECKS          : Disables runtime size-mismatch checks (KEISAN_CHECK_SIZE_EQ).
+ *   - KEISAN_NO_CHECKS          : Disables runtime validation (size/stride/overflow/CSR/aliasing checks)
+ *                                 in public entry points; callers must satisfy documented preconditions.
  */
 
 #include "kcore.hpp"

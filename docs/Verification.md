@@ -2,7 +2,43 @@
 
 # Verification Suite
 
-The `tools/` directory contains a standalone verification suite (`keisan_eigen_compare`) that cross-checks `keisan++` against **Eigen 5.0.0** across `kcore`, `kmem`, `kreduce`, `ktensor`, `views`, and `sparse`.
+The `tests/differential/eigen/` directory contains the GoogleTest verification suite (`keisan_eigen_*_test`) that cross-checks `keisan++` against **Eigen 5.0.0** across `kcore`, `kmem`, `kreduce`, `ktensor`, `views`, and `sparse`. The retired standalone `tools/` runner was removed in Phase 4 after parity verification in `verification/manifest/migration-status.yaml`.
+
+---
+
+## Deterministic Test Gates
+
+GoogleTest is dev-only (`KEISAN_BUILD_TESTS=ON`). Targets added with
+`keisan_add_gtest` are labelled by gate tier (`fast`, `full`, `nightly`,
+`death`), write JSON reports to `${CMAKE_BINARY_DIR}/gtest-json/<target>.json`,
+and map tests to manifest contracts with `KEISAN_CONTRACT("id")`.
+
+Manifest validation and contract linkage:
+
+```bash
+python3 verification/scripts/validate_contracts.py
+python3 verification/scripts/check_api_inventory.py
+python3 verification/scripts/check_contract_linkage.py --gate full build/gtest-json/*.json
+```
+
+- **Fast PR gate:** manifest checks, Clang Release AVX2 `ctest -L fast`, contract
+  linkage (`--gate fast`), bounded Clang Debug ASan/UBSan/LSan fast subset, and
+  the installed-package consumer.
+- **Full deterministic gate:** `ctest -L full`, linkage (`--gate full`), plus
+  the GCC/Clang Debug/Release matrix, macro matrix, sanitizers, differential
+  oracles, coverage ratchet, and legacy suites retained in `ci.yml`.
+- **Nightly:** `.github/workflows/nightly.yml` runs full/nightly linkage, AVX-512F
+  under QEMU, native Linux ARM64/NEON, and the nightly libFuzzer workflow.
+- **Release gate:** tag-triggered `.github/workflows/release.yml` runs
+  `validate_contracts.py --release` (active `known_gap` blocks release), strict
+  linkage (`--gate release`, no legacy fallback), and formal assurance.
+
+Contract linkage requires every referenced ID to exist in `contracts.yaml`,
+every test to carry an ID unless listed in `infrastructure_tests`, and every
+contract at or below the selected gate tier to have an executed (passing)
+GoogleTest. Until Phase 4 migration completes, contracts with a `pending`
+legacy case remain legacy-covered for `fast`/`full`/`nightly`; the `release`
+gate always requires migrated GoogleTest coverage.
 
 ---
 
@@ -173,7 +209,7 @@ Sparse categories are instantiated for both `double` (with `std::size_t` or both
 
 ## Formal Assurance Suite (`verification/`)
 
-In addition to the Eigen 5.0.0 differential suite in `tools/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([Formal-Proof-Plan.md](Formal-Proof-Plan.md), [ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
+In addition to the Eigen 5.0.0 differential suite in `tests/differential/eigen/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([Formal-Proof-Plan.md](Formal-Proof-Plan.md), [ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
 
 ```bash
 bash verification/scripts/run_all.sh
@@ -181,9 +217,17 @@ bash verification/scripts/test_proof_mutants.sh   # negative/mutation sanity che
 ```
 
 - **SeaHorn (LLVM IR, Podman/Docker, pinned `@sha256:c5c595f8...`):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`, `Proved`).
-- **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 theorems, zero `sorry` (`Proved`).
+- **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 model-level theorems, zero `sorry`/`admit`/`axiom` declarations in source (`Proved` for the stated Lean models — see [Lean Model Scope](#lean-model-scope)).
 - **Alive2 (`verification/alive2/`):** `ksimd_equiv.cpp` (9/9 `<4 x double>` and `<8 x float>` ops) and `soa_chunk_equiv.cpp` (2/2 SoA singular-lane preservation & `first_true_lane` min-failed-index) (`Equivalence-Checked`).
-- **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
+- **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/differential/mpfr/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
 - **CTest Macro Matrix & Fuzz Replay:** `Tested`.
 
 Machine-readable gate summary: [`verification/reports/assurance-report.json`](../verification/reports/assurance-report.json).
+
+### Lean Model Scope
+
+The Lean 4 theorems in `verification/lean/KeisanProofs/` prove properties of Lean definitions that mirror selected C++ invariants (overflow/CSR predicates, reduction-tree structure, SIMD lane indices, and solver/preconditioner status models). They do **not** prove that the C++20 headers refine those definitions.
+
+In particular, `SolverStates.lean` proves statements about small Lean models (`ilu0AnalyzeState`, `blockJacobiOut`, `krylovContract`) by `rfl` — for example `ilu0_failed_reanalysis_never_stale`, `block_jacobi_singular_is_identity`, and `krylov_converged_implies_finite_and_tol`. These establish consistency of the model, not correctness of `include/keisan/sparse.hpp`.
+
+Implementation evidence for the C++ headers comes from the SeaHorn IR suites, Alive2 IR equivalence checks, FPTaylor/MPFR round-off bounds, Eigen/MPFR differential tests, sanitizers, fuzz replay, and the macro matrix. Do not cite Lean model theorems alone as proof that a C++ implementation satisfies a property.

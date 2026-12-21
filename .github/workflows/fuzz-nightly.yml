@@ -41,7 +41,7 @@ jobs:
             name="$(basename "${fuzzer}")"
             [[ "${name}" == fuzz_replay_* ]] && continue
             [[ -x "${fuzzer}" ]] || continue
-            corpus_dir="fuzz/corpus/${name}"
+            corpus_dir="tests/fuzz/corpus/${name}"
             min_dir="fuzz-artifacts/minimized-corpus/${name}"
             mkdir -p "${corpus_dir}" "${min_dir}"
             echo "Running ${name} for 300s..."
@@ -52,6 +52,9 @@ jobs:
             "${fuzzer}" -merge=1 "${min_dir}" "${corpus_dir}"
           done
 
+      # Promotion workflow: minimize every crashing input with `-merge=1`,
+      # commit the seed under `tests/fuzz/corpus/<target>/`, and add a matching
+      # deterministic regression test in `tests/contracts/` linked to contracts.yaml.
       - name: Upload Fuzz Artifacts (Crashes & Minimized Corpora)
         if: always()
         uses: actions/upload-artifact@v4

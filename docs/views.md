@@ -6,6 +6,16 @@
 
 ---
 
+## Validation and Preconditions
+
+View **constructors** validate their arguments whenever `KEISAN_NO_CHECKS` is not defined: invalid dimensions, overflow, non-positive strides, null data for non-empty extents, or span sizes smaller than the view throw `std::invalid_argument` or `std::length_error` (or abort when `KEISAN_NO_EXCEPTIONS` is defined). `subview()`, `span()`, and `to_mdspan()` related conversions validate under the same rule. These checks do not depend on `NDEBUG` and remain active in Release builds.
+
+Element accessors — `MatrixView::operator()`, `row()`, `col()`, `subview()` access paths, and `TensorView3D::operator()`, `slice_z()`, `pencil_x()`, `pencil_y()`, `pencil_z()` — are `noexcept` precondition-only operations: indices and offsets must be in bounds and the view's data pointer non-null for non-empty extents. They contain debug-only `assert`s that disappear under `NDEBUG`; violating a precondition is undefined behavior in every configuration. `col()` and `pencil_*()` construct their returned `StridedSpan` from view metadata already validated by the owning view constructor, so they remain `noexcept`; direct `StridedSpan` construction and `subspan()` are checked as described in [kmem.md](kmem.md).
+
+Defining `KEISAN_NO_CHECKS` disables all constructor/subview/span validation too; the caller then owns every precondition above.
+
+---
+
 ## Types
 
 | Type | Layout & Purpose |

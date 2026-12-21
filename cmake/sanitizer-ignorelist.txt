@@ -1,0 +1,8 @@
+# libstdc++ std::string uses std::less<const char*> in _M_disjunct to detect
+# aliasing between unrelated pointers. With pointer-compare/pointer-subtract
+# enabled, GoogleTest's inlined string operations emit instrumented weak
+# libstdc++ helpers that trip ASan's invalid-pointer-pair check. Exclude only
+# these standard-library headers; project code remains instrumented.
+src:*bits/basic_string.h
+src:*bits/basic_string.tcc
+src:*bits/stl_function.h

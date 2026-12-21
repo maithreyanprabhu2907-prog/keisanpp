@@ -219,10 +219,43 @@ if [[ -z "${CLANG_TIDY_DIFF_BIN}" ]]; then
 fi
 
 if [[ -n "${CLANG_TIDY_DIFF_BIN}" ]]; then
-    REPRO_TIDY_DIFF="git diff -U0 --cached -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
-    git diff -U0 --cached -- 'include/*' 'tests/*' 'fuzz/*' 'examples/*' 'benchmarks/*' | \
-        "${CLANG_TIDY_DIFF_BIN}" -p1 -path "${ASAN_DIR}" -quiet > "${LOG_FILE}" 2>&1 || \
-        write_agent_failure "Gate 5: clang-tidy-diff on Staged Hunks" "${REPRO_TIDY_DIFF}"
+    # Run against ASAN_DIR for all non-optional-oracle staged hunks
+    NON_DIFF_STAGED="$(git diff --cached --name-only --diff-filter=ACMR -- 'include/*' 'tests/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' ':!tests/fuzz/corpus/*' || true)"
+    if [[ -n "${NON_DIFF_STAGED}" ]]; then
+        REPRO_TIDY_DIFF="git diff -U0 --cached -- 'include/*' 'tests/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' ':!tests/fuzz/corpus/*' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${ASAN_DIR} -quiet"
+        git diff -U0 --cached -- 'include/*' 'tests/*' 'examples/*' 'benchmarks/*' ':!tests/differential/eigen/*' ':!tests/differential/mpfr/*' ':!tests/fuzz/corpus/*' | \
+            "${CLANG_TIDY_DIFF_BIN}" -p1 -path "${ASAN_DIR}" -quiet > "${LOG_FILE}" 2>&1 || \
+            write_agent_failure "Gate 5: clang-tidy-diff on Staged Hunks" "${REPRO_TIDY_DIFF}"
+    fi
+
+    # Optional differential oracle suites (Eigen/MPFR) are intentionally OFF in Gate 2 ASAN_DIR;
+    # analyze them against a configure-only compile DB under CACHE_DIR so Gate 5 checks real flags.
+    DIFF_EIGEN_STAGED="$(git diff --cached --name-only --diff-filter=ACMR -- 'tests/differential/eigen/*' || true)"
+    DIFF_MPFR_STAGED="$(git diff --cached --name-only --diff-filter=ACMR -- 'tests/differential/mpfr/*' || true)"
+    if [[ -n "${DIFF_EIGEN_STAGED}" || -n "${DIFF_MPFR_STAGED}" ]]; then
+        TIDY_DB_DIR="${CACHE_DIR}/clang-tidy-db"
+        TIDY_DB_ARGS=(
+            -DCMAKE_CXX_COMPILER="${CXX_BIN}"
+            -DCMAKE_BUILD_TYPE=Debug
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            -DKEISAN_BUILD_TESTS=ON
+            -DKEISAN_BUILD_EXAMPLES=OFF
+            -DKEISAN_BUILD_BENCHMARKS=OFF
+            -DKEISAN_ENABLE_AVX2=ON
+        )
+        if [[ -n "${DIFF_EIGEN_STAGED}" ]]; then
+            TIDY_DB_ARGS+=(-DKEISAN_BUILD_EIGEN_TESTS=ON)
+        fi
+        if [[ -n "${DIFF_MPFR_STAGED}" ]]; then
+            TIDY_DB_ARGS+=(-DKEISAN_BUILD_MPFR_TESTS=ON)
+        fi
+        REPRO_TIDY_DB="cmake -B ${TIDY_DB_DIR} ${TIDY_DB_ARGS[*]} && git diff -U0 --cached -- 'tests/differential/eigen/*' 'tests/differential/mpfr/*' | ${CLANG_TIDY_DIFF_BIN} -p1 -path ${TIDY_DB_DIR} -quiet"
+        cmake -B "${TIDY_DB_DIR}" "${GEN_ARGS[@]}" "${TIDY_DB_ARGS[@]}" > "${LOG_FILE}" 2>&1 || \
+            write_agent_failure "Gate 5: clang-tidy-db Configure (differential)" "${REPRO_TIDY_DB}"
+        git diff -U0 --cached -- 'tests/differential/eigen/*' 'tests/differential/mpfr/*' | \
+            "${CLANG_TIDY_DIFF_BIN}" -p1 -path "${TIDY_DB_DIR}" -quiet > "${LOG_FILE}" 2>&1 || \
+            write_agent_failure "Gate 5: clang-tidy-diff on Differential Hunks" "${REPRO_TIDY_DB}"
+    fi
 else
     echo "[pre-commit] Note: clang-tidy-diff not installed; skipping Gate 5."
 fi

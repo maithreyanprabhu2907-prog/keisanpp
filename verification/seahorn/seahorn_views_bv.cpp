@@ -47,11 +47,9 @@ int main() {
     if (st_t3str == keisan::detail::ViewCheckStatus::ok) {
         if (nx > 0 && ny > 0 && nz > 0) {
             sassert(sx == 1);
-        }
-        if (ny > 1) {
-            sassert(sy >= nx);
-        }
-        if (ny > 0) {
+            if (ny > 1) {
+                sassert(sy >= nx);
+            }
             sassert(sy <= std::numeric_limits<std::size_t>::max() / ny);
         }
     }

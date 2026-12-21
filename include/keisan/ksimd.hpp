@@ -17,22 +17,32 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <span>
 #include <stdexcept>
 #include <type_traits>
 
-#if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_INTRINSICS) && !defined(KEISAN_NO_STD_SIMD)
-#if defined(__has_include)
+// Disabling macros (__SYCL_DEVICE_ONLY__, KEISAN_NO_INTRINSICS, KEISAN_NO_STD_SIMD)
+// always override any pre-defined KEISAN_HAS_STD_SIMD so <simd> inclusion and
+// backend selection stay consistent across ksimd.hpp and kcore.hpp.
+#if defined(__SYCL_DEVICE_ONLY__) || defined(KEISAN_NO_INTRINSICS) || defined(KEISAN_NO_STD_SIMD)
+#undef KEISAN_HAS_STD_SIMD
+#elif defined(__has_include)
 #if __has_include(<simd>)
 #include <simd>
 #if defined(__glibcxx_simd) || defined(__cpp_lib_simd)
 #ifndef KEISAN_HAS_STD_SIMD
 #define KEISAN_HAS_STD_SIMD 1
 #endif
+#else
+#undef KEISAN_HAS_STD_SIMD
 #endif
+#else
+#undef KEISAN_HAS_STD_SIMD
 #endif
-#endif
+#else
+#undef KEISAN_HAS_STD_SIMD
 #endif
 
 #if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_INTRINSICS) && \
@@ -265,7 +275,67 @@ namespace keisan::simd {
         if constexpr (requires(const typename SimdVec<T>::raw_type& x) { abs(x); }) {
             return SimdVec<T>(abs(a.v_));
         } else {
-            return select(a == SimdVec<T>(T{0}), SimdVec<T>(T{0}), select(a < SimdVec<T>(T{0}), -a, a));
+            // IEEE 754 abs clears the sign bit (including -0.0 and -qNaN) without raising FE_INVALID.
+            alignas(64) T buf[SimdVec<T>::width];
+            a.storeu(buf);
+            for (std::size_t i = 0; i < SimdVec<T>::width; ++i) {
+                buf[i] = std::fabs(buf[i]);
+            }
+            return SimdVec<T>::loadu(buf);
+        }
+    }
+
+    namespace detail_std_simd {
+        using std::sqrt;
+        template<typename X>
+        concept has_adl_sqrt = requires(const X& x) { sqrt(x); };
+
+        template<typename T, std::size_t W>
+        KEISAN_FORCE_INLINE void fma_lanes(
+            T* KEISAN_RESTRICT dst,
+            const T* KEISAN_RESTRICT a,
+            const T* KEISAN_RESTRICT b,
+            const T* KEISAN_RESTRICT c) noexcept {
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+            if constexpr (std::is_same_v<T, double> && W == 8) {
+                _mm512_store_pd(dst, _mm512_fmadd_pd(_mm512_load_pd(a), _mm512_load_pd(b), _mm512_load_pd(c)));
+                return;
+            } else if constexpr (std::is_same_v<T, float> && W == 16) {
+                _mm512_store_ps(dst, _mm512_fmadd_ps(_mm512_load_ps(a), _mm512_load_ps(b), _mm512_load_ps(c)));
+                return;
+            }
+#endif
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__) && defined(__FMA__)
+            if constexpr (std::is_same_v<T, double> && W == 4) {
+                _mm256_store_pd(dst, _mm256_fmadd_pd(_mm256_load_pd(a), _mm256_load_pd(b), _mm256_load_pd(c)));
+                return;
+            } else if constexpr (std::is_same_v<T, float> && W == 8) {
+                _mm256_store_ps(dst, _mm256_fmadd_ps(_mm256_load_ps(a), _mm256_load_ps(b), _mm256_load_ps(c)));
+                return;
+            }
+#endif
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__FMA__) && \
+    (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+            if constexpr (std::is_same_v<T, double> && W == 2) {
+                _mm_store_pd(dst, _mm_fmadd_pd(_mm_load_pd(a), _mm_load_pd(b), _mm_load_pd(c)));
+                return;
+            } else if constexpr (std::is_same_v<T, float> && W == 4) {
+                _mm_store_ps(dst, _mm_fmadd_ps(_mm_load_ps(a), _mm_load_ps(b), _mm_load_ps(c)));
+                return;
+            }
+#endif
+#if defined(KEISAN_HAS_NEON)
+            if constexpr (std::is_same_v<T, double> && W == 2) {
+                vst1q_f64(dst, vfmaq_f64(vld1q_f64(c), vld1q_f64(a), vld1q_f64(b)));
+                return;
+            } else if constexpr (std::is_same_v<T, float> && W == 4) {
+                vst1q_f32(dst, vfmaq_f32(vld1q_f32(c), vld1q_f32(a), vld1q_f32(b)));
+                return;
+            }
+#endif
+            for (std::size_t i = 0; i < W; ++i) {
+                dst[i] = std::fma(a[i], b[i], c[i]);
+            }
         }
     }
 
@@ -276,14 +346,14 @@ namespace keisan::simd {
         if constexpr (requires(const typename SimdVec<T>::raw_type& x) { fma(x, x, x); }) {
             return SimdVec<T>(fma(a.v_, b.v_, c.v_));
         } else {
-            return a * b + c;
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) T ba[W], bb[W], bc[W], bo[W];
+            a.storeu(ba);
+            b.storeu(bb);
+            c.storeu(bc);
+            detail_std_simd::fma_lanes<T, W>(bo, ba, bb, bc);
+            return SimdVec<T>::loadu(bo);
         }
-    }
-
-    namespace detail_std_simd {
-        using std::sqrt;
-        template<typename X>
-        concept has_adl_sqrt = requires(const X& x) { sqrt(x); };
     }
 
     template<typename T>
@@ -529,18 +599,20 @@ namespace keisan::simd {
         return SimdVec<float>(_mm512_sqrt_ps(a.v_));
     }
 
+    // x86 VMIN*/VMAX* return the second operand on NaN or signed-zero tie; swap (b, a)
+    // so min/max match std::min/std::max (b < a ? b : a and a < b ? b : a).
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> min(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(_mm512_min_pd(a.v_, b.v_));
+        return SimdVec<double>(_mm512_min_pd(b.v_, a.v_));
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> min(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(_mm512_min_ps(a.v_, b.v_));
+        return SimdVec<float>(_mm512_min_ps(b.v_, a.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> max(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(_mm512_max_pd(a.v_, b.v_));
+        return SimdVec<double>(_mm512_max_pd(b.v_, a.v_));
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> max(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(_mm512_max_ps(a.v_, b.v_));
+        return SimdVec<float>(_mm512_max_ps(b.v_, a.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE double reduce_add(const SimdVec<double>& a) noexcept {
@@ -764,18 +836,20 @@ namespace keisan::simd {
         return SimdVec<float>(_mm256_sqrt_ps(a.v_));
     }
 
+    // x86 VMIN*/VMAX* return the second operand on NaN or signed-zero tie; swap (b, a)
+    // so min/max match std::min/std::max (b < a ? b : a and a < b ? b : a).
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> min(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(_mm256_min_pd(a.v_, b.v_));
+        return SimdVec<double>(_mm256_min_pd(b.v_, a.v_));
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> min(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(_mm256_min_ps(a.v_, b.v_));
+        return SimdVec<float>(_mm256_min_ps(b.v_, a.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> max(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(_mm256_max_pd(a.v_, b.v_));
+        return SimdVec<double>(_mm256_max_pd(b.v_, a.v_));
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> max(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(_mm256_max_ps(a.v_, b.v_));
+        return SimdVec<float>(_mm256_max_ps(b.v_, a.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE double reduce_add(const SimdVec<double>& a) noexcept {
@@ -916,6 +990,8 @@ namespace keisan::simd {
         KEISAN_FORCE_INLINE SimdVec& operator*=(const SimdVec& o) noexcept { v_ = _mm_mul_pd(v_, o.v_); return *this; }
         KEISAN_FORCE_INLINE SimdVec& operator/=(const SimdVec& o) noexcept { v_ = _mm_div_pd(v_, o.v_); return *this; }
 
+        // Note: SSE2 CMPPD/CMPPS lacks quiet ordered <, <=, >, >= predicates; like scalar
+        // x86-64 '<' and std::simd, relational ops (and min_nan/max_nan) may raise FE_INVALID on qNaN.
         [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator==(const SimdVec& o) const noexcept { return mask_type(_mm_cmpeq_pd(v_, o.v_)); }
         [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator!=(const SimdVec& o) const noexcept { return mask_type(_mm_cmpneq_pd(v_, o.v_)); }
         [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator<(const SimdVec& o) const noexcept { return mask_type(_mm_cmplt_pd(v_, o.v_)); }
@@ -1010,18 +1086,20 @@ namespace keisan::simd {
         return SimdVec<float>(_mm_sqrt_ps(a.v_));
     }
 
+    // x86 MIN*/MAX* return the second operand on NaN or signed-zero tie; swap (b, a)
+    // so min/max match std::min/std::max (b < a ? b : a and a < b ? b : a).
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> min(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(_mm_min_pd(a.v_, b.v_));
+        return SimdVec<double>(_mm_min_pd(b.v_, a.v_));
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> min(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(_mm_min_ps(a.v_, b.v_));
+        return SimdVec<float>(_mm_min_ps(b.v_, a.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> max(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(_mm_max_pd(a.v_, b.v_));
+        return SimdVec<double>(_mm_max_pd(b.v_, a.v_));
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> max(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(_mm_max_ps(a.v_, b.v_));
+        return SimdVec<float>(_mm_max_ps(b.v_, a.v_));
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE double reduce_add(const SimdVec<double>& a) noexcept {
@@ -1256,18 +1334,20 @@ namespace keisan::simd {
         return SimdVec<float>(vsqrtq_f32(a.v_));
     }
 
+    // Use select-based min/max on NEON so NaN and signed-zero semantics match
+    // std::min/std::max (and kcore.hpp OpClamp) instead of FMIN/FMAX NaN propagation.
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> min(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(vminq_f64(a.v_, b.v_));
+        return select(b < a, b, a);
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> min(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(vminq_f32(a.v_, b.v_));
+        return select(b < a, b, a);
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> max(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
-        return SimdVec<double>(vmaxq_f64(a.v_, b.v_));
+        return select(a < b, b, a);
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> max(const SimdVec<float>& a, const SimdVec<float>& b) noexcept {
-        return SimdVec<float>(vmaxq_f32(a.v_, b.v_));
+        return select(a < b, b, a);
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE double reduce_add(const SimdVec<double>& a) noexcept {
@@ -1277,6 +1357,8 @@ namespace keisan::simd {
         return vaddvq_f32(a.v_);
     }
 
+    // NEON FMIN/FMAX/FMINV/FMAXV propagate NaN in hardware; signed-zero ties (+0.0 == -0.0)
+    // break as -0.0 for min_nan and +0.0 for max_nan (backend-defined for reductions).
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> min_nan(const SimdVec<double>& a, const SimdVec<double>& b) noexcept {
         return SimdVec<double>(vminq_f64(a.v_, b.v_));
     }
@@ -1375,11 +1457,33 @@ namespace keisan::simd {
 
     template<typename T>
     [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> abs(const SimdVec<T>& a) noexcept {
+        if constexpr (std::is_floating_point_v<T>) {
+            if (!std::is_constant_evaluated()) {
+                return SimdVec<T>(std::fabs(a.v_));
+            }
+            if constexpr (sizeof(T) == sizeof(std::uint64_t) && std::numeric_limits<T>::is_iec559) {
+                const auto bits = std::bit_cast<std::uint64_t>(a.v_) & 0x7FFFFFFFFFFFFFFFULL;
+                return SimdVec<T>(std::bit_cast<T>(bits));
+            } else if constexpr (sizeof(T) == sizeof(std::uint32_t) && std::numeric_limits<T>::is_iec559) {
+                const auto bits = std::bit_cast<std::uint32_t>(a.v_) & 0x7FFFFFFFU;
+                return SimdVec<T>(std::bit_cast<T>(bits));
+            }
+        } else if constexpr (std::is_signed_v<T>) {
+            using U = std::make_unsigned_t<T>;
+            return SimdVec<T>(a.v_ < T{0} ? static_cast<T>(U{0} - static_cast<U>(a.v_)) : a.v_);
+        } else if constexpr (std::is_unsigned_v<T>) {
+            return a;
+        }
         return SimdVec<T>(a.v_ == T{0} ? T{0} : (a.v_ < T{0} ? -a.v_ : a.v_));
     }
 
     template<typename T>
     [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> fma(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+        if constexpr (std::is_floating_point_v<T>) {
+            if (!std::is_constant_evaluated()) {
+                return SimdVec<T>(std::fma(a.v_, b.v_, c.v_));
+            }
+        }
         return SimdVec<T>(a.v_ * b.v_ + c.v_);
     }
 

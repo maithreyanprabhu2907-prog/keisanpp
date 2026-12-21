@@ -1,0 +1,1240 @@
+schema_version: 1
+kind: phase0-public-api-inventory
+phase: 0
+status: provisional-baseline-for-phase1-api-manifest
+generated_from_commit: "1776b867cc32eb4cfbad5357170be9a040fce747"
+scope_note: "Initial public API inventory extracted from include/keisan/*.hpp as the starting point for verification/manifest/api.yaml. Not yet triaged into tested/precondition_only/excluded_unsupported/known_gap; class member methods, templates, and out-of-line definitions are represented by their namespace-scope type or primary declaration and must be reconciled in Phase 1."
+source_of_symbols: "clang++ 23.1.4 -std=c++26 -Iinclude -fsyntax-only -Xclang -ast-dump -Xclang -ast-dump-filter=keisan include/keisan/keisan.hpp (namespace-scope public declarations, excluding keisan::detail* and anonymous namespaces)"
+headers:
+  - path: "include/keisan/kcore.hpp"
+  - path: "include/keisan/keisan.hpp"
+  - path: "include/keisan/kmem.hpp"
+  - path: "include/keisan/kreduce.hpp"
+  - path: "include/keisan/ksimd.hpp"
+  - path: "include/keisan/ktensor.hpp"
+  - path: "include/keisan/sparse.hpp"
+  - path: "include/keisan/views.hpp"
+public_namespaces:
+  - name: "keisan"
+  - name: "keisan::ops"
+  - name: "keisan::simd"
+public_macros:
+  - name: "KEISAN_ASSERT_NO_ALIAS"
+    header: "include/keisan/kcore.hpp"
+    lines: [1154, 1167]
+  - name: "KEISAN_CHECK_SIZE_EQ"
+    header: "include/keisan/ksimd.hpp"
+    lines: [133, 135]
+  - name: "KEISAN_DEVICE"
+    header: "include/keisan/ksimd.hpp"
+    lines: [68, 70]
+  - name: "KEISAN_DEVICE_ASSERT"
+    header: "include/keisan/ksimd.hpp"
+    lines: [121, 125, 129]
+  - name: "KEISAN_DEVICE_INLINE"
+    header: "include/keisan/ksimd.hpp"
+    lines: [95]
+  - name: "KEISAN_FORCE_INLINE"
+    header: "include/keisan/ksimd.hpp"
+    lines: [87, 90]
+  - name: "KEISAN_HAS_NEON"
+    header: "include/keisan/ksimd.hpp"
+    lines: [47]
+  - name: "KEISAN_HAS_STD_MDSPAN"
+    header: "include/keisan/views.hpp"
+    lines: [35]
+  - name: "KEISAN_HAS_STD_SIMD"
+    header: "include/keisan/ksimd.hpp"
+    lines: [31]
+  - name: "KEISAN_HAS_X86_INTRIN"
+    header: "include/keisan/ksimd.hpp"
+    lines: [41]
+  - name: "KEISAN_HOST_DEVICE"
+    header: "include/keisan/ksimd.hpp"
+    lines: [76, 78]
+  - name: "KEISAN_HOST_DEVICE_INLINE"
+    header: "include/keisan/ksimd.hpp"
+    lines: [94]
+  - name: "KEISAN_NOINLINE"
+    header: "include/keisan/ksimd.hpp"
+    lines: [88, 91]
+  - name: "KEISAN_PRAGMA_SIMD"
+    header: "include/keisan/ksimd.hpp"
+    lines: [107, 109, 111, 113]
+  - name: "KEISAN_RESTRICT"
+    header: "include/keisan/ksimd.hpp"
+    lines: [99, 101]
+  - name: "KEISAN_SYCL_TRAP"
+    header: "include/keisan/ksimd.hpp"
+    lines: [118]
+  - name: "KEISAN_THROW_BAD_ALLOC"
+    header: "include/keisan/ksimd.hpp"
+    lines: [120, 124, 128]
+  - name: "KEISAN_THROW_OR_ABORT"
+    header: "include/keisan/ksimd.hpp"
+    lines: [119, 123, 127]
+symbols:
+  - symbol: "keisan::abs"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2937
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2937, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2941, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::aligned_allocator"
+    kind: class_template
+    header: "include/keisan/kmem.hpp"
+    primary_line: 50
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kmem.hpp", line: 50, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::aligned_vector"
+    kind: type_alias_template
+    header: "include/keisan/kmem.hpp"
+    primary_line: 97
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kmem.hpp", line: 97, ast_kind: "TypeAliasTemplateDecl"}
+  - symbol: "keisan::assign"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2520
+    declaration_count: 7
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2520, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2525, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2530, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2536, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2542, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2547, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2553, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::assign_fixed_extent"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 1578
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 1578, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 1583, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 1593, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::assign_into"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 372
+    declaration_count: 5
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 372, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 375, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 1588, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 1598, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 1603, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::assign_parallel"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1244
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1244, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kreduce.hpp", line: 1294, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::assign_stream"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2877
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2877, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2912, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::atan2"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3081
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3081, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3089, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::Axis"
+    kind: enum
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 2339
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 2339, ast_kind: "EnumDecl"}
+  - symbol: "keisan::BatchSolveResult"
+    kind: class
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 753
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 753, ast_kind: "CXXRecordDecl"}
+  - symbol: "keisan::bicgstab_preconditioned_scratch_size"
+    kind: function
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1472
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1472, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::bicgstab_scratch_size"
+    kind: function
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1468
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1468, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::bicgstab_solve"
+    kind: function_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 2967
+    declaration_count: 16
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 2967, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2983, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3001, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3018, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3039, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3055, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3072, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3089, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3110, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3124, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3139, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3154, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3172, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3186, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3201, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 3216, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::BlockJacobiPreconditioner"
+    kind: class_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 748
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 748, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::broadcast_multiply"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 500
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 500, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 525, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::cg_preconditioned_scratch_size"
+    kind: function
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1443
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1443, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::cg_scratch_size"
+    kind: function
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1439
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1439, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::cg_solve"
+    kind: function_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1814
+    declaration_count: 16
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1814, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1830, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1848, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1865, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1886, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1902, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1919, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1936, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1956, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1970, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 1985, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2000, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2018, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2032, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2047, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2062, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::clamp"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2973
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2973, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2988, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::conj"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2944
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2944, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2948, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::contract_axis"
+    kind: function_template
+    headers: ["include/keisan/ktensor.hpp", "include/keisan/views.hpp"]
+    primary_line: 1476
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 2679, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2693, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1476, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1490, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::contract_axis_batched"
+    kind: function_template
+    headers: ["include/keisan/ktensor.hpp", "include/keisan/views.hpp"]
+    primary_line: 1504
+    declaration_count: 8
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 2807, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2923, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2953, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2969, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2998, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1504, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1518, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1532, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::contract_axis_rectangular"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 2542
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 2542, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2629, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2643, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::copysign"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3093
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3093, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3101, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::cos"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3046
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3046, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3050, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::CsrMatrix"
+    kind: class_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 309
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 309, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::CsrMatrixView"
+    kind: class_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 190
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 190, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::dot"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 857
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 857, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::dot_compensated"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 888
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 888, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::dot_conj"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 964
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 964, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::dot_conj_compensated"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 983
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 983, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::dot_deterministic"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 774
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 774, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::dot_parallel"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1328
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1328, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::dot_reproducible"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 756
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 756, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::exp"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3025
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3025, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3029, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::expm1"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3067
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3067, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3071, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::fma"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2951
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2951, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2967, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::gather"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 530
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 530, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 568, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 606, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::gmres_preconditioned_scratch_size"
+    kind: function
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1460
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1460, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::gmres_scratch_size"
+    kind: function
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1447
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1447, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::gmres_solve"
+    kind: function_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 2392
+    declaration_count: 16
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 2392, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2409, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2428, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2446, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2467, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2482, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2498, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2516, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2538, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2555, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2573, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2591, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2612, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2627, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2643, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 2659, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::Ilu0Preconditioner"
+    kind: class_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1034
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1034, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::is_sycl_compatible_v"
+    kind: variable_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 369
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 369, ast_kind: "VarTemplateDecl"}
+  - symbol: "keisan::JacobiPreconditioner"
+    kind: class_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 545
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 545, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::KrylovResult"
+    kind: class_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1430
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1430, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::KrylovStatus"
+    kind: enum
+    header: "include/keisan/sparse.hpp"
+    primary_line: 1422
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 1422, ast_kind: "EnumDecl"}
+  - symbol: "keisan::log"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3032
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3032, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3036, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::log1p"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3074
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3074, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3078, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::lu_factor_batched_soa"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 1682
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 1682, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1700, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1723, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1740, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::lu_solve_batched_soa"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 1872
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 1872, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1884, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1900, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1910, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::MatrixView"
+    kind: class_template
+    header: "include/keisan/views.hpp"
+    primary_line: 219
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/views.hpp", line: 219, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::matvec"
+    kind: function_template
+    headers: ["include/keisan/ktensor.hpp", "include/keisan/views.hpp"]
+    primary_line: 253
+    declaration_count: 5
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 253, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 283, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 300, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 999, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1012, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::matvec_static"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 294
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 294, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 406, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 432, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::matvec_transposed"
+    kind: function_template
+    headers: ["include/keisan/ktensor.hpp", "include/keisan/views.hpp"]
+    primary_line: 332
+    declaration_count: 5
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 332, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 362, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 373, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1025, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/views.hpp", line: 1038, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::matvec_transposed_static"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 297
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 297, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 451, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 477, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::max"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3006
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3006, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3014, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::min"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2994
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2994, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3002, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 958
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 958, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_inf"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1138
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1138, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_inf_parallel"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1370
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1370, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_l1"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1151
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1151, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_l1_parallel"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1411
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1411, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_l2"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 909
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 909, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_l2_parallel"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1383
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1383, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::norm_l2_squared"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 894
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 894, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::NumericVector"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 347
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 347, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::ops::operator*"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2171
+    declaration_count: 14
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2171, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2176, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2180, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2185, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2316, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2324, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2332, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2338, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2345, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2417, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2424, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2458, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2495, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2501, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator*="
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2068
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2068, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2074, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2080, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2086, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator+"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2121
+    declaration_count: 17
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2121, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2127, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2131, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2136, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2140, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2145, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2238, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2244, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2252, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2260, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2266, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2273, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2389, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2396, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2446, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2471, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2477, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator+="
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2018
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2018, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2024, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2030, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2036, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator-"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2118
+    declaration_count: 17
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2118, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2124, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2151, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2156, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2160, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2165, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2211, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2280, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2288, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2296, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2302, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2309, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2403, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2410, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2452, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2483, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2489, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator-="
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2043
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2043, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2049, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2055, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2061, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator/"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2191
+    declaration_count: 14
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2191, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2196, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2200, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2205, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2352, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2360, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2368, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2374, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2381, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2431, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2438, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2464, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2507, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2513, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator/="
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2093
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2093, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2099, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2105, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2111, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator<<="
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 2005
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 2005, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 2011, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ops::operator|"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 990
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 990, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::pow"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3105
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3105, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3113, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::PreconditionerStatus"
+    kind: enum
+    header: "include/keisan/sparse.hpp"
+    primary_line: 538
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 538, ast_kind: "EnumDecl"}
+  - symbol: "keisan::real_of"
+    kind: type_alias_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 338
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 338, ast_kind: "TypeAliasTemplateDecl"}
+  - symbol: "keisan::real_of_t"
+    kind: type_alias_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 341
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 341, ast_kind: "TypeAliasTemplateDecl"}
+  - symbol: "keisan::reduce_max"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1069
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1069, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::reduce_min"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1000
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1000, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::ReductionPolicy"
+    kind: enum
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 708
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 708, ast_kind: "EnumDecl"}
+  - symbol: "keisan::Scalar"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 344
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 344, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::scatter_add"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 697
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 697, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 728, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::abs"
+    kind: function_and_template
+    headers: ["include/keisan/kcore.hpp", "include/keisan/ksimd.hpp"]
+    primary_line: 180
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 180, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 986, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 989, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::any_of"
+    kind: function
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1040
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1040, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1043, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::conj"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 157
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 157, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::conj_mul"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 163
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 163, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::first_true_lane"
+    kind: function
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1048
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1048, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1052, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::fma"
+    kind: function_and_template
+    headers: ["include/keisan/kcore.hpp", "include/keisan/ksimd.hpp"]
+    primary_line: 201
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 201, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 997, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1004, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::fms"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1425
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1425, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::fnma"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1420
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1420, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::is_aligned"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 145
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 145, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::is_supported_v"
+    kind: variable_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 158
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 158, ast_kind: "VarTemplateDecl"}
+  - symbol: "keisan::simd::mag2"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 174
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 174, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::max"
+    kind: function
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1022
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1022, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1025, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::max_nan"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1435
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1435, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::min"
+    kind: function
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1015
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1015, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1018, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::min_nan"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1430
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1430, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::needs_alignment_dispatch"
+    kind: variable
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 175
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 175, ast_kind: "VarDecl"}
+  - symbol: "keisan::simd::reduce_add"
+    kind: function_and_template
+    headers: ["include/keisan/kcore.hpp", "include/keisan/ksimd.hpp"]
+    primary_line: 213
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 213, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1030, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1036, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::reduce_max_nan"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1454
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1454, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::reduce_min_nan"
+    kind: function_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1440
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1440, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::simd::select"
+    kind: function
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 87
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 87, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 982, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::SimdMask"
+    kind: class_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 164
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 164, ast_kind: "ClassTemplateDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 829, ast_kind: "ClassTemplateSpecializationDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 853, ast_kind: "ClassTemplateSpecializationDecl"}
+  - symbol: "keisan::simd::SimdTraits"
+    kind: class_template
+    headers: ["include/keisan/kcore.hpp", "include/keisan/ksimd.hpp"]
+    primary_line: 31
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 31, ast_kind: "ClassTemplatePartialSpecializationDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 152, ast_kind: "ClassTemplateDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 817, ast_kind: "ClassTemplateSpecializationDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 823, ast_kind: "ClassTemplateSpecializationDecl"}
+  - symbol: "keisan::simd::SimdVec"
+    kind: class_template
+    headers: ["include/keisan/kcore.hpp", "include/keisan/ksimd.hpp"]
+    primary_line: 38
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 38, ast_kind: "ClassTemplatePartialSpecializationDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 167, ast_kind: "ClassTemplateDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 877, ast_kind: "ClassTemplateSpecializationDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 927, ast_kind: "ClassTemplateSpecializationDecl"}
+  - symbol: "keisan::simd::sqrt"
+    kind: function
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 1008
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 1008, ast_kind: "FunctionDecl"}
+      - {header: "include/keisan/ksimd.hpp", line: 1011, ast_kind: "FunctionDecl"}
+  - symbol: "keisan::simd::width_v"
+    kind: variable_template
+    header: "include/keisan/ksimd.hpp"
+    primary_line: 161
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ksimd.hpp", line: 161, ast_kind: "VarTemplateDecl"}
+  - symbol: "keisan::sin"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3039
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3039, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3043, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::SoaBatchView"
+    kind: class_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 762
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 762, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::SoaLuWorkspace"
+    kind: class_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 824
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 824, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::solve_batched_soa"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 1433
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 1433, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1451, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1473, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::spmv"
+    kind: function_template
+    header: "include/keisan/sparse.hpp"
+    primary_line: 437
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/sparse.hpp", line: 437, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/sparse.hpp", line: 524, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::sqrt"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3018
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3018, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3022, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::StridedSpan"
+    kind: class_template
+    header: "include/keisan/kmem.hpp"
+    primary_line: 104
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kmem.hpp", line: 104, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::sum"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 792
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 792, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::sum_compensated"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 851
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 851, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::sum_deterministic"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 743
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 743, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::sum_parallel"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 1358
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 1358, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::sum_reproducible"
+    kind: function_template
+    header: "include/keisan/kreduce.hpp"
+    primary_line: 731
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kreduce.hpp", line: 731, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::SyclCompatible"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 366
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 366, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::tan"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3053
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3053, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3057, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::tanh"
+    kind: function_template
+    header: "include/keisan/kcore.hpp"
+    primary_line: 3060
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 3060, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/kcore.hpp", line: 3064, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::TensorView3D"
+    kind: class_template
+    header: "include/keisan/views.hpp"
+    primary_line: 489
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/views.hpp", line: 489, ast_kind: "ClassTemplateDecl"}
+  - symbol: "keisan::transpose_aos_to_soa"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 2089
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 2089, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2125, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::transpose_soa_to_aos"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 2266
+    declaration_count: 2
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 2266, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 2302, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::try_lu_factor_batched_soa"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 1625
+    declaration_count: 4
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 1625, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1636, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1650, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1659, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::try_solve_batched_soa"
+    kind: function_template
+    header: "include/keisan/ktensor.hpp"
+    primary_line: 1362
+    declaration_count: 3
+    declarations:
+      - {header: "include/keisan/ktensor.hpp", line: 1362, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1372, ast_kind: "FunctionTemplateDecl"}
+      - {header: "include/keisan/ktensor.hpp", line: 1383, ast_kind: "FunctionTemplateDecl"}
+  - symbol: "keisan::VectorContainerTarget"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 357
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 357, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::VectorExpression"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 351
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 351, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::VectorOperand"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 354
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 354, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::VectorViewTarget"
+    kind: concept
+    header: "include/keisan/kcore.hpp"
+    primary_line: 361
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kcore.hpp", line: 361, ast_kind: "ConceptDecl"}
+  - symbol: "keisan::WorkspaceArena"
+    kind: class
+    header: "include/keisan/kmem.hpp"
+    primary_line: 235
+    declaration_count: 1
+    declarations:
+      - {header: "include/keisan/kmem.hpp", line: 235, ast_kind: "CXXRecordDecl"}
