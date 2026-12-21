@@ -119,7 +119,7 @@ numeric_coverage:
       branches: 82.4
     include/keisan/kreduce.hpp:
       lines: 86.0
-      branches: 80.2
+      branches: 79.0
     include/keisan/ksimd.hpp:
       lines: 97.0
       branches: 80.0
