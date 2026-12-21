@@ -392,7 +392,7 @@ TEST(ViewsKmemContractExt, MdspanInteropContract) {
     EXPECT_EQ(m_md.extent(1), 3u);
     EXPECT_EQ(m_md.stride(0), 3u);
     EXPECT_EQ(m_md.stride(1), 1u);
-    EXPECT_DOUBLE_EQ(m_md(1, 2), buf[5]);
+    EXPECT_DOUBLE_EQ((m_md[1, 2]), buf[5]);
 
     std::array<double, 16> strided_buf{};
     MatrixView<double> ms(strided_buf.data(), 2, 3, 5);
@@ -400,7 +400,7 @@ TEST(ViewsKmemContractExt, MdspanInteropContract) {
     EXPECT_EQ(ms_md.stride(0), 5u);
     EXPECT_EQ(ms_md.stride(1), 1u);
     ms(1, 2) = 11.0;
-    EXPECT_DOUBLE_EQ(ms_md(1, 2), 11.0);
+    EXPECT_DOUBLE_EQ((ms_md[1, 2]), 11.0);
 
     MatrixView<double> m_roundtrip(m_md);
     EXPECT_EQ(m_roundtrip.rows(), 2u);
@@ -450,7 +450,7 @@ TEST(ViewsKmemContractExt, MdspanInteropContract) {
     EXPECT_EQ(t_md.stride(0), nx * ny);
     EXPECT_EQ(t_md.stride(1), nx);
     EXPECT_EQ(t_md.stride(2), 1u);
-    EXPECT_DOUBLE_EQ(t_md(1, 2, 1), t(1, 2, 1));
+    EXPECT_DOUBLE_EQ((t_md[1, 2, 1]), t(1, 2, 1));
 
     TensorView3D<double> t_roundtrip(t_md);
     EXPECT_EQ(t_roundtrip.nx(), nx);
@@ -980,7 +980,7 @@ TEST(ViewsKmemContractExt, ValidationStridesContract) {
     EXPECT_THROW((void)TensorView3D<double>(bad_y_md), std::invalid_argument);
 
     std::mdspan<double, ext3_t, std::layout_stride> bad_z_md(
-        buf.data(), map3_t(ext3_t(2, 2, 2), std::array<std::size_t, 3>{7, 2, 1})
+        buf.data(), map3_t(ext3_t(2, 2, 2), std::array<std::size_t, 3>{3, 2, 1})
     );
     EXPECT_THROW((void)TensorView3D<double>(bad_z_md), std::invalid_argument);
 #endif
@@ -1603,10 +1603,18 @@ static_assert(std::is_trivially_destructible_v<ThrowingTrivial>);
 TEST(ViewsKmemContractExt, ArenaAllocateRollbackOnCtorThrow) {
     KEISAN_CONTRACT("kmem.arena.checkpoint_scope");
 
-    // Regression (kmem-kreduce BUG-3): offset_ must not commit if T's ctor throws.
     keisan::WorkspaceArena arena(256);
     EXPECT_EQ(arena.allocated_bytes(), 0u);
+#if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
+    // In C++26 with start_lifetime_as_array, allocate starts implicit lifetime
+    // without invoking T's default constructor.
+    auto span = arena.allocate<ThrowingTrivial>(1);
+    EXPECT_EQ(span.size(), 1u);
+    EXPECT_EQ(arena.allocated_bytes(), sizeof(ThrowingTrivial));
+#else
+    // Regression (kmem-kreduce BUG-3): offset_ must not commit if T's ctor throws.
     EXPECT_THROW((void)arena.allocate<ThrowingTrivial>(1), std::runtime_error);
     EXPECT_EQ(arena.allocated_bytes(), 0u);
+#endif
 }
 #endif
