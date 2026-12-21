@@ -97,3 +97,73 @@ jobs:
           fi
       - name: Run SeaHorn LLVM-IR Verification (Docker)
         run: bash verification/scripts/run_seahorn.sh
+
+  release-coverage:
+    name: "Release — Coverage Ratchet & API Inventory"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm libomp-dev libmpfr-dev ninja-build python3-yaml
+      - name: Verify Public API Inventory
+        run: python3 verification/scripts/check_api_inventory.py
+      - name: Run llvm-cov Branch Coverage Ratchet
+        run: |
+          cmake -B build-cov -S . -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_EIGEN_TESTS=ON \
+            -DKEISAN_BUILD_MPFR_TESTS=ON \
+            -DKEISAN_BUILD_FUZZ_REPLAY=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-cov --target keisan_gtest_targets \
+            fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse
+          rm -f build-cov/keisan-*.profraw
+          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%m-%p.profraw" \
+            ctest --test-dir build-cov -L 'full|nightly' --output-on-failure
+          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%m-%p.profraw" \
+            ctest --test-dir build-cov -R '^fuzz_replay_' --output-on-failure
+          llvm-profdata merge -sparse build-cov/keisan-*.profraw -o build-cov/keisan.profdata
+          GTEST_BINS=(
+            keisan_support_pilot_test
+            keisan_views_kmem_contract_test
+            keisan_core_math_contract_test
+            keisan_reduce_contract_test
+            keisan_views_kmem_contract_ext_test
+            keisan_tensor_contract_test
+            keisan_sparse_contract_test
+            keisan_api_sycl_contract_test
+            keisan_property_contracts_test
+            keisan_eigen_kcore_test
+            keisan_eigen_kreduce_test
+            keisan_eigen_ktensor_test
+            keisan_eigen_views_test
+            keisan_eigen_sparse_test
+            keisan_mpfr_oracle_gtest
+            keisan_deterministic_abort_death_test
+          )
+          FUZZ_BINS=(fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse)
+          OBJECTS=()
+          for bin in "${GTEST_BINS[@]:1}"; do
+            OBJECTS+=(-object "build-cov/tests/${bin}")
+          done
+          for bin in "${FUZZ_BINS[@]}"; do
+            OBJECTS+=(-object "build-cov/${bin}")
+          done
+          llvm-cov report "build-cov/tests/${GTEST_BINS[0]}" "${OBJECTS[@]}" \
+            -instr-profile=build-cov/keisan.profdata -- include/keisan/*.hpp
+          llvm-cov export "build-cov/tests/${GTEST_BINS[0]}" "${OBJECTS[@]}" \
+            -instr-profile=build-cov/keisan.profdata --summary-only -- include/keisan/*.hpp \
+            > build-cov/coverage-summary.json
+          python3 verification/scripts/check_coverage.py build-cov/coverage-summary.json

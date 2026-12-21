@@ -468,7 +468,7 @@ jobs:
       - name: Install Clang, Static Analyzers, and LLVM Coverage
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang clang-tools clang-tidy llvm libomp-dev ninja-build
+          sudo apt-get install -y clang clang-tools clang-tidy llvm libomp-dev libmpfr-dev ninja-build python3-yaml
       - name: Run scan-build and clang-tidy
         run: |
           scan-build cmake -B build-scan -S . -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
@@ -481,33 +481,61 @@ jobs:
           for target in kmem kcore ktensor views sparse; do
             ./build-fuzz/fuzz_${target} -runs=1 fuzz/corpus/${target}
           done
-      - name: Run llvm-cov Branch Coverage Gate (>= 80% lines / >= 60% branches)
+      - name: Run llvm-cov Branch Coverage Ratchet (global + sticky per-module baselines)
         run: |
-          cmake -B build-cov -S . -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" -DKEISAN_ENABLE_AVX2=ON -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-cov
-          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%p.profraw" ctest --test-dir build-cov --output-on-failure
+          cmake -B build-cov -S . -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping -O0 -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fprofile-instr-generate" \
+            -DKEISAN_ENABLE_AVX2=ON \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_EIGEN_TESTS=ON \
+            -DKEISAN_BUILD_MPFR_TESTS=ON \
+            -DKEISAN_BUILD_FUZZ_REPLAY=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build-cov --target keisan_gtest_targets \
+            fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse
+          rm -f build-cov/keisan-*.profraw
+          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%m-%p.profraw" \
+            ctest --test-dir build-cov -L 'full|nightly' --output-on-failure
+          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%m-%p.profraw" \
+            ctest --test-dir build-cov -R '^fuzz_replay_' --output-on-failure
           llvm-profdata merge -sparse build-cov/keisan-*.profraw -o build-cov/keisan.profdata
+          GTEST_BINS=(
+            keisan_support_pilot_test
+            keisan_views_kmem_contract_test
+            keisan_core_math_contract_test
+            keisan_reduce_contract_test
+            keisan_views_kmem_contract_ext_test
+            keisan_tensor_contract_test
+            keisan_sparse_contract_test
+            keisan_api_sycl_contract_test
+            keisan_property_contracts_test
+            keisan_eigen_kcore_test
+            keisan_eigen_kreduce_test
+            keisan_eigen_ktensor_test
+            keisan_eigen_views_test
+            keisan_eigen_sparse_test
+            keisan_mpfr_oracle_gtest
+            keisan_deterministic_abort_death_test
+          )
+          FUZZ_BINS=(fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse)
           OBJECTS=()
-          for bin in audit_math edge_cases_test no_intrinsics_test property_test; do
+          for bin in "${GTEST_BINS[@]:1}"; do
+            OBJECTS+=(-object "build-cov/tests/${bin}")
+          done
+          for bin in "${FUZZ_BINS[@]}"; do
             OBJECTS+=(-object "build-cov/${bin}")
           done
-          llvm-cov report build-cov/vector_math_test "${OBJECTS[@]}" -instr-profile=build-cov/keisan.profdata -- include/keisan/*.hpp
-          llvm-cov export build-cov/vector_math_test "${OBJECTS[@]}" -instr-profile=build-cov/keisan.profdata --summary-only -- include/keisan/*.hpp > build-cov/coverage-summary.json
-          python3 - <<'PY'
-          import json, sys
-          with open("build-cov/coverage-summary.json") as f:
-              data = json.load(f)
-          totals = data["data"][0]["totals"]
-          branch_pct = totals["branches"]["percent"]
-          line_pct = totals["lines"]["percent"]
-          print(f"Line coverage: {line_pct:.2f}%, Branch coverage: {branch_pct:.2f}%")
-          if line_pct < 80.0:
-              print(f"ERROR: Line coverage {line_pct:.2f}% is below 80.0% threshold", file=sys.stderr)
-              sys.exit(1)
-          if branch_pct < 60.0:
-              print(f"ERROR: Branch coverage {branch_pct:.2f}% is below 60.0% threshold", file=sys.stderr)
-              sys.exit(1)
-          PY
+          llvm-cov report "build-cov/tests/${GTEST_BINS[0]}" "${OBJECTS[@]}" \
+            -instr-profile=build-cov/keisan.profdata -- include/keisan/*.hpp
+          llvm-cov export "build-cov/tests/${GTEST_BINS[0]}" "${OBJECTS[@]}" \
+            -instr-profile=build-cov/keisan.profdata --summary-only -- include/keisan/*.hpp \
+            > build-cov/coverage-summary.json
+          python3 verification/scripts/check_coverage.py build-cov/coverage-summary.json
 
   formal-assurance:
     runs-on: ubuntu-24.04
