@@ -1009,7 +1009,7 @@ symbols:
   - include/keisan/ktensor.hpp
   - include/keisan/views.hpp
   primary_line: 1476
-  declaration_count: 4
+  declaration_count: 5
   declarations:
   - header: include/keisan/ktensor.hpp
     line: 2679
@@ -1023,6 +1023,9 @@ symbols:
   - header: include/keisan/views.hpp
     line: 1490
     ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 831
+    ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
@@ -1032,6 +1035,10 @@ symbols:
   - tests/audit_math.cpp
   - tools/test_ktensor.cpp
   - tools/test_views.cpp
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/views_noalias_equiv.cpp
   reason: null
 - symbol: keisan::contract_axis_batched
   kind: function_template
@@ -1039,7 +1046,7 @@ symbols:
   - include/keisan/ktensor.hpp
   - include/keisan/views.hpp
   primary_line: 1504
-  declaration_count: 8
+  declaration_count: 10
   declarations:
   - header: include/keisan/ktensor.hpp
     line: 2807
@@ -1065,6 +1072,12 @@ symbols:
   - header: include/keisan/views.hpp
     line: 1532
     ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 874
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 949
+    ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
@@ -1074,6 +1087,9 @@ symbols:
   - tests/audit_math.cpp
   - tools/test_ktensor.cpp
   - tools/test_views.cpp
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
   reason: null
 - symbol: keisan::contract_axis_rectangular
   kind: function_template
@@ -1863,7 +1879,7 @@ symbols:
   - include/keisan/ktensor.hpp
   - include/keisan/views.hpp
   primary_line: 253
-  declaration_count: 5
+  declaration_count: 6
   declarations:
   - header: include/keisan/ktensor.hpp
     line: 253
@@ -1880,6 +1896,9 @@ symbols:
   - header: include/keisan/views.hpp
     line: 1012
     ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 280
+    ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
@@ -1889,6 +1908,10 @@ symbols:
   - tests/audit_math.cpp
   - tools/test_ktensor.cpp
   - tools/test_views.cpp
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/views_noalias_equiv.cpp
   reason: null
 - symbol: keisan::matvec_static
   kind: function_template
@@ -1921,7 +1944,7 @@ symbols:
   - include/keisan/ktensor.hpp
   - include/keisan/views.hpp
   primary_line: 332
-  declaration_count: 5
+  declaration_count: 6
   declarations:
   - header: include/keisan/ktensor.hpp
     line: 332
@@ -1938,6 +1961,9 @@ symbols:
   - header: include/keisan/views.hpp
     line: 1038
     ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 319
+    ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
@@ -1947,6 +1973,10 @@ symbols:
   - tests/audit_math.cpp
   - tools/test_ktensor.cpp
   - tools/test_views.cpp
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/views_noalias_equiv.cpp
   reason: null
 - symbol: keisan::matvec_transposed_static
   kind: function_template
@@ -3955,10 +3985,14 @@ symbols:
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/arch_overhaul_test.cpp
-  notes: Added during modular header inventory sync.
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_ktensor.cpp
+  - verification/alive2/views_noalias_equiv.cpp
+  notes: Added during modular header inventory sync; extended with noalias overloads in #66.
   kind: function_template
   primary_line: 753
-  declaration_count: 6
+  declaration_count: 12
   declarations:
   - header: include/keisan/ktensor.hpp
     line: 753
@@ -3977,6 +4011,24 @@ symbols:
     ast_kind: FunctionTemplateDecl
   - header: include/keisan/ktensor.hpp
     line: 926
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 670
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 738
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 767
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 906
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 929
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 952
     ast_kind: FunctionTemplateDecl
   reason: null
 - symbol: keisan::contract_nd_scratch_size
@@ -4020,10 +4072,14 @@ symbols:
   evidence:
   - tests/unit/arch_overhaul_test.cpp
   - tests/unit/simd_math_wave1_test.cpp
-  notes: Added during modular header inventory sync.
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/views_noalias_equiv.cpp
+  notes: Added during modular header inventory sync; extended with noalias overloads in #66.
   kind: function_template
   primary_line: 277
-  declaration_count: 6
+  declaration_count: 9
   declarations:
   - header: include/keisan/gemm.hpp
     line: 277
@@ -4042,6 +4098,15 @@ symbols:
     ast_kind: FunctionTemplateDecl
   - header: include/keisan/views.hpp
     line: 833
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 1136
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 1192
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/view_ops.hpp
+    line: 1224
     ast_kind: FunctionTemplateDecl
   reason: null
 - symbol: keisan::gemm_scratch_size
@@ -5965,50 +6030,64 @@ symbols:
   kind: class_template
   headers:
   - include/keisan/kcore.hpp
-  primary_line: 588
-  declaration_count: 3
+  primary_line: 668
+  declaration_count: 4
   declarations:
   - header: include/keisan/core/operators.hpp
-    line: 588
+    line: 668
     ast_kind: ClassTemplateDecl
   - header: include/keisan/core/operators.hpp
-    line: 591
+    line: 671
     ast_kind: ClassTemplatePartialSpecializationDecl
   - header: include/keisan/core/operators.hpp
-    line: 658
+    line: 685
+    ast_kind: ClassTemplatePartialSpecializationDecl
+  - header: include/keisan/core/operators.hpp
+    line: 700
     ast_kind: ClassTemplatePartialSpecializationDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/evaluator_traits_noalias_test.cpp
+  - tests/unit/views_noalias_test.cpp
   - tests/death/deterministic_abort_death_test.cpp
   - tests/differential/eigen/test_kcore.cpp
+  - tests/differential/eigen/test_views.cpp
+  - tests/differential/eigen/test_ktensor.cpp
   reason: null
 - symbol: keisan::noalias
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
-  primary_line: 726
-  declaration_count: 4
+  primary_line: 712
+  declaration_count: 5
   declarations:
   - header: include/keisan/core/operators.hpp
-    line: 726
+    line: 712
     ast_kind: FunctionTemplateDecl
   - header: include/keisan/core/operators.hpp
-    line: 731
+    line: 717
     ast_kind: FunctionTemplateDecl
   - header: include/keisan/core/operators.hpp
-    line: 734
+    line: 720
     ast_kind: FunctionTemplateDecl
   - header: include/keisan/core/operators.hpp
-    line: 737
+    line: 723
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/core/operators.hpp
+    line: 729
     ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/evaluator_traits_noalias_test.cpp
+  - tests/unit/views_noalias_test.cpp
   - tests/death/deterministic_abort_death_test.cpp
   - tests/differential/eigen/test_kcore.cpp
+  - tests/differential/eigen/test_views.cpp
+  - tests/differential/eigen/test_ktensor.cpp
   - verification/seahorn/seahorn_noalias.cpp
+  - verification/seahorn/seahorn_views_noalias.cpp
   - verification/alive2/noalias_assign_equiv.cpp
+  - verification/alive2/views_noalias_equiv.cpp
   reason: null

@@ -23,6 +23,12 @@ namespace keisan {
 
     namespace detail {
 
+        template<typename T, std::size_t Rank>
+        struct is_noalias_view_target<TensorViewND<T, Rank>> : std::bool_constant<!std::is_const_v<T>> {};
+
+        template<typename T>
+        struct is_noalias_view_target<DynTensorView<T>> : std::bool_constant<!std::is_const_v<T>> {};
+
         template<std::size_t N>
         [[nodiscard]] inline bool compute_contiguous_strides_checked(
             const std::array<std::size_t, N>& shape,
@@ -69,32 +75,15 @@ namespace keisan {
         }
 
         // Compute flat byte span covering a non-negative-stride view for conservative alias checks.
-        // Returns max size_t if negative strides are present (conservative fallback).
+        // Returns max size_t if negative strides or overflow are present (conservative fallback).
         template<typename T>
         [[nodiscard]] inline std::size_t dyn_tensor_alias_bytes(
             std::span<const std::size_t> shape,
             std::span<const std::ptrdiff_t> strides
         ) noexcept {
-            std::size_t max_off = 0;
-            for (std::size_t d = 0; d < shape.size(); ++d) {
-                if (shape[d] == 0) {
-                    return 0;
-                }
-                if (strides[d] < 0) {
-                    return std::numeric_limits<std::size_t>::max();
-                }
-                std::size_t term = 0;
-                if (mul_overflows(shape[d] - 1, static_cast<std::size_t>(strides[d]), term) ||
-                    add_overflows(max_off, term, max_off)) {
-                    return std::numeric_limits<std::size_t>::max();
-                }
-            }
-            std::size_t elems = 0;
             std::size_t bytes = 0;
-            if (add_overflows(max_off, 1, elems) || mul_overflows(elems, sizeof(T), bytes)) {
-                return std::numeric_limits<std::size_t>::max();
-            }
-            return bytes;
+            const auto st = view_byte_span_nd_checked(shape, strides, sizeof(T), bytes);
+            return (st == ViewSpanStatus::ok) ? bytes : std::numeric_limits<std::size_t>::max();
         }
 
         template<typename T>
@@ -650,13 +639,18 @@ namespace keisan {
             return;
         }
 
-        // Direct fallback: verify no aliasing between C and A/B.
+        // Direct fallback: verify no aliasing between C and A/B via unified byte-span checks.
 #if !defined(KEISAN_NO_CHECKS)
-        const std::size_t a_bytes = detail::dyn_tensor_alias_bytes<T>(A.shape(), A.strides());
-        const std::size_t b_bytes = detail::dyn_tensor_alias_bytes<T>(B.shape(), B.strides());
-        const std::size_t c_bytes = detail::dyn_tensor_alias_bytes<T>(C.shape(), C.strides());
-        if (detail::gemm_ranges_overlap(C.data(), c_bytes, A.data(), a_bytes) ||
-            detail::gemm_ranges_overlap(C.data(), c_bytes, B.data(), b_bytes)) {
+        std::size_t a_bytes = 0, b_bytes = 0, c_bytes = 0;
+        const auto a_st = detail::view_byte_span_nd_checked(A.shape(), A.strides(), sizeof(T), a_bytes);
+        const auto b_st = detail::view_byte_span_nd_checked(B.shape(), B.strides(), sizeof(T), b_bytes);
+        const auto c_st = detail::view_byte_span_nd_checked(C.shape(), C.strides(), sizeof(T), c_bytes);
+        const bool overlaps =
+            detail::check_view_disjoint(reinterpret_cast<std::uintptr_t>(C.data()), c_bytes, c_st,
+                                        reinterpret_cast<std::uintptr_t>(A.data()), a_bytes, a_st) != detail::AliasPreconditionStatus::ok ||
+            detail::check_view_disjoint(reinterpret_cast<std::uintptr_t>(C.data()), c_bytes, c_st,
+                                        reinterpret_cast<std::uintptr_t>(B.data()), b_bytes, b_st) != detail::AliasPreconditionStatus::ok;
+        if (overlaps) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_nd direct path requires non-overlapping C (provide scratch for aliasing)");
             return;
         }
@@ -668,6 +662,125 @@ namespace keisan {
             axes_a, axes_b, free_a, free_b,
             m, n, k, alpha, beta
         );
+    }
+
+    // Explicit noalias runtime-rank tensor contraction (skips runtime overlap check;
+    // asserts disjointness via KEISAN_ASSERT_ND_NO_ALIAS in checked debug builds).
+    template<typename T>
+    inline void contract_nd(
+        DynTensorView<const T> A,
+        DynTensorView<const T> B,
+        NoAliasProxy<DynTensorView<T>> C_proxy,
+        std::span<const std::size_t> axes_a,
+        std::span<const std::size_t> axes_b,
+        T alpha,
+        T beta,
+        std::span<T> scratch
+    ) {
+        auto C = C_proxy.target();
+        constexpr std::size_t MAX_STACK_RANK = 32;
+        const std::size_t ra = A.rank();
+        const std::size_t rb = B.rank();
+        if (ra > MAX_STACK_RANK || rb > MAX_STACK_RANK) {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_nd rank exceeds stack axis limit (32)");
+#endif
+            return;
+        }
+        std::array<std::size_t, MAX_STACK_RANK> free_a_buf{};
+        std::array<std::size_t, MAX_STACK_RANK> free_b_buf{};
+        std::size_t m = 0, n = 0, k = 0;
+        if (!detail::validate_and_plan_contract_nd(
+                A.shape(), B.shape(), C.shape(), axes_a, axes_b,
+                std::span<std::size_t>(free_a_buf.data(), ra),
+                std::span<std::size_t>(free_b_buf.data(), rb),
+                m, n, k)) {
+            return;
+        }
+        if (m == 0 || n == 0) {
+            return;
+        }
+        if (k == 0 || alpha == T{0}) {
+            detail::contract_nd_scale_only(C.data(), C.shape(), C.strides(), C.size(), beta);
+            return;
+        }
+        KEISAN_ASSERT_ND_NO_ALIAS(C.data(), C.shape(), C.strides(), sizeof(T),
+                                  A.data(), A.shape(), A.strides(), sizeof(T));
+        KEISAN_ASSERT_ND_NO_ALIAS(C.data(), C.shape(), C.strides(), sizeof(T),
+                                  B.data(), B.shape(), B.strides(), sizeof(T));
+
+        const std::size_t fa_cnt = ra - axes_a.size();
+        const std::size_t fb_cnt = rb - axes_b.size();
+        const std::span<const std::size_t> free_a(free_a_buf.data(), fa_cnt);
+        const std::span<const std::size_t> free_b(free_b_buf.data(), fb_cnt);
+
+        const std::size_t need = contract_nd_scratch_size<T>(A.shape(), B.shape(), axes_a, axes_b);
+        if (need > 0 && scratch.size() >= need) {
+            detail::contract_nd_gemm_with_scratch(
+                A.data(), A.shape(), A.strides(),
+                B.data(), B.shape(), B.strides(),
+                C.data(), C.shape(), C.strides(),
+                axes_a, axes_b, free_a, free_b,
+                m, n, k, alpha, beta, scratch
+            );
+            return;
+        }
+        detail::contract_nd_direct_zero_alloc(
+            A.data(), A.shape(), A.strides(),
+            B.data(), B.shape(), B.strides(),
+            C.data(), C.shape(), C.strides(),
+            axes_a, axes_b, free_a, free_b,
+            m, n, k, alpha, beta
+        );
+    }
+
+    template<typename T>
+    inline void contract_nd(
+        DynTensorView<const T> A,
+        DynTensorView<const T> B,
+        NoAliasProxy<DynTensorView<T>> C_proxy,
+        std::span<const std::size_t> axes_a,
+        std::span<const std::size_t> axes_b,
+        T alpha = T{1},
+        T beta = T{0}
+    ) {
+        constexpr std::size_t STACK_SCRATCH_CAP = 8192;
+        const std::size_t need = contract_nd_scratch_size<T>(A.shape(), B.shape(), axes_a, axes_b);
+        if (need <= STACK_SCRATCH_CAP) {
+            alignas(64) T stack_buf[STACK_SCRATCH_CAP];
+            contract_nd(A, B, C_proxy, axes_a, axes_b, alpha, beta, std::span<T>(stack_buf, need));
+            return;
+        }
+#if defined(KEISAN_STRICT_ZERO_MALLOC)
+        contract_nd(A, B, C_proxy, axes_a, axes_b, alpha, beta, std::span<T>{});
+#else
+        std::unique_ptr<T[]> heap_buf(new (std::nothrow) T[need]);
+        if (!heap_buf) {
+            KEISAN_THROW_BAD_ALLOC("keisan: contract_nd scratch allocation failed");
+            return;
+        }
+        contract_nd(A, B, C_proxy, axes_a, axes_b, alpha, beta, std::span<T>(heap_buf.get(), need));
+#endif
+    }
+
+    template<typename T>
+    inline void contract_nd(
+        DynTensorView<const T> A,
+        DynTensorView<const T> B,
+        NoAliasProxy<DynTensorView<T>> C_proxy,
+        std::span<const std::size_t> axes_a,
+        std::span<const std::size_t> axes_b,
+        WorkspaceArena& arena,
+        T alpha = T{1},
+        T beta = T{0}
+    ) {
+        const std::size_t need = contract_nd_scratch_size<T>(A.shape(), B.shape(), axes_a, axes_b);
+        auto scope = arena.scope();
+        std::span<T> scratch = arena.allocate<T>(need);
+        if (scratch.size() < need) {
+            return;
+        }
+        contract_nd(A, B, C_proxy, axes_a, axes_b, alpha, beta, scratch);
     }
 
     // Convenience runtime-rank tensor contraction (uses stack buffer when small,
@@ -782,6 +895,74 @@ namespace keisan {
             DynTensorView<const T>(A.data(), A.shape(), A.strides()),
             DynTensorView<const T>(B.data(), B.shape(), B.strides()),
             DynTensorView<T>(C.data(), C.shape(), C.strides()),
+            std::span<const std::size_t>(axes_a),
+            std::span<const std::size_t>(axes_b),
+            alpha, beta
+        );
+    }
+
+    template<typename T, std::size_t RA, std::size_t RB, std::size_t RC, std::size_t NC>
+        requires (RA + RB == RC + 2 * NC)
+    inline void contract_nd(
+        TensorViewND<const T, RA> A,
+        TensorViewND<const T, RB> B,
+        NoAliasProxy<TensorViewND<T, RC>> C_proxy,
+        const std::array<std::size_t, NC>& axes_a,
+        const std::array<std::size_t, NC>& axes_b,
+        T alpha,
+        T beta,
+        std::span<T> scratch
+    ) {
+        const auto C = C_proxy.target();
+        contract_nd(
+            DynTensorView<const T>(A.data(), A.shape(), A.strides()),
+            DynTensorView<const T>(B.data(), B.shape(), B.strides()),
+            noalias(DynTensorView<T>(C.data(), C.shape(), C.strides())),
+            std::span<const std::size_t>(axes_a),
+            std::span<const std::size_t>(axes_b),
+            alpha, beta, scratch
+        );
+    }
+
+    template<typename T, std::size_t RA, std::size_t RB, std::size_t RC, std::size_t NC>
+        requires (RA + RB == RC + 2 * NC)
+    inline void contract_nd(
+        TensorViewND<const T, RA> A,
+        TensorViewND<const T, RB> B,
+        NoAliasProxy<TensorViewND<T, RC>> C_proxy,
+        const std::array<std::size_t, NC>& axes_a,
+        const std::array<std::size_t, NC>& axes_b,
+        WorkspaceArena& arena,
+        T alpha = T{1},
+        T beta = T{0}
+    ) {
+        const auto C = C_proxy.target();
+        contract_nd(
+            DynTensorView<const T>(A.data(), A.shape(), A.strides()),
+            DynTensorView<const T>(B.data(), B.shape(), B.strides()),
+            noalias(DynTensorView<T>(C.data(), C.shape(), C.strides())),
+            std::span<const std::size_t>(axes_a),
+            std::span<const std::size_t>(axes_b),
+            arena, alpha, beta
+        );
+    }
+
+    template<typename T, std::size_t RA, std::size_t RB, std::size_t RC, std::size_t NC>
+        requires (RA + RB == RC + 2 * NC)
+    inline void contract_nd(
+        TensorViewND<const T, RA> A,
+        TensorViewND<const T, RB> B,
+        NoAliasProxy<TensorViewND<T, RC>> C_proxy,
+        const std::array<std::size_t, NC>& axes_a,
+        const std::array<std::size_t, NC>& axes_b,
+        T alpha = T{1},
+        T beta = T{0}
+    ) {
+        const auto C = C_proxy.target();
+        contract_nd(
+            DynTensorView<const T>(A.data(), A.shape(), A.strides()),
+            DynTensorView<const T>(B.data(), B.shape(), B.strides()),
+            noalias(DynTensorView<T>(C.data(), C.shape(), C.strides())),
             std::span<const std::size_t>(axes_a),
             std::span<const std::size_t>(axes_b),
             alpha, beta

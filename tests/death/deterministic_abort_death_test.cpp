@@ -60,6 +60,93 @@ void trigger_noalias_strided_compound_overlap_abort() {
     keisan::noalias(ss) += src;
 }
 
+void trigger_noalias_matvec_yx_overlap_abort() {
+    std::array<double, 16> A_buf{};
+    std::array<double, 4> buf{1, 2, 3, 4};
+    keisan::MatrixView<const double> A(A_buf.data(), 4, 4);
+    keisan::matvec(A, std::span<const double>(buf), keisan::noalias(buf));
+}
+
+void trigger_noalias_matvec_yA_overlap_abort() {
+    std::array<double, 16> A_buf{};
+    std::array<double, 4> x{1, 2, 3, 4};
+    keisan::MatrixView<const double> A(A_buf.data(), 4, 4);
+    keisan::matvec(A, std::span<const double>(x), keisan::noalias(std::span<double>(A_buf.data(), 4)));
+}
+
+void trigger_noalias_matvec_transposed_overlap_abort() {
+    std::array<double, 16> A_buf{};
+    std::array<double, 4> buf{1, 2, 3, 4};
+    keisan::MatrixView<const double> A(A_buf.data(), 4, 4);
+    keisan::matvec_transposed(A, std::span<const double>(buf), keisan::noalias(buf));
+}
+
+void trigger_noalias_gemm_cA_overlap_abort() {
+    std::array<double, 16> A_buf{};
+    std::array<double, 16> B_buf{};
+    keisan::MatrixView<const double> A(A_buf.data(), 4, 4);
+    keisan::MatrixView<const double> B(B_buf.data(), 4, 4);
+    keisan::MatrixView<double> C(A_buf.data(), 4, 4);
+    keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans, 1.0, A, B, 0.0, keisan::noalias(C));
+}
+
+void trigger_noalias_gemm_cB_overlap_abort() {
+    std::array<double, 16> A_buf{};
+    std::array<double, 16> B_buf{};
+    keisan::MatrixView<const double> A(A_buf.data(), 4, 4);
+    keisan::MatrixView<const double> B(B_buf.data(), 4, 4);
+    keisan::MatrixView<double> C(B_buf.data(), 4, 4);
+    keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans, 1.0, A, B, 0.0, keisan::noalias(C));
+}
+
+void trigger_noalias_contract_axis_overlap_abort() {
+    std::array<double, 4> op_buf{1, 0, 0, 1};
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    keisan::MatrixView<const double> op(op_buf.data(), 2, 2);
+    keisan::TensorView3D<const double> in_v(buf.data(), 2, 2, 2);
+    keisan::TensorView3D<double> out_v(buf.data(), 2, 2, 2);
+    keisan::contract_axis<keisan::Axis::X>(op, in_v, keisan::noalias(out_v));
+}
+
+void trigger_noalias_contract_axis_batched_cross_overlap_abort() {
+    std::array<double, 4> op_buf{1, 0, 0, 1};
+    std::array<double, 16> buf{};
+    keisan::MatrixView<const double> op(op_buf.data(), 2, 2);
+    std::array<keisan::TensorView3D<const double>, 2> in_v{
+        keisan::TensorView3D<const double>(buf.data(), 2, 2, 2),
+        keisan::TensorView3D<const double>(buf.data() + 8, 2, 2, 2)
+    };
+    std::array<keisan::TensorView3D<double>, 2> out_v{
+        keisan::TensorView3D<double>(buf.data() + 8, 2, 2, 2),
+        keisan::TensorView3D<double>(buf.data(), 2, 2, 2)
+    };
+    keisan::contract_axis_batched<keisan::Axis::X>(
+        op,
+        std::span<const keisan::TensorView3D<const double>>(in_v),
+        keisan::noalias(std::span<keisan::TensorView3D<double>>(out_v)));
+}
+
+void trigger_noalias_contract_nd_overlap_abort() {
+    std::array<double, 6> a_buf{1, 2, 3, 4, 5, 6};
+    std::array<double, 6> b_buf{7, 8, 9, 10, 11, 12};
+    keisan::TensorViewND<const double, 2> A(a_buf.data(), {2, 3});
+    keisan::TensorViewND<const double, 2> B(b_buf.data(), {3, 2});
+    keisan::TensorViewND<double, 2> C(a_buf.data(), {2, 2});
+    keisan::contract_nd(A, B, keisan::noalias(C), std::array<std::size_t, 1>{1}, std::array<std::size_t, 1>{0});
+}
+
+void trigger_noalias_contract_nd_neg_stride_overlap_abort() {
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    std::array<double, 6> b_buf{7, 8, 9, 10, 11, 12};
+    const std::array<std::size_t, 2> rev_sh{2, 3};
+    const std::array<std::ptrdiff_t, 2> rev_st{-3, -1};
+    // A_rev covers buf[0..5], C covers buf[3..6] -> true overlap
+    keisan::TensorViewND<const double, 2> A_rev(buf.data() + 5, rev_sh, rev_st);
+    keisan::TensorViewND<const double, 2> B(b_buf.data(), {3, 2});
+    keisan::TensorViewND<double, 2> C(buf.data() + 3, {2, 2});
+    keisan::contract_nd(A_rev, B, keisan::noalias(C), std::array<std::size_t, 1>{1}, std::array<std::size_t, 1>{0});
+}
+
 } // namespace
 
 TEST(DeterministicAbortDeath, AssertNoAliasAbortsOnOverlap) {
@@ -147,5 +234,95 @@ TEST(DeterministicAbortDeath, MatrixViewOutOfBoundsAbortsInDebug) {
     GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
 #else
     KEISAN_EXPECT_ABORT(trigger_matrix_view_oob_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasMatvecYXOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.matrix.matvec");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_matvec_yx_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasMatvecYAOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.matrix.matvec");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_matvec_yA_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasMatvecTransposedOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.matrix.matvec");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_matvec_transposed_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasGemmCAOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.matrix.gemm");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_gemm_cA_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasGemmCBOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.matrix.gemm");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_gemm_cB_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasContractAxisOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.tensor3d.contract");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_contract_axis_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasContractAxisBatchedCrossOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "tensor.contract_axis_batched.aliasing");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_contract_axis_batched_cross_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasContractNdOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "tensor.contract_nd.reference");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_contract_nd_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasContractNdNegStrideOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "tensor.contract_nd.reference");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_contract_nd_neg_stride_overlap_abort());
 #endif
 }

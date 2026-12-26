@@ -14,28 +14,23 @@ namespace keisan {
 
     namespace detail {
         template<typename T, std::size_t Rows, std::size_t Cols>
+        struct is_noalias_view_target<MatrixView<T, Rows, Cols>> : std::bool_constant<!std::is_const_v<T>> {};
+
+        template<typename T, std::size_t Nx, std::size_t Ny, std::size_t Nz>
+        struct is_noalias_view_target<TensorView3D<T, Nx, Ny, Nz>> : std::bool_constant<!std::is_const_v<T>> {};
+
+        template<typename T, std::size_t Nx, std::size_t Ny, std::size_t Nz, std::size_t Extent>
+        struct is_noalias_view_target<std::span<TensorView3D<T, Nx, Ny, Nz>, Extent>>
+            : std::bool_constant<!std::is_const_v<T>> {};
+
+        template<typename T, std::size_t Rows, std::size_t Cols>
         KEISAN_HOST_DEVICE inline bool matrix_view_byte_span(
             MatrixView<T, Rows, Cols> view,
             std::size_t& out_bytes
         ) noexcept {
-            if (view.empty()) {
-                out_bytes = 0;
-                return true;
-            }
-            const std::size_t rows = view.rows();
-            const std::size_t cols = view.cols();
-            const std::size_t rs = view.row_stride();
-            std::size_t row_off = 0;
-            if (rows > 1) {
-                if (rs == 0 || !checked_size_mul(rows - 1, rs, row_off)) return false;
-            }
-            if (row_off > std::numeric_limits<std::size_t>::max() - cols) return false;
-            std::size_t span_elems = 0;
-            if (!checked_size_add(row_off, cols, span_elems)) return false;
-            std::size_t bytes = 0;
-            if (!checked_size_mul(span_elems, sizeof(T), bytes)) return false;
-            out_bytes = bytes;
-            return true;
+            return view_byte_span_2d_checked(
+                       view.rows(), view.cols(), view.row_stride(), sizeof(T), out_bytes) ==
+                   ViewSpanStatus::ok;
         }
 
         template<typename MatT, std::size_t MatRows, std::size_t MatCols,
@@ -161,6 +156,95 @@ namespace keisan {
             }
             matvec_transposed_noalias<static_rows, static_cols>(A, x, y, rows, cols, matrix.row_stride());
         }
+        template<typename Dst>
+        KEISAN_HOST_DEVICE_INLINE constexpr auto as_mutable_span_view(Dst& dst) noexcept {
+            using Clean = std::remove_cvref_t<Dst>;
+            if constexpr (is_std_span_v<Clean>) {
+                return dst;
+            } else if constexpr (is_std_array_v<Clean>) {
+                return std::span<typename Clean::value_type, std::tuple_size_v<Clean>>(dst);
+            } else {
+                return std::span<typename Clean::value_type>(dst.data(), dst.size());
+            }
+        }
+
+        template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename VecInT, std::size_t InExt,
+                 typename VecOutT, std::size_t OutExt>
+        KEISAN_HOST_DEVICE inline void matvec_view_noalias_impl(
+            MatrixView<MatT, MatRows, MatCols> matrix,
+            std::span<VecInT, InExt> input_vec,
+            std::span<VecOutT, OutExt> output_vec
+        ) {
+            static_assert(MatRows == std::dynamic_extent || OutExt == std::dynamic_extent || MatRows == OutExt,
+                          "keisan: matvec static output_vec extent mismatch with MatrixView rows");
+            static_assert(MatCols == std::dynamic_extent || InExt == std::dynamic_extent || MatCols == InExt,
+                          "keisan: matvec static input_vec extent mismatch with MatrixView cols");
+            KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.cols(), "keisan: matvec input_vec size mismatch with matrix.cols()");
+            KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.rows(), "keisan: matvec output_vec size mismatch with matrix.rows()");
+            if (matrix.empty()) return;
+
+            constexpr std::size_t eff_rows = (MatRows != std::dynamic_extent) ? MatRows : OutExt;
+            constexpr std::size_t eff_cols = (MatCols != std::dynamic_extent) ? MatCols : InExt;
+            constexpr std::size_t static_rows = (eff_rows != std::dynamic_extent) ? eff_rows : 0;
+            constexpr std::size_t static_cols = (eff_cols != std::dynamic_extent) ? eff_cols : 0;
+
+            const std::size_t rows = (eff_rows != std::dynamic_extent) ? eff_rows : matrix.rows();
+            const std::size_t cols = (eff_cols != std::dynamic_extent) ? eff_cols : matrix.cols();
+            const MatT* A = matrix.data();
+            const VecInT* x = input_vec.data();
+            VecOutT* y = output_vec.data();
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            std::size_t mat_bytes = 0, x_bytes = 0, y_bytes = 0;
+            const bool ok = matrix_view_byte_span(matrix, mat_bytes) &&
+                            checked_size_mul(cols, sizeof(VecInT), x_bytes) &&
+                            checked_size_mul(rows, sizeof(VecOutT), y_bytes);
+            assert(ok && "keisan: MatrixView::matvec noalias byte span overflow");
+            KEISAN_ASSERT_NO_ALIAS(y, y_bytes, A, mat_bytes);
+            KEISAN_ASSERT_NO_ALIAS(y, y_bytes, x, x_bytes);
+#endif
+            matvec_noalias<static_rows, static_cols>(A, x, y, rows, cols, matrix.row_stride());
+        }
+
+        template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename VecInT, std::size_t InExt,
+                 typename VecOutT, std::size_t OutExt>
+        KEISAN_HOST_DEVICE inline void matvec_transposed_view_noalias_impl(
+            MatrixView<MatT, MatRows, MatCols> matrix,
+            std::span<VecInT, InExt> input_vec,
+            std::span<VecOutT, OutExt> output_vec
+        ) {
+            static_assert(MatRows == std::dynamic_extent || InExt == std::dynamic_extent || MatRows == InExt,
+                          "keisan: matvec_transposed static input_vec extent mismatch with MatrixView rows");
+            static_assert(MatCols == std::dynamic_extent || OutExt == std::dynamic_extent || MatCols == OutExt,
+                          "keisan: matvec_transposed static output_vec extent mismatch with MatrixView cols");
+            KEISAN_CHECK_SIZE_EQ(input_vec.size(), matrix.rows(), "keisan: matvec_transposed input_vec size mismatch with matrix.rows()");
+            KEISAN_CHECK_SIZE_EQ(output_vec.size(), matrix.cols(), "keisan: matvec_transposed output_vec size mismatch with matrix.cols()");
+            if (matrix.empty()) return;
+
+            constexpr std::size_t eff_rows = (MatRows != std::dynamic_extent) ? MatRows : InExt;
+            constexpr std::size_t eff_cols = (MatCols != std::dynamic_extent) ? MatCols : OutExt;
+            constexpr std::size_t static_rows = (eff_rows != std::dynamic_extent) ? eff_rows : 0;
+            constexpr std::size_t static_cols = (eff_cols != std::dynamic_extent) ? eff_cols : 0;
+
+            const std::size_t rows = (eff_rows != std::dynamic_extent) ? eff_rows : matrix.rows();
+            const std::size_t cols = (eff_cols != std::dynamic_extent) ? eff_cols : matrix.cols();
+            const MatT* A = matrix.data();
+            const VecInT* x = input_vec.data();
+            VecOutT* y = output_vec.data();
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            std::size_t mat_bytes = 0, x_bytes = 0, y_bytes = 0;
+            const bool ok = matrix_view_byte_span(matrix, mat_bytes) &&
+                            checked_size_mul(rows, sizeof(VecInT), x_bytes) &&
+                            checked_size_mul(cols, sizeof(VecOutT), y_bytes);
+            assert(ok && "keisan: MatrixView::matvec_transposed noalias byte span overflow");
+            KEISAN_ASSERT_NO_ALIAS(y, y_bytes, A, mat_bytes);
+            KEISAN_ASSERT_NO_ALIAS(y, y_bytes, x, x_bytes);
+#endif
+            matvec_transposed_noalias<static_rows, static_cols>(A, x, y, rows, cols, matrix.row_stride());
+        }
     } // namespace detail
 
     template<typename MatT, std::size_t MatRows, std::size_t MatCols,
@@ -191,6 +275,19 @@ namespace keisan {
 
     template<typename MatT, std::size_t MatRows, std::size_t MatCols,
              typename VecInT, std::size_t InExt,
+             typename OutDst>
+        requires (detail::is_contiguous_vector_v<OutDst> && !std::is_const_v<typename std::remove_cvref_t<OutDst>::value_type>)
+    KEISAN_HOST_DEVICE inline void matvec(
+        MatrixView<MatT, MatRows, MatCols> matrix,
+        std::span<VecInT, InExt> input_vec,
+        NoAliasProxy<OutDst> output_vec
+    ) {
+        decltype(auto) target = output_vec.target();
+        detail::matvec_view_noalias_impl(matrix, input_vec, detail::as_mutable_span_view(target));
+    }
+
+    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename VecInT, std::size_t InExt,
              typename VecOutT, std::size_t OutExt>
         requires (!std::is_const_v<VecOutT>)
     KEISAN_HOST_DEVICE inline void matvec_transposed(
@@ -215,6 +312,19 @@ namespace keisan {
         detail::matvec_transposed_view_impl(matrix, input_vec, output_vec, arena);
     }
 
+    template<typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename VecInT, std::size_t InExt,
+             typename OutDst>
+        requires (detail::is_contiguous_vector_v<OutDst> && !std::is_const_v<typename std::remove_cvref_t<OutDst>::value_type>)
+    KEISAN_HOST_DEVICE inline void matvec_transposed(
+        MatrixView<MatT, MatRows, MatCols> matrix,
+        std::span<VecInT, InExt> input_vec,
+        NoAliasProxy<OutDst> output_vec
+    ) {
+        decltype(auto) target = output_vec.target();
+        detail::matvec_transposed_view_noalias_impl(matrix, input_vec, detail::as_mutable_span_view(target));
+    }
+
     // ============================================================================
     // TensorView3D overloads for contract_axis / contract_axis_batched
     // ============================================================================
@@ -226,31 +336,10 @@ namespace keisan {
             TensorView3D<T, Nx, Ny, Nz> view,
             std::size_t& out_bytes
         ) noexcept {
-            if (view.empty()) {
-                out_bytes = 0;
-                return true;
-            }
-            const std::size_t nx = view.nx();
-            const std::size_t ny = view.ny();
-            const std::size_t nz = view.nz();
-            const std::size_t sy = view.stride_y();
-            const std::size_t sz = view.stride_z();
-            std::size_t y_off = 0;
-            std::size_t z_off = 0;
-            if (ny > 1) {
-                if (sy == 0 || !checked_size_mul(ny - 1, sy, y_off)) return false;
-            }
-            if (nz > 1) {
-                if (sz == 0 || !checked_size_mul(nz - 1, sz, z_off)) return false;
-            }
-            std::size_t yz_off = 0;
-            if (!checked_size_add(y_off, z_off, yz_off)) return false;
-            std::size_t span_elems = 0;
-            if (!checked_size_add(yz_off, nx, span_elems)) return false;
-            std::size_t bytes = 0;
-            if (!checked_size_mul(span_elems, sizeof(T), bytes)) return false;
-            out_bytes = bytes;
-            return true;
+            return view_byte_span_3d_checked(
+                       view.nx(), view.ny(), view.nz(),
+                       view.stride_y(), view.stride_z(), sizeof(T), out_bytes) ==
+                   ViewSpanStatus::ok;
         }
 
         template<typename OutT, std::size_t Nx, std::size_t Ny, std::size_t Nz>
@@ -638,6 +727,72 @@ namespace keisan {
                 contract_axis_view_impl<AxisDir, OutDim, InDim>(op_matrix, in_tensors[b], out_tensors[b], scratch_or_arena);
             }
         }
+        template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+                 typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
+                 typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz>
+        KEISAN_HOST_DEVICE inline void contract_axis_view_noalias_checked(
+            MatrixView<MatT, MatRows, MatCols> op_matrix,
+            TensorView3D<InT, InNx, InNy, InNz> in_tensor,
+            TensorView3D<OutT, OutNx, OutNy, OutNz> out_tensor
+        ) {
+            constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+            static_assert(axis_idx <= 2, "keisan: contract_axis AxisDir must be 0 (X), 1 (Y), or 2 (Z)");
+            validate_contract_axis_dims<AxisDir, OutDim, InDim>(op_matrix, in_tensor, out_tensor);
+            if (in_tensor.empty() || out_tensor.empty() || op_matrix.empty()) return;
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            std::size_t op_bytes = 0, in_bytes = 0, out_bytes = 0;
+            const bool ok = matrix_view_byte_span(op_matrix, op_bytes) &&
+                            tensor_view_3d_byte_span(in_tensor, in_bytes) &&
+                            tensor_view_3d_byte_span(out_tensor, out_bytes);
+            assert(ok && "keisan: TensorView3D::contract_axis noalias byte span overflow");
+            KEISAN_ASSERT_NO_ALIAS(out_tensor.data(), out_bytes, in_tensor.data(), in_bytes);
+            KEISAN_ASSERT_NO_ALIAS(out_tensor.data(), out_bytes, op_matrix.data(), op_bytes);
+#endif
+            contract_axis_view_noalias<AxisDir, OutDim, InDim>(op_matrix, in_tensor, out_tensor);
+        }
+
+        template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+                 typename MatT, std::size_t MatRows, std::size_t MatCols,
+                 typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
+                 typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz>
+        KEISAN_HOST_DEVICE inline void contract_axis_batched_view_noalias_impl(
+            MatrixView<MatT, MatRows, MatCols> op_matrix,
+            std::span<const TensorView3D<InT, InNx, InNy, InNz>> in_tensors,
+            std::span<TensorView3D<OutT, OutNx, OutNy, OutNz>> out_tensors
+        ) {
+            KEISAN_CHECK_SIZE_EQ(in_tensors.size(), out_tensors.size(), "keisan: contract_axis_batched view count mismatch");
+            const std::size_t batch_size = in_tensors.size();
+            for (std::size_t b = 0; b < batch_size; ++b) {
+                validate_contract_axis_dims<AxisDir, OutDim, InDim>(op_matrix, in_tensors[b], out_tensors[b]);
+            }
+            if (batch_size == 0 || op_matrix.empty()) return;
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            std::size_t op_bytes = 0;
+            const bool op_ok = matrix_view_byte_span(op_matrix, op_bytes);
+            assert(op_ok && "keisan: contract_axis_batched noalias op_matrix byte span overflow");
+            for (std::size_t b = 0; b < batch_size; ++b) {
+                if (out_tensors[b].empty()) continue;
+                std::size_t out_bytes = 0;
+                const bool out_ok = tensor_view_3d_byte_span(out_tensors[b], out_bytes);
+                assert(out_ok && "keisan: contract_axis_batched noalias output byte span overflow");
+                KEISAN_ASSERT_NO_ALIAS(out_tensors[b].data(), out_bytes, op_matrix.data(), op_bytes);
+                for (std::size_t b2 = 0; b2 < batch_size; ++b2) {
+                    if (in_tensors[b2].empty()) continue;
+                    std::size_t in_bytes = 0;
+                    const bool in_ok = tensor_view_3d_byte_span(in_tensors[b2], in_bytes);
+                    assert(in_ok && "keisan: contract_axis_batched noalias input byte span overflow");
+                    KEISAN_ASSERT_NO_ALIAS(out_tensors[b].data(), out_bytes, in_tensors[b2].data(), in_bytes);
+                }
+            }
+#endif
+            for (std::size_t b = 0; b < batch_size; ++b) {
+                if (in_tensors[b].empty() || out_tensors[b].empty()) continue;
+                contract_axis_view_noalias<AxisDir, OutDim, InDim>(op_matrix, in_tensors[b], out_tensors[b]);
+            }
+        }
     } // namespace detail
 
     template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
@@ -673,6 +828,20 @@ namespace keisan {
              typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
              typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz>
         requires (!std::is_const_v<OutT>)
+    KEISAN_HOST_DEVICE inline void contract_axis(
+        MatrixView<MatT, MatRows, MatCols> op_matrix,
+        TensorView3D<InT, InNx, InNy, InNz> in_tensor,
+        NoAliasProxy<TensorView3D<OutT, OutNx, OutNy, OutNz>> out_tensor
+    ) {
+        detail::contract_axis_view_noalias_checked<AxisDir, OutDim, InDim>(
+            op_matrix, in_tensor, out_tensor.target());
+    }
+
+    template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+             typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
+             typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz>
+        requires (!std::is_const_v<OutT>)
     KEISAN_HOST_DEVICE inline void contract_axis_batched(
         MatrixView<MatT, MatRows, MatCols> op_matrix,
         std::span<const TensorView3D<InT, InNx, InNy, InNz>> in_tensors,
@@ -694,6 +863,21 @@ namespace keisan {
         WorkspaceArena& arena
     ) {
         detail::contract_axis_batched_view_impl<AxisDir, OutDim, InDim>(op_matrix, in_tensors, out_tensors, arena);
+    }
+
+    template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+             typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename InT, std::size_t InNx, std::size_t InNy, std::size_t InNz,
+             typename OutT, std::size_t OutNx, std::size_t OutNy, std::size_t OutNz,
+             std::size_t OutExt>
+        requires (!std::is_const_v<OutT>)
+    KEISAN_HOST_DEVICE inline void contract_axis_batched(
+        MatrixView<MatT, MatRows, MatCols> op_matrix,
+        std::span<const TensorView3D<InT, InNx, InNy, InNz>> in_tensors,
+        NoAliasProxy<std::span<TensorView3D<OutT, OutNx, OutNy, OutNz>, OutExt>> out_tensors
+    ) {
+        detail::contract_axis_batched_view_noalias_impl<AxisDir, OutDim, InDim>(
+            op_matrix, in_tensors, out_tensors.target());
     }
 
     template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
@@ -755,9 +939,126 @@ namespace keisan {
         );
     }
 
+    template<auto AxisDir, std::size_t OutDim = 0, std::size_t InDim = 0,
+             typename MatT, std::size_t MatRows, std::size_t MatCols,
+             typename InT, std::size_t InExt,
+             typename OutDst>
+        requires (detail::is_contiguous_vector_v<OutDst> &&
+                  !std::is_const_v<typename std::remove_cvref_t<OutDst>::value_type> &&
+                  std::is_same_v<std::remove_const_t<InT>, typename std::remove_cvref_t<OutDst>::value_type>)
+    KEISAN_HOST_DEVICE inline void contract_axis_batched(
+        MatrixView<MatT, MatRows, MatCols> op_matrix,
+        std::span<InT, InExt> in_buffer,
+        NoAliasProxy<OutDst> out_proxy,
+        std::size_t nx,
+        std::size_t ny,
+        std::size_t nz,
+        std::size_t batch_size
+    ) {
+        using OutT = typename std::remove_cvref_t<OutDst>::value_type;
+        decltype(auto) target = out_proxy.target();
+        auto out_buffer = detail::as_mutable_span_view(target);
+        if (batch_size == 0 || op_matrix.empty() || nx == 0 || ny == 0 || nz == 0) return;
+#if !defined(KEISAN_NO_CHECKS)
+        if (!op_matrix.is_contiguous()) {
+            KEISAN_THROW_OR_ABORT(std::logic_error, "keisan: contract_axis_batched flat-buffer overload requires contiguous op_matrix");
+        }
+#endif
+        constexpr std::size_t axis_idx = static_cast<std::size_t>(AxisDir);
+        constexpr std::size_t eff_out_dim = (OutDim > 0) ? OutDim : ((MatRows != std::dynamic_extent) ? MatRows : 0);
+        constexpr std::size_t eff_in_dim = (InDim > 0) ? InDim : ((MatCols != std::dynamic_extent) ? MatCols : 0);
+        [[maybe_unused]] const std::size_t in_axis_dim = (axis_idx == 0) ? nx : (axis_idx == 1 ? ny : nz);
+        KEISAN_CHECK_SIZE_EQ(in_axis_dim, op_matrix.cols(), "keisan: contract_axis_batched flat-buffer input axis mismatch with op_matrix.cols()");
+        const std::size_t out_dim = op_matrix.rows();
+        const std::size_t out_nx = (axis_idx == 0) ? out_dim : nx;
+        const std::size_t out_ny = (axis_idx == 1) ? out_dim : ny;
+        const std::size_t out_nz = (axis_idx == 2) ? out_dim : nz;
+        std::size_t in_elem = 0;
+        std::size_t out_elem = 0;
+        if (!detail::checked_tensor_elements(nx, ny, nz, in_elem) ||
+            !detail::checked_tensor_elements(out_nx, out_ny, out_nz, out_elem)) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched flat-buffer dimensions overflow");
+            return;
+        }
+        if (batch_size > std::numeric_limits<std::size_t>::max() / in_elem ||
+            batch_size > std::numeric_limits<std::size_t>::max() / out_elem) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: contract_axis_batched flat-buffer batch size overflow");
+            return;
+        }
+        const std::size_t total_in = batch_size * in_elem;
+        const std::size_t total_out = batch_size * out_elem;
+        if (in_buffer.size() < total_in || out_buffer.size() < total_out) [[unlikely]] {
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: contract_axis_batched flat-buffer span size too small");
+            return;
+        }
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+        std::size_t op_bytes = 0, in_bytes = 0, out_bytes = 0;
+        const bool ok = detail::matrix_view_byte_span(op_matrix, op_bytes) &&
+                        detail::checked_size_mul(total_in, sizeof(InT), in_bytes) &&
+                        detail::checked_size_mul(total_out, sizeof(OutT), out_bytes);
+        assert(ok && "keisan: contract_axis_batched noalias byte span overflow");
+        KEISAN_ASSERT_NO_ALIAS(out_buffer.data(), out_bytes, op_matrix.data(), op_bytes);
+        KEISAN_ASSERT_NO_ALIAS(out_buffer.data(), out_bytes, in_buffer.data(), in_bytes);
+#endif
+        const MatT* op_ptr = op_matrix.data();
+        const InT* in_ptr = in_buffer.data();
+        OutT* out_ptr = out_buffer.data();
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+        #pragma omp parallel for schedule(static) if(batch_size >= 64 && total_out >= 4096)
+        for (std::ptrdiff_t b_s = 0; b_s < static_cast<std::ptrdiff_t>(batch_size); ++b_s) {
+            const std::size_t b = static_cast<std::size_t>(b_s);
+            detail::contract_axis_rect_noalias<AxisDir, eff_out_dim, eff_in_dim>(
+                op_ptr, in_ptr + b * in_elem, out_ptr + b * out_elem, out_dim, nx, ny, nz);
+        }
+#else
+        for (std::size_t b = 0; b < batch_size; ++b) {
+            detail::contract_axis_rect_noalias<AxisDir, eff_out_dim, eff_in_dim>(
+                op_ptr, in_ptr + b * in_elem, out_ptr + b * out_elem, out_dim, nx, ny, nz);
+        }
+#endif
+    }
+
     // ============================================================================
     // MatrixView overloads for Level-3 BLAS GEMM
     // ============================================================================
+
+    namespace detail {
+        template<typename T,
+                 std::size_t RA, std::size_t CA,
+                 std::size_t RB, std::size_t CB,
+                 std::size_t RC, std::size_t CC>
+        inline bool validate_gemm_view_dims(
+            Transpose op_a,
+            Transpose op_b,
+            MatrixView<const T, RA, CA> A,
+            MatrixView<const T, RB, CB> B,
+            MatrixView<T, RC, CC> C,
+            std::size_t& out_m,
+            std::size_t& out_n,
+            std::size_t& out_k
+        ) {
+            const std::size_t m = (op_a == Transpose::NoTrans) ? A.rows() : A.cols();
+            const std::size_t k_a = (op_a == Transpose::NoTrans) ? A.cols() : A.rows();
+            const std::size_t n = (op_b == Transpose::NoTrans) ? B.cols() : B.rows();
+#if !defined(KEISAN_NO_CHECKS)
+            const std::size_t k_b = (op_b == Transpose::NoTrans) ? B.rows() : B.cols();
+            if (k_a != k_b) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm inner dimension mismatch");
+                return false;
+            }
+            if (C.rows() != m || C.cols() != n) {
+                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm output MatrixView shape mismatch");
+                return false;
+            }
+#else
+            (void)C;
+#endif
+            out_m = m;
+            out_n = n;
+            out_k = k_a;
+            return true;
+        }
+    } // namespace detail
 
     template<typename T,
              std::size_t RA, std::size_t CA,
@@ -774,20 +1075,8 @@ namespace keisan {
         std::span<T> scratch,
         const GemmBlockParams& params = default_gemm_block_params<T>()
     ) {
-        const std::size_t m = (op_a == Transpose::NoTrans) ? A.rows() : A.cols();
-        const std::size_t k_a = (op_a == Transpose::NoTrans) ? A.cols() : A.rows();
-        const std::size_t n = (op_b == Transpose::NoTrans) ? B.cols() : B.rows();
-#if !defined(KEISAN_NO_CHECKS)
-        const std::size_t k_b = (op_b == Transpose::NoTrans) ? B.rows() : B.cols();
-        if (k_a != k_b) {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm inner dimension mismatch");
-            return;
-        }
-        if (C.rows() != m || C.cols() != n) {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm output MatrixView shape mismatch");
-            return;
-        }
-#endif
+        std::size_t m = 0, n = 0, k_a = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k_a)) return;
         gemm(op_a, op_b, m, n, k_a, alpha,
              A.data(), A.row_stride(),
              B.data(), B.row_stride(),
@@ -810,20 +1099,8 @@ namespace keisan {
         WorkspaceArena& arena,
         const GemmBlockParams& params = default_gemm_block_params<T>()
     ) {
-        const std::size_t m = (op_a == Transpose::NoTrans) ? A.rows() : A.cols();
-        const std::size_t k_a = (op_a == Transpose::NoTrans) ? A.cols() : A.rows();
-        const std::size_t n = (op_b == Transpose::NoTrans) ? B.cols() : B.rows();
-#if !defined(KEISAN_NO_CHECKS)
-        const std::size_t k_b = (op_b == Transpose::NoTrans) ? B.rows() : B.cols();
-        if (k_a != k_b) {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm inner dimension mismatch");
-            return;
-        }
-        if (C.rows() != m || C.cols() != n) {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm output MatrixView shape mismatch");
-            return;
-        }
-#endif
+        std::size_t m = 0, n = 0, k_a = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k_a)) return;
         gemm(op_a, op_b, m, n, k_a, alpha,
              A.data(), A.row_stride(),
              B.data(), B.row_stride(),
@@ -845,25 +1122,161 @@ namespace keisan {
         MatrixView<T, RC, CC> C,
         const GemmBlockParams& params = default_gemm_block_params<T>()
     ) {
-        const std::size_t m = (op_a == Transpose::NoTrans) ? A.rows() : A.cols();
-        const std::size_t k_a = (op_a == Transpose::NoTrans) ? A.cols() : A.rows();
-        const std::size_t n = (op_b == Transpose::NoTrans) ? B.cols() : B.rows();
-#if !defined(KEISAN_NO_CHECKS)
-        const std::size_t k_b = (op_b == Transpose::NoTrans) ? B.rows() : B.cols();
-        if (k_a != k_b) {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm inner dimension mismatch");
-            return;
-        }
-        if (C.rows() != m || C.cols() != n) {
-            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm output MatrixView shape mismatch");
-            return;
-        }
-#endif
+        std::size_t m = 0, n = 0, k_a = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k_a)) return;
         gemm(op_a, op_b, m, n, k_a, alpha,
              A.data(), A.row_stride(),
              B.data(), B.row_stride(),
              beta, C.data(), C.row_stride(),
              params);
+    }
+
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        NoAliasProxy<MatrixView<T, RC, CC>> C_proxy,
+        std::span<T> scratch,
+        const GemmBlockParams& params = default_gemm_block_params<T>()
+    ) {
+        auto C = C_proxy.target();
+        std::size_t m = 0, n = 0, k = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k)) return;
+        detail::gemm_validate(op_a, op_b, m, n, k,
+                              A.data(), A.row_stride(), B.data(), B.row_stride(), C.data(), C.row_stride());
+        if (m == 0 || n == 0) return;
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C.data(), C.row_stride());
+            return;
+        }
+        const std::size_t mr = params.mr == 0 ? 1 : params.mr;
+        const std::size_t nr = params.nr == 0 ? 1 : params.nr;
+        const std::size_t mc = std::min(m, params.mc == 0 ? m : params.mc);
+        const std::size_t kc = std::min(k, params.kc == 0 ? k : params.kc);
+        const std::size_t nc = std::min(n, params.nc == 0 ? n : params.nc);
+        const std::size_t pack_a_sz = detail::round_up_mult(mc, mr) * kc;
+        const std::size_t pack_b_sz = kc * detail::round_up_mult(nc, nr);
+        const std::size_t need = pack_a_sz + pack_b_sz;
+#if !defined(KEISAN_NO_CHECKS)
+        if (scratch.size() < need) {
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm scratch span too small");
+            return;
+        }
+#else
+        (void)need;
+#endif
+        GemmBlockParams eff = params;
+        eff.mr = mr;
+        eff.nr = nr;
+        eff.mc = mc;
+        eff.kc = kc;
+        eff.nc = nc;
+        detail::gemm_noalias_with_panels(
+            op_a, op_b, m, n, k, alpha,
+            A.data(), A.row_stride(),
+            B.data(), B.row_stride(),
+            beta, C.data(), C.row_stride(),
+            scratch.data(), scratch.data() + pack_a_sz, eff
+        );
+    }
+
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        NoAliasProxy<MatrixView<T, RC, CC>> C_proxy,
+        WorkspaceArena& arena,
+        const GemmBlockParams& params = default_gemm_block_params<T>()
+    ) {
+        auto C = C_proxy.target();
+        std::size_t m = 0, n = 0, k = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k)) return;
+        detail::gemm_validate(op_a, op_b, m, n, k,
+                              A.data(), A.row_stride(), B.data(), B.row_stride(), C.data(), C.row_stride());
+        if (m == 0 || n == 0) return;
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C.data(), C.row_stride());
+            return;
+        }
+        const std::size_t need = gemm_scratch_size<T>(m, n, k, params);
+        auto scope = arena.scope();
+        std::span<T> scratch = arena.allocate<T>(need);
+        if (scratch.size() < need) return;
+        gemm(op_a, op_b, alpha, A, B, beta, C_proxy, scratch, params);
+    }
+
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        NoAliasProxy<MatrixView<T, RC, CC>> C_proxy,
+        const GemmBlockParams& params = default_gemm_block_params<T>()
+    ) {
+        auto C = C_proxy.target();
+        std::size_t m = 0, n = 0, k = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k)) return;
+        detail::gemm_validate(op_a, op_b, m, n, k,
+                              A.data(), A.row_stride(), B.data(), B.row_stride(), C.data(), C.row_stride());
+        if (m == 0 || n == 0) return;
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C.data(), C.row_stride());
+            return;
+        }
+        constexpr std::size_t STACK_PANEL_CAP = 8192;
+        const std::size_t need = gemm_scratch_size<T>(m, n, k, params);
+        if (need <= STACK_PANEL_CAP) {
+            alignas(64) T stack_buf[STACK_PANEL_CAP];
+            gemm(op_a, op_b, alpha, A, B, beta, C_proxy, std::span<T>(stack_buf, need), params);
+            return;
+        }
+#if defined(KEISAN_STRICT_ZERO_MALLOC)
+        const std::size_t mr = params.mr == 0 ? 1 : params.mr;
+        const std::size_t nr = params.nr == 0 ? 1 : params.nr;
+        const std::size_t fit_kc = std::min<std::size_t>(k, 64);
+        const std::size_t fit_mc = detail::round_down_mult(std::min<std::size_t>(m, 32), mr);
+        const std::size_t fit_nc = detail::round_down_mult(std::min<std::size_t>(n, 32), nr);
+        GemmBlockParams small{
+            mr, nr,
+            fit_mc == 0 ? mr : fit_mc,
+            fit_kc == 0 ? 1 : fit_kc,
+            fit_nc == 0 ? nr : fit_nc
+        };
+        const std::size_t small_need = gemm_scratch_size<T>(m, n, k, small);
+        if (small_need <= STACK_PANEL_CAP) {
+            alignas(64) T stack_buf[STACK_PANEL_CAP];
+            gemm(op_a, op_b, alpha, A, B, beta, C_proxy, std::span<T>(stack_buf, small_need), small);
+            return;
+        }
+        KEISAN_THROW_BAD_ALLOC("keisan: gemm panel buffer exceeds stack limit under KEISAN_STRICT_ZERO_MALLOC");
+#else
+        std::unique_ptr<T[]> heap_buf(new (std::nothrow) T[need]);
+        if (!heap_buf) {
+            KEISAN_THROW_BAD_ALLOC("keisan: gemm panel buffer allocation failed");
+            return;
+        }
+        gemm(op_a, op_b, alpha, A, B, beta, C_proxy, std::span<T>(heap_buf.get(), need), params);
+#endif
     }
 
 } // namespace keisan

@@ -717,3 +717,46 @@ TEST(EigenKtensorTest, ContractAxisBatchedAllAxes) {
     // OpenMP threshold batch (>= 64 && total_out >= 4096)
     test_contract_axis_batched_impl<double, keisan::Axis::X>(5, 5, 4, 4, 70, 9007);
 }
+
+TEST(EigenKtensorTest, ContractNdCheckedAndNoAliasMatchEigen) {
+    KEISAN_CONTRACT("tensor.contract_nd.reference", "core.expression.aliasing");
+    Rng rng(9101);
+    constexpr std::size_t m = 5, k = 7, n = 4;
+    const auto A_e = make_row_major_matrix<double>(rng, m, k, -1.5, 1.5);
+    const auto B_e = make_row_major_matrix<double>(rng, k, n, -1.5, 1.5);
+    const auto C_init = make_row_major_matrix<double>(rng, m, n, -0.5, 0.5);
+    const double alpha = 1.25;
+    const double beta = -0.75;
+    const RowMajorMatrix<double> C_exp = alpha * (A_e * B_e) + beta * C_init;
+
+    std::vector<double> A_buf(A_e.data(), A_e.data() + m * k);
+    std::vector<double> B_buf(B_e.data(), B_e.data() + k * n);
+    std::vector<double> C_checked(C_init.data(), C_init.data() + m * n);
+    std::vector<double> C_noalias(C_init.data(), C_init.data() + m * n);
+
+    const std::array<std::size_t, 1> axes_a{1};
+    const std::array<std::size_t, 1> axes_b{0};
+
+    keisan::TensorViewND<const double, 2> A_v(A_buf.data(), {m, k});
+    keisan::TensorViewND<const double, 2> B_v(B_buf.data(), {k, n});
+    keisan::TensorViewND<double, 2> C_chk_v(C_checked.data(), {m, n});
+    keisan::TensorViewND<double, 2> C_na_v(C_noalias.data(), {m, n});
+
+    keisan::contract_nd(A_v, B_v, C_chk_v, axes_a, axes_b, alpha, beta);
+    keisan::contract_nd(A_v, B_v, keisan::noalias(C_na_v), axes_a, axes_b, alpha, beta);
+
+    std::vector<double> C_exp_vec(C_exp.data(), C_exp.data() + m * n);
+    expect_vectors_near(C_checked, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd checked");
+    expect_vectors_near(C_noalias, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd noalias");
+
+    // Reversed (negative-stride) A with noalias direct path
+    std::vector<double> A_rev_buf(A_buf.rbegin(), A_buf.rend());
+    keisan::TensorViewND<const double, 2> A_rev_v(
+        A_rev_buf.data() + (m * k - 1),
+        {m, k},
+        {-static_cast<std::ptrdiff_t>(k), -1});
+    std::vector<double> C_rev(C_init.data(), C_init.data() + m * n);
+    keisan::TensorViewND<double, 2> C_rev_v(C_rev.data(), {m, n});
+    keisan::contract_nd(A_rev_v, B_v, keisan::noalias(C_rev_v), axes_a, axes_b, alpha, beta, std::span<double>{});
+    expect_vectors_near(C_rev, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd neg-stride noalias");
+}

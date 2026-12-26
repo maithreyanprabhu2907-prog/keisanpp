@@ -6,6 +6,7 @@
 // using L1/L2/L3 panel packing and register-tiled MR x NR micro-kernels.
 
 #include "micro_kernel.hpp"
+#include "../kcore.hpp"
 #include "../kmem.hpp"
 
 #include <algorithm>
@@ -160,20 +161,49 @@ namespace keisan {
         [[nodiscard]] inline std::size_t gemm_matrix_span_bytes(
             std::size_t rows, std::size_t cols, std::size_t ld
         ) noexcept {
-            if (rows == 0 || cols == 0) {
-                return 0;
-            }
-            std::size_t span_elems = 0;
-            std::size_t tail = 0;
-            if (mul_overflows(rows - 1, ld, tail) ||
-                add_overflows(tail, cols, span_elems)) {
-                return std::numeric_limits<std::size_t>::max();
-            }
             std::size_t bytes = 0;
-            if (mul_overflows(span_elems, sizeof(T), bytes)) {
-                return std::numeric_limits<std::size_t>::max();
-            }
-            return bytes;
+            const auto st = view_byte_span_2d_checked(rows, cols, ld, sizeof(T), bytes);
+            return (st == ViewSpanStatus::ok) ? bytes : std::numeric_limits<std::size_t>::max();
+        }
+
+        template<typename T>
+        inline void gemm_noalias_with_panels(
+            Transpose op_a,
+            Transpose op_b,
+            std::size_t m,
+            std::size_t n,
+            std::size_t k,
+            T alpha,
+            const T* A,
+            std::size_t lda,
+            const T* B,
+            std::size_t ldb,
+            T beta,
+            T* C,
+            std::size_t ldc,
+            T* pack_a_buf,
+            T* pack_b_buf,
+            const GemmBlockParams& params
+        ) noexcept {
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            const std::size_t a_rows = (op_a == Transpose::NoTrans) ? m : k;
+            const std::size_t a_cols = (op_a == Transpose::NoTrans) ? k : m;
+            const std::size_t b_rows = (op_b == Transpose::NoTrans) ? k : n;
+            const std::size_t b_cols = (op_b == Transpose::NoTrans) ? n : k;
+            std::size_t a_bytes = 0;
+            std::size_t b_bytes = 0;
+            std::size_t c_bytes = 0;
+            const bool a_ok = view_byte_span_2d_checked(a_rows, a_cols, lda, sizeof(T), a_bytes) == ViewSpanStatus::ok;
+            const bool b_ok = view_byte_span_2d_checked(b_rows, b_cols, ldb, sizeof(T), b_bytes) == ViewSpanStatus::ok;
+            const bool c_ok = view_byte_span_2d_checked(m, n, ldc, sizeof(T), c_bytes) == ViewSpanStatus::ok;
+            assert(a_ok && b_ok && c_ok && "keisan: gemm byte span overflow");
+            KEISAN_ASSERT_NO_ALIAS(C, c_bytes, A, a_bytes);
+            KEISAN_ASSERT_NO_ALIAS(C, c_bytes, B, b_bytes);
+#endif
+            gemm_blocked_noalias(
+                op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                pack_a_buf, pack_b_buf, params
+            );
         }
 
         template<typename T>
@@ -199,13 +229,18 @@ namespace keisan {
             const std::size_t a_cols = (op_a == Transpose::NoTrans) ? k : m;
             const std::size_t b_rows = (op_b == Transpose::NoTrans) ? k : n;
             const std::size_t b_cols = (op_b == Transpose::NoTrans) ? n : k;
-            const std::size_t a_bytes = gemm_matrix_span_bytes<T>(a_rows, a_cols, lda);
-            const std::size_t b_bytes = gemm_matrix_span_bytes<T>(b_rows, b_cols, ldb);
-            const std::size_t c_bytes = gemm_matrix_span_bytes<T>(m, n, ldc);
+            std::size_t a_bytes = 0;
+            std::size_t b_bytes = 0;
+            std::size_t c_bytes = 0;
+            const ViewSpanStatus a_st = view_byte_span_2d_checked(a_rows, a_cols, lda, sizeof(T), a_bytes);
+            const ViewSpanStatus b_st = view_byte_span_2d_checked(b_rows, b_cols, ldb, sizeof(T), b_bytes);
+            const ViewSpanStatus c_st = view_byte_span_2d_checked(m, n, ldc, sizeof(T), c_bytes);
 
             const bool aliases =
-                gemm_ranges_overlap(C, c_bytes, A, a_bytes) ||
-                gemm_ranges_overlap(C, c_bytes, B, b_bytes);
+                check_view_disjoint(reinterpret_cast<std::uintptr_t>(C), c_bytes, c_st,
+                                    reinterpret_cast<std::uintptr_t>(A), a_bytes, a_st) != AliasPreconditionStatus::ok ||
+                check_view_disjoint(reinterpret_cast<std::uintptr_t>(C), c_bytes, c_st,
+                                    reinterpret_cast<std::uintptr_t>(B), b_bytes, b_st) != AliasPreconditionStatus::ok;
 
             if (!aliases) {
                 gemm_blocked_noalias(

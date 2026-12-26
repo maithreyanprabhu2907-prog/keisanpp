@@ -656,17 +656,26 @@ namespace keisan {
         };
     } // namespace detail
 
+    namespace detail {
+        template<typename T>
+        struct is_noalias_view_target : std::false_type {};
+
+        template<typename T>
+        inline constexpr bool is_noalias_view_target_v = is_noalias_view_target<std::remove_cvref_t<T>>::value;
+    } // namespace detail
+
     template<typename Dst>
     class NoAliasProxy;
 
     template<VectorContainerTarget Dst>
     class NoAliasProxy<Dst> : public detail::NoAliasProxyOps<NoAliasProxy<Dst>, Dst&> {
     public:
+        using target_type = Dst;
         KEISAN_HOST_DEVICE_INLINE explicit constexpr NoAliasProxy(Dst& dst) noexcept : dst_(&dst) {}
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr Dst& target() const noexcept { return *dst_; }
 
     private:
         friend struct detail::NoAliasProxyOps<NoAliasProxy<Dst>, Dst&>;
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE Dst& target() const noexcept { return *dst_; }
         [[nodiscard]] KEISAN_HOST_DEVICE_INLINE Dst& result() const noexcept { return *dst_; }
 
         Dst* dst_;
@@ -675,13 +684,26 @@ namespace keisan {
     template<VectorViewTarget Dst>
     class NoAliasProxy<Dst> : public detail::NoAliasProxyOps<NoAliasProxy<Dst>, Dst> {
     public:
+        using target_type = Dst;
         KEISAN_HOST_DEVICE_INLINE explicit constexpr NoAliasProxy(Dst dst) noexcept : dst_(dst) {}
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr Dst target() const noexcept { return dst_; }
 
     private:
         friend struct detail::NoAliasProxyOps<NoAliasProxy<Dst>, Dst>;
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE Dst target() const noexcept { return dst_; }
         [[nodiscard]] KEISAN_HOST_DEVICE_INLINE Dst result() const noexcept { return dst_; }
 
+        Dst dst_;
+    };
+
+    template<typename Dst>
+        requires detail::is_noalias_view_target_v<Dst>
+    class NoAliasProxy<Dst> {
+    public:
+        using target_type = Dst;
+        KEISAN_HOST_DEVICE_INLINE explicit constexpr NoAliasProxy(Dst dst) noexcept : dst_(dst) {}
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr Dst target() const noexcept { return dst_; }
+
+    private:
         Dst dst_;
     };
 
@@ -698,6 +720,12 @@ namespace keisan {
     auto noalias(const Dst&&) = delete;
 
     template<VectorViewTarget Dst>
+    [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr NoAliasProxy<Dst> noalias(Dst dst) noexcept {
+        return NoAliasProxy<Dst>(dst);
+    }
+
+    template<typename Dst>
+        requires detail::is_noalias_view_target_v<Dst>
     [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr NoAliasProxy<Dst> noalias(Dst dst) noexcept {
         return NoAliasProxy<Dst>(dst);
     }

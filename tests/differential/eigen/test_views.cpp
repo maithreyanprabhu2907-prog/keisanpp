@@ -379,3 +379,80 @@ TEST(EigenViewsTest, ContractAxisBatchedAllAxesAndCrossAlias) {
     expect_vectors_near(actual_out0, exp0, Tolerance::for_type<double>(), "cross-aliased out[0]");
     expect_vectors_near(actual_out1, exp1, Tolerance::for_type<double>(), "cross-aliased out[1]");
 }
+
+TEST(EigenViewsTest, NoAliasMatvecGemmAndContractAxisMatchEigen) {
+    KEISAN_CONTRACT("views.matrix.matvec", "views.tensor3d.contract", "core.expression.aliasing");
+    Rng rng(13001);
+
+    // 1. MatrixView matvec & matvec_transposed (strided, noalias)
+    const std::size_t full_r = 9;
+    const std::size_t full_c = 11;
+    const auto A_full = make_row_major_matrix<double>(rng, full_r, full_c, -2.0, 2.0);
+    std::vector<double> A_buf(A_full.data(), A_full.data() + full_r * full_c);
+    keisan::MatrixView<const double> A_sub_v = keisan::MatrixView<const double>(A_buf.data(), full_r, full_c).subview(1, 2, 6, 7);
+    const RowMajorMatrix<double> A_sub = A_full.block(1, 2, 6, 7);
+
+    const auto x_vec = rng.make_vector<double>(7, -1.5, 1.5);
+    std::vector<double> y_noalias(6, 0.0);
+    keisan::matvec(A_sub_v, std::span<const double>(x_vec), keisan::noalias(y_noalias));
+    expect_vectors_near(y_noalias, A_sub * to_eigen_vec(x_vec), Tolerance::for_type<double>(), "matvec noalias");
+
+    const auto xt_vec = rng.make_vector<double>(6, -1.5, 1.5);
+    std::vector<double> yt_noalias(7, 0.0);
+    keisan::matvec_transposed(A_sub_v, std::span<const double>(xt_vec), keisan::noalias(yt_noalias));
+    expect_vectors_near(yt_noalias, A_sub.transpose() * to_eigen_vec(xt_vec), Tolerance::for_type<double>(), "matvec_transposed noalias");
+
+    // 2. GEMM (NoTrans/Trans, padded C, noalias vs checked)
+    const auto gA_e = make_row_major_matrix<double>(rng, 8, 9, -1.0, 1.0);
+    const auto gB_e = make_row_major_matrix<double>(rng, 7, 9, -1.0, 1.0);
+    const auto gC_init = make_row_major_matrix<double>(rng, 8, 7, -0.5, 0.5);
+    std::vector<double> gA_buf(gA_e.data(), gA_e.data() + 8 * 9);
+    std::vector<double> gB_buf(gB_e.data(), gB_e.data() + 7 * 9);
+    std::vector<double> gC_buf(8 * 10, 0.0);
+    for (std::size_t r = 0; r < 8; ++r) {
+        for (std::size_t c = 0; c < 7; ++c) {
+            gC_buf[r * 10 + c] = gC_init(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c));
+        }
+    }
+    const double alpha = 1.75;
+    const double beta = -0.5;
+    const RowMajorMatrix<double> gC_exp = alpha * (gA_e * gB_e.transpose()) + beta * gC_init;
+    keisan::MatrixView<const double> gA_v(gA_buf.data(), 8, 9);
+    keisan::MatrixView<const double> gB_v(gB_buf.data(), 7, 9);
+    keisan::MatrixView<double> gC_v(gC_buf.data(), 8, 7, 10);
+    keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::Trans, alpha, gA_v, gB_v, beta, keisan::noalias(gC_v));
+    for (std::size_t r = 0; r < 8; ++r) {
+        for (std::size_t c = 0; c < 7; ++c) {
+            EXPECT_NEAR(gC_v(r, c), gC_exp(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)), 1e-12);
+        }
+    }
+
+    // 3. contract_axis and contract_axis_batched (noalias, X/Y/Z)
+    constexpr std::size_t nx = 4, ny = 5, nz = 3, od = 6;
+    const auto op_e = make_row_major_matrix<double>(rng, od, ny, -1.0, 1.0);
+    std::vector<double> op_buf(op_e.data(), op_e.data() + od * ny);
+    keisan::MatrixView<const double> op_v(op_buf.data(), od, ny);
+    const auto in0 = rng.make_vector<double>(nx * ny * nz, -1.0, 1.0);
+    const auto in1 = rng.make_vector<double>(nx * ny * nz, -1.0, 1.0);
+    std::vector<double> out0(nx * od * nz, 0.0);
+    std::vector<double> out1(nx * od * nz, 0.0);
+    const auto exp0 = eigen_contract_reference<double>(keisan::Axis::Y, op_e, in0, nx, ny, nz);
+    const auto exp1 = eigen_contract_reference<double>(keisan::Axis::Y, op_e, in1, nx, ny, nz);
+
+    keisan::TensorView3D<const double> in0_v(in0.data(), nx, ny, nz);
+    keisan::TensorView3D<const double> in1_v(in1.data(), nx, ny, nz);
+    keisan::TensorView3D<double> out0_v(out0.data(), nx, od, nz);
+    keisan::TensorView3D<double> out1_v(out1.data(), nx, od, nz);
+    keisan::contract_axis<keisan::Axis::Y>(op_v, in0_v, keisan::noalias(out0_v));
+    expect_vectors_near(out0, exp0, Tolerance::for_type<double>(), "contract_axis noalias Y");
+
+    std::ranges::fill(out0, 0.0);
+    std::array<keisan::TensorView3D<const double>, 2> in_batch{in0_v, in1_v};
+    std::array<keisan::TensorView3D<double>, 2> out_batch{out0_v, out1_v};
+    keisan::contract_axis_batched<keisan::Axis::Y>(
+        op_v,
+        std::span<const keisan::TensorView3D<const double>>(in_batch),
+        keisan::noalias(std::span<keisan::TensorView3D<double>>(out_batch)));
+    expect_vectors_near(out0, exp0, Tolerance::for_type<double>(), "contract_axis_batched noalias[0]");
+    expect_vectors_near(out1, exp1, Tolerance::for_type<double>(), "contract_axis_batched noalias[1]");
+}
