@@ -68,25 +68,35 @@ elif command -v podman >/dev/null 2>&1 && podman image exists keisanpp/fptaylor:
   fi
 fi
 
-# 5. Alive2 (live LLVM-IR equivalence on ksimd_equiv.cpp and soa_chunk_equiv.cpp; fail-closed if absent)
+# 5. Alive2 (live LLVM-IR equivalence on all 4 harnesses; fail-closed if absent)
 if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; then
-  ALIVE_KSIMD_LL="${REPORT_DIR}/ksimd_equiv.ll"
-  ALIVE_SOA_LL="${REPORT_DIR}/soa_chunk_equiv.ll"
-  if clang++ -std=c++20 -O2 -emit-llvm -S -fno-fast-math -ffp-contract=off -fno-strict-aliasing \
-      -mavx2 -mfma -DKEISAN_NO_STD_SIMD -I"${ROOT_DIR}/include" \
-      "${ROOT_DIR}/verification/alive2/ksimd_equiv.cpp" -o "${ALIVE_KSIMD_LL}" > "${REPORT_DIR}/alive2.log" 2>&1 && \
-     alive-tv --smt-to=30000 "${ALIVE_KSIMD_LL}" >> "${REPORT_DIR}/alive2.log" 2>&1 && \
-     clang++ -std=c++20 -O2 -emit-llvm -S -fno-fast-math -ffp-contract=off -fno-strict-aliasing \
-      -mavx2 -mfma -DKEISAN_NO_STD_SIMD -I"${ROOT_DIR}/include" \
-      "${ROOT_DIR}/verification/alive2/soa_chunk_equiv.cpp" -o "${ALIVE_SOA_LL}" >> "${REPORT_DIR}/alive2.log" 2>&1 && \
-     alive-tv --smt-to=30000 "${ALIVE_SOA_LL}" >> "${REPORT_DIR}/alive2.log" 2>&1; then
-    if [[ "$(grep -c "0 incorrect transformations" "${REPORT_DIR}/alive2.log")" -eq 2 ]] && \
-       [[ "$(grep -c "0 failed-to-prove transformations" "${REPORT_DIR}/alive2.log")" -eq 2 ]] && \
-       [[ "$(grep -c "0 Alive2 errors" "${REPORT_DIR}/alive2.log")" -eq 2 ]]; then
-      status_alive2="Equivalence-Checked"
+  ALIVE_HARNESSES=(
+    "ksimd_equiv"
+    "soa_chunk_equiv"
+    "nd_offset_equiv"
+    "noalias_assign_equiv"
+  )
+  ALIVE_EXPECTED="${#ALIVE_HARNESSES[@]}"
+  : > "${REPORT_DIR}/alive2.log"
+  alive_ok=1
+  for h in "${ALIVE_HARNESSES[@]}"; do
+    ll_path="${REPORT_DIR}/${h}.ll"
+    if ! clang++ -std=c++20 -O2 -emit-llvm -S -fno-fast-math -ffp-contract=off -fno-strict-aliasing \
+        -mavx2 -mfma -DKEISAN_NO_STD_SIMD -I"${ROOT_DIR}/include" \
+        "${ROOT_DIR}/verification/alive2/${h}.cpp" -o "${ll_path}" >> "${REPORT_DIR}/alive2.log" 2>&1 || \
+       ! alive-tv --smt-to=30000 "${ll_path}" >> "${REPORT_DIR}/alive2.log" 2>&1; then
+      alive_ok=0
+      rm -f "${ll_path}"
+      break
     fi
+    rm -f "${ll_path}"
+  done
+  if [[ "${alive_ok}" -eq 1 ]] && \
+     [[ "$(grep -c "0 incorrect transformations" "${REPORT_DIR}/alive2.log")" -eq "${ALIVE_EXPECTED}" ]] && \
+     [[ "$(grep -c "0 failed-to-prove transformations" "${REPORT_DIR}/alive2.log")" -eq "${ALIVE_EXPECTED}" ]] && \
+     [[ "$(grep -c "0 Alive2 errors" "${REPORT_DIR}/alive2.log")" -eq "${ALIVE_EXPECTED}" ]]; then
+    status_alive2="Equivalence-Checked"
   fi
-  rm -f "${ALIVE_KSIMD_LL}" "${ALIVE_SOA_LL}"
 fi
 
 clang_ver="$(clang++ --version 2>/dev/null | head -n 1 || echo unknown)"

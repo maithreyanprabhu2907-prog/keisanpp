@@ -1,7 +1,11 @@
 // Alive2 LLVM-IR equivalence target for contiguous N-D linear-offset calculation
 // (compute_nd_linear_offset with row-major contiguous strides) vs scalar Horner reference.
-// Bounds/overflow safety of compute_nd_contiguous_strides_checked is verified by SeaHorn
-// (verification/seahorn/seahorn_views_nd.cpp).
+// Bounded-safety BMC in verification/seahorn/seahorn_views_nd.cpp and
+// verification/seahorn/seahorn_views_nd_offset.cpp covers check_nd_rank_match,
+// check_nd_shape, check_nd_data_pointer, check_nd_strides (including combined
+// pos_sum/neg_sum bounds), and compute_nd_linear_offset_checked (zero, positive,
+// negative, and mixed-sign strides); compute_nd_contiguous_strides_checked is
+// unit-tested in tests/unit/tensor_view_nd_test.cpp.
 #include <array>
 #include <cstddef>
 #include "keisan/views/checks.hpp"

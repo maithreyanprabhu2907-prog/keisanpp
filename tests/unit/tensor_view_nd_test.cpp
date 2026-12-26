@@ -108,6 +108,25 @@ TEST(TensorViewNDLeafChecksTest, ContiguousStridesAndNoSaturationOnOverflow) {
         ),
         ViewCheckStatus::overflow
     );
+
+    // Valid 1D outermost extent {PTRDIFF_MAX + 1}: max reachable offset is PTRDIFF_MAX, stride is {1}.
+    std::array<std::ptrdiff_t, 1> max_valid_strides1{};
+    EXPECT_EQ(
+        keisan::detail::compute_nd_contiguous_strides_checked(
+            std::array<std::size_t, 1>{kMaxDiff + 1}, max_valid_strides1, numel
+        ),
+        ViewCheckStatus::ok
+    );
+    EXPECT_EQ(numel, kMaxDiff + 1);
+    EXPECT_EQ(max_valid_strides1, (std::array<std::ptrdiff_t, 1>{1}));
+
+    // {PTRDIFF_MAX + 2} exceeds max reachable offset PTRDIFF_MAX.
+    EXPECT_EQ(
+        keisan::detail::compute_nd_contiguous_strides_checked(
+            std::array<std::size_t, 1>{kMaxDiff + 2}, max_valid_strides1, numel
+        ),
+        ViewCheckStatus::overflow
+    );
 }
 
 TEST(TensorViewNDLeafChecksTest, StridesValidationPositiveNegativeAndOverflow) {
@@ -488,6 +507,15 @@ TEST(TensorViewNDValidationTest, RejectsOverflowNullPtrAndRankMismatch) {
     EXPECT_THROW(keisan::DynTensorView<double>(&dummy, shape2, bad_strides2), std::length_error);
     EXPECT_THROW(keisan::DynTensorView<double>(nullptr, shape2, good_strides2), std::invalid_argument);
     EXPECT_NO_THROW(keisan::DynTensorView<double>(nullptr, std::array<std::size_t, 2>{0, 2}, good_strides2));
+
+    // Release-safe stride narrowing guard on view_as_nd() / converting ctors (stride > PTRDIFF_MAX).
+    keisan::MatrixView<double> wide_mv(&dummy, 2, 1, kMaxDiff + 1);
+    EXPECT_THROW((void)wide_mv.view_as_nd(), std::length_error);
+    EXPECT_THROW((keisan::TensorViewND<double, 2>(wide_mv)), std::length_error);
+
+    keisan::TensorView3D<double> wide_tv(&dummy, 1, 1, 1, kMaxDiff + 1, kMaxDiff + 1);
+    EXPECT_THROW((void)wide_tv.view_as_nd(), std::length_error);
+    EXPECT_THROW((keisan::TensorViewND<double, 3>(wide_tv)), std::length_error);
 }
 #endif
 

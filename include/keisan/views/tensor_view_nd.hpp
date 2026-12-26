@@ -93,14 +93,14 @@ namespace keisan {
         template<typename U, std::size_t Rows, std::size_t Cols>
             requires (Rank == 2 &&
                       (std::is_same_v<T, U> || (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)))
-        explicit constexpr TensorViewND(const MatrixView<U, Rows, Cols>& mv) noexcept;
+        explicit constexpr TensorViewND(const MatrixView<U, Rows, Cols>& mv);
 
         // Explicit conversion from TensorView3D<U, Nx, Ny, Nz> -> TensorViewND<T, 3>
         // Preserves extents (nx, ny, nz) and strides (1, stride_y, stride_z) so nd(x, y, z) == tv(x, y, z).
         template<typename U, std::size_t Nx, std::size_t Ny, std::size_t Nz>
             requires (Rank == 3 &&
                       (std::is_same_v<T, U> || (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)))
-        explicit constexpr TensorViewND(const TensorView3D<U, Nx, Ny, Nz>& tv) noexcept;
+        explicit constexpr TensorViewND(const TensorView3D<U, Nx, Ny, Nz>& tv);
 
         [[nodiscard]] constexpr T* data() const noexcept { return data_; }
         [[nodiscard]] constexpr const std::array<std::size_t, Rank>& shape() const noexcept { return shape_; }

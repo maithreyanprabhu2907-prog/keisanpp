@@ -587,6 +587,11 @@ namespace keisan::detail {
             return (a < b) ? a : b;
         }
 
+        // Heuristic unroll factor from AST cost hint (sum of leaf + op weights):
+        // - non-contiguous / strided: 1x (avoid redundant unrolling on gather-like access)
+        // - light expressions (cost <= 4): 4x to hide load/ALU latency
+        // - moderate expressions (5 <= cost <= 8): 2x to balance ILP vs register pressure
+        // - heavy expressions (cost > 8): 1x to avoid register spills
         [[nodiscard]] constexpr std::size_t compute_eval_unroll(
             bool contiguous,
             bool unit_inner_stride,

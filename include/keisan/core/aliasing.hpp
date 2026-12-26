@@ -13,11 +13,11 @@ namespace keisan::detail {
         const void* keisan_alias_p2_ = static_cast<const void*>(ptr2); \
         const std::size_t keisan_alias_b1_ = static_cast<std::size_t>(bytes1); \
         const std::size_t keisan_alias_b2_ = static_cast<std::size_t>(bytes2); \
-        if (keisan_alias_p1_ && keisan_alias_p2_ && keisan_alias_b1_ > 0 && keisan_alias_b2_ > 0) { \
-            assert(!::keisan::detail::memory_ranges_overlap( \
-                keisan_alias_p1_, keisan_alias_b1_, keisan_alias_p2_, keisan_alias_b2_) && \
-                "keisan: memory ranges must not alias"); \
-        } \
+        const auto keisan_alias_status_ = ::keisan::detail::check_disjoint_range( \
+            reinterpret_cast<std::uintptr_t>(keisan_alias_p1_), keisan_alias_b1_, \
+            reinterpret_cast<std::uintptr_t>(keisan_alias_p2_), keisan_alias_b2_); \
+        assert(keisan_alias_status_ == ::keisan::detail::AliasPreconditionStatus::ok && \
+            "keisan: memory ranges must not alias or overflow"); \
     } while (false)
 #else
 #define KEISAN_ASSERT_NO_ALIAS(ptr1, bytes1, ptr2, bytes2) \
@@ -171,8 +171,15 @@ namespace keisan::detail {
 
         template<typename Vec>
         KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const VecRef<Vec>& ref, const void* dst, std::size_t dst_bytes) noexcept {
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
             using SrcT = std::remove_cv_t<typename VecRef<Vec>::value_type>;
-            KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), ref.size() * sizeof(SrcT));
+            std::size_t src_bytes = 0;
+            const bool ok = checked_size_mul(ref.size(), sizeof(SrcT), src_bytes);
+            assert(ok && "keisan: VecRef byte size overflow");
+            KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), src_bytes);
+#else
+            (void)ref; (void)dst; (void)dst_bytes;
+#endif
         }
 
         template<typename Vec>
@@ -180,9 +187,15 @@ namespace keisan::detail {
 
         template<typename T>
         KEISAN_HOST_DEVICE_INLINE void assert_expr_no_alias(const StridedSpan<T>& ref, const void* dst, std::size_t dst_bytes) noexcept {
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
             using SrcT = std::remove_cv_t<T>;
-            const std::size_t span_elems = (ref.size() == 0) ? 0 : ((ref.stride() == 0) ? 1 : ((ref.size() - 1) * ref.stride() + 1));
-            KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), span_elems * sizeof(SrcT));
+            std::size_t span_bytes = 0;
+            const bool ok = strided_span_byte_size_checked(ref.size(), ref.stride(), sizeof(SrcT), span_bytes);
+            assert(ok && "keisan: StridedSpan byte size overflow");
+            KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), span_bytes);
+#else
+            (void)ref; (void)dst; (void)dst_bytes;
+#endif
         }
 
         template<typename Op, typename L, typename R>

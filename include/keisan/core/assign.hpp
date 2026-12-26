@@ -671,8 +671,12 @@ namespace keisan {
             std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> base,
             std::size_t n, std::size_t stride, const StorageT& storage) {
             if constexpr (RestrictDst) {
-                const std::size_t span_elems = (n == 0) ? 0 : ((stride == 0) ? 1 : ((n - 1) * stride + 1));
-                detail::assert_expr_no_alias(storage, base, span_elems * sizeof(T));
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+                std::size_t span_bytes = 0;
+                const bool ok = detail::strided_span_byte_size_checked(n, stride, sizeof(T), span_bytes);
+                assert(ok && "keisan: StridedSpan byte size overflow");
+                detail::assert_expr_no_alias(storage, base, span_bytes);
+#endif
             }
             if constexpr (simd::is_supported_v<T>) {
                 using V = simd::SimdVec<T>;
@@ -768,9 +772,9 @@ namespace keisan {
                 (StaticExtent != std::dynamic_extent) ? StaticExtent : detail::static_extent_v<StorageT>;
             const std::size_t loop_count =
                 (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : count;
-            detail::assert_expr_no_alias(storage, dst, loop_count * sizeof(T));
 #if !defined(__SYCL_DEVICE_ONLY__)
             if constexpr (is_same_type_trivially_copyable_vec_ref_v<StorageT, T>) {
+                detail::assert_expr_no_alias(storage, dst, loop_count * sizeof(T));
                 std::memcpy(dst, storage.data(), loop_count * sizeof(T));
                 return;
             } else
@@ -783,6 +787,7 @@ namespace keisan {
                         return;
                     }
                 }
+                detail::assert_expr_no_alias(storage, dst, loop_count * sizeof(T));
                 T* KEISAN_RESTRICT dst_r = dst;
                 if constexpr (EffectiveExtent != std::dynamic_extent) {
                     KEISAN_PRAGMA_SIMD
@@ -856,6 +861,7 @@ namespace keisan {
                     return;
                 }
             }
+            detail::assert_expr_no_alias(storage, p, n * sizeof(T));
             T* KEISAN_RESTRICT p_r = p;
             KEISAN_PRAGMA_SIMD
             for (std::size_t i = 0; i < n; ++i) {
@@ -872,7 +878,6 @@ namespace keisan {
         ) noexcept {
             if (n == 0) return;
             decltype(auto) storage = as_operand_ref(src);
-            detail::assert_expr_no_alias(storage, p, n * sizeof(T));
             apply_vec_inplace_ptr_noalias_storage(p, n, storage, fn);
         }
 
@@ -901,12 +906,16 @@ namespace keisan {
             const std::size_t n = dst.size();
             if (n == 0) return;
             decltype(auto) storage = as_operand_ref(src);
-            const std::size_t span_elems = (dst.stride() == 0) ? 1 : ((n - 1) * dst.stride() + 1);
-            detail::assert_expr_no_alias(storage, dst.data(), span_elems * sizeof(T));
             if (dst.stride() == 1) {
                 apply_vec_inplace_ptr_noalias_storage(dst.data(), n, storage, fn);
                 return;
             }
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            std::size_t span_bytes = 0;
+            const bool ok = detail::strided_span_byte_size_checked(n, dst.stride(), sizeof(T), span_bytes);
+            assert(ok && "keisan: StridedSpan byte size overflow");
+            detail::assert_expr_no_alias(storage, dst.data(), span_bytes);
+#endif
             T* KEISAN_RESTRICT p = dst.data();
             const std::size_t s = dst.stride();
             for (std::size_t i = 0; i < n; ++i) {

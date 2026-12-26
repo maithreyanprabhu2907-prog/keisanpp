@@ -12,7 +12,8 @@
 
 2. **Explicit `keisan::noalias(dst)` Proxy**
    - Retain safe runtime overlap classification (`None` / `Exact` / `Partial`) and scratch-backed partial-overlap evaluation as the default.
-   - Provide an opt-in `keisan::noalias(dst)` proxy that skips runtime overlap classification, preserves destination capacity/shape validation, and asserts disjointness in debug builds via `KEISAN_ASSERT_NO_ALIAS` (zero overhead under `KEISAN_NO_CHECKS` / `NDEBUG`).
+   - Provide an opt-in `keisan::noalias(dst)` proxy that skips runtime overlap classification, preserves destination capacity/shape validation, and asserts disjointness and non-overflow via `detail::check_disjoint_range` and `detail::strided_span_byte_size_checked` in checked debug builds via `KEISAN_ASSERT_NO_ALIAS` (zero overhead under `KEISAN_NO_CHECKS` / `NDEBUG`).
+   - Settled `noalias` target surface (from #62): `MatrixView`, `TensorView3D`, `TensorViewND`, `DynTensorView`, `matvec`, `gemm`, `contract_axis`, and `contract_nd` (in addition to 1D `std::vector`, `std::array`, `std::span`, and `StridedSpan`).
 
 3. **Canonical Arbitrary-Rank Views in `views/`**
    - Promote `TensorViewND<T, Rank>` and `DynTensorView<T>` out of `include/keisan/tensor/contract_nd.hpp` into `include/keisan/views/tensor_view_nd.hpp` as the canonical arbitrary-rank view types exposed by `include/keisan/views.hpp`.
@@ -25,9 +26,10 @@
      - **`MatrixView::view_as_nd()` -> `TensorViewND<T, 2>`:** extents `(rows, cols)` and strides `(row_stride, 1)`, so `nd(r, c) == mv(r, c)`.
      - **`TensorView3D::view_as_nd()` -> `TensorViewND<T, 3>`:** extents `(nx, ny, nz)` and strides `(1, stride_y, stride_z)`, so `nd(x, y, z) == tv(x, y, z)`. (Note: `TensorView3D::to_mdspan()` uses `(z, y, x)` row-major order; `view_as_nd()` intentionally preserves `TensorView3D::operator()(x, y, z)` axis ordering so indexing matches directly.)
 
-5. **Compile-Time-Rank Lazy N-D Expressions & Broadcasting**
+5. **Compile-Time-Rank Lazy N-D Expressions, Strided Ops & Broadcasting**
    - Use `TensorViewND<T, Rank>` as the primary target for future lazy N-D expressions and NumPy-style broadcasting (preserving `TriviallyCopyable`, SYCL-capturable, zero-alloc AST nodes).
    - Provide strided operations and non-lazy/fallback assignment for runtime-rank `DynTensorView<T>`.
+   - Settled pillar-2 strided view operation set (from #62): `slice`, negative-stride `reverse`, `permute`/`transpose`, `reshape`, `squeeze`/`unsqueeze`, and bidirectional C++23 `std::mdspan` interop.
 
 6. **Dense-Backed Structured Matrix Views & Explicit Solve Statuses**
    - Add non-owning structured matrix views (`DiagonalView`, `TriangularView`, `SelfAdjointView` for symmetric and optional Hermitian complex) backed by dense views.
@@ -46,7 +48,7 @@
 
 1. **#63 (this ADR & prefactor):** Promote `TensorViewND` / `DynTensorView` into `views/`, break the include cycle, extract pure N-D leaf checks, add explicit `view_as_nd()` / converting constructors, SeaHorn and Alive2 harnesses.
 2. **#64:** Evaluator traits and `keisan::noalias(dst)` for 1D expressions.
-3. **#65–#67:** General N-D strided ops / `std::mdspan` interop, unified `noalias` across views/ops, lazy N-D broadcasting.
+3. **#65–#67:** General N-D strided ops (`slice`, negative-stride `reverse`, `permute`/`transpose`, `reshape`, `squeeze`/`unsqueeze`, bidirectional C++23 `std::mdspan` interop), unified `noalias` across views/ops (`MatrixView`, `TensorView3D`, `TensorViewND`, `DynTensorView`, `matvec`, `gemm`, `contract_axis`, `contract_nd`), lazy N-D broadcasting.
 4. **#68–#70:** `DiagonalView`, `TriangularView`, `SelfAdjointView`.
 5. **#71:** End-to-end integration, fuzzing, verification manifests, and comparison doc update.
 
@@ -54,7 +56,8 @@
 
 - **No conflict with ADR 0001.** The pure `noexcept` zero-malloc leaf seam matches ADR 0001 layer 1 directly, keeping `KEISAN_THROW_OR_ABORT` and `std::span`/`mdspan` wrappers thin.
 - **Verification impact:**
-  - N-D bounds/overflow/null-pointer leaf kernels are verified with SeaHorn (`sea pf` / `sea bpf`, bounded-safety / `Proved` tier) including non-vacuity checks.
-  - Contiguous N-D linear-offset calculation vs scalar Horner reference is checked with Alive2 (`alive-tv`, `Equivalence-Checked` tier) under `-fno-fast-math -ffp-contract=off`.
+  - Unbounded CHC invariants (`sea pf`, `Proved` tier per [GLOSSARY.md](../../GLOSSARY.md)) cover `seahorn_kmem`, `seahorn_views`, `seahorn_kcore`, and `seahorn_kcore_overlap`.
+  - N-D bounds/overflow/null-pointer and `noalias` precondition leaf kernels (`seahorn_views_nd.cpp`, `seahorn_views_nd_offset.cpp`, `seahorn_noalias.cpp`) are checked with SeaHorn bounded-safety BMC (`sea bpf --with-arith-overflow=true --bmc=opsem --bound=6`) including non-vacuity `sat` checks; bounded BMC is distinct from unbounded CHC `Proved` evidence.
+  - Contiguous N-D linear-offset calculation vs scalar Horner reference (`nd_offset_equiv.cpp`) and checked vs `noalias` SIMD assign/compound loops (`noalias_assign_equiv.cpp`) are checked with Alive2 (`alive-tv`, `Equivalence-Checked` tier) under `-fno-fast-math -ffp-contract=off`.
   - Unit tests, contract tests, `KEISAN_STRICT_ZERO_MALLOC`, ASan+UBSan+LSan, Clang TSan, and the full 18-target macro matrix remain required (`Tested` tier) with zero warning or analyzer suppressions.
 - **Licensing & dependencies:** 100% header-only, zero external dependencies, compatible with AGPLv3 + commercial dual-licensing.

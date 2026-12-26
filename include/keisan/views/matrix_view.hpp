@@ -241,7 +241,7 @@ namespace keisan {
             );
         }
 
-        [[nodiscard]] constexpr TensorViewND<T, 2> view_as_nd() const noexcept {
+        [[nodiscard]] constexpr TensorViewND<T, 2> view_as_nd() const {
             return TensorViewND<T, 2>(*this);
         }
 
@@ -282,13 +282,19 @@ namespace keisan {
     template<typename U, std::size_t Rows, std::size_t Cols>
         requires (Rank == 2 &&
                   (std::is_same_v<T, U> || (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)))
-    constexpr TensorViewND<T, Rank>::TensorViewND(const MatrixView<U, Rows, Cols>& mv) noexcept
+    constexpr TensorViewND<T, Rank>::TensorViewND(const MatrixView<U, Rows, Cols>& mv)
         : data_(mv.data()),
           shape_{mv.rows(), mv.cols()},
-          strides_{static_cast<std::ptrdiff_t>(mv.row_stride()), 1},
+          strides_{},
           numel_(mv.rows() * mv.cols()) {
-        assert(mv.row_stride() <= static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) &&
-               "keisan: MatrixView row_stride exceeds ptrdiff_t range");
+#if !defined(KEISAN_NO_CHECKS)
+        if (detail::check_stride_fits_ptrdiff(mv.row_stride()) != detail::ViewCheckStatus::ok) {
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: MatrixView row_stride exceeds ptrdiff_t range");
+            numel_ = 0;
+            return;
+        }
+#endif
+        strides_ = {static_cast<std::ptrdiff_t>(mv.row_stride()), 1};
     }
 
 } // namespace keisan

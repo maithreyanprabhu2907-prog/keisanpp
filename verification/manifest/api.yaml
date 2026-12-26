@@ -3892,11 +3892,11 @@ symbols:
   - tests/unit/tensor_view_nd_test.cpp
   notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp).
   kind: class_template
-  primary_line: 130
+  primary_line: 129
   declaration_count: 1
   declarations:
   - header: include/keisan/views.hpp
-    line: 130
+    line: 129
     ast_kind: ClassTemplateDecl
   reason: null
 - symbol: keisan::GemmBlockParams

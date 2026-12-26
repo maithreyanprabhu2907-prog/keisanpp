@@ -244,6 +244,34 @@ namespace keisan {
             return (numel == 0 || data != nullptr) ? ViewCheckStatus::ok : ViewCheckStatus::null_pointer;
         }
 
+        [[nodiscard]] constexpr ViewCheckStatus check_stride_fits_ptrdiff(
+            std::size_t stride
+        ) noexcept {
+            return (stride <= static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()))
+                ? ViewCheckStatus::ok
+                : ViewCheckStatus::overflow;
+        }
+
+        [[nodiscard]] constexpr bool accumulate_signed_stride_term(
+            std::size_t idx,
+            std::ptrdiff_t stride,
+            std::size_t& pos_sum,
+            std::size_t& neg_sum
+        ) noexcept {
+            if (idx == 0 || stride == 0) {
+                return true;
+            }
+            std::size_t term = 0;
+            if (stride > 0) {
+                const std::size_t abs_s = static_cast<std::size_t>(stride);
+                return detail::checked_size_mul(idx, abs_s, term) &&
+                       detail::checked_size_add(pos_sum, term, pos_sum);
+            }
+            const std::size_t abs_s = std::size_t{0} - static_cast<std::size_t>(stride);
+            return detail::checked_size_mul(idx, abs_s, term) &&
+                   detail::checked_size_add(neg_sum, term, neg_sum);
+        }
+
         [[nodiscard]] constexpr ViewCheckStatus check_nd_strides(
             std::span<const std::size_t> shape,
             std::span<const std::ptrdiff_t> strides
@@ -264,24 +292,9 @@ namespace keisan {
                 if (shape[d] <= 1) {
                     continue;
                 }
-                const std::size_t max_idx = shape[d] - 1;
-                const std::ptrdiff_t s = strides[d];
-                if (s >= 0) {
-                    const std::size_t abs_s = static_cast<std::size_t>(s);
-                    std::size_t term = 0;
-                    if (!detail::checked_size_mul(max_idx, abs_s, term) ||
-                        !detail::checked_size_add(pos_sum, term, pos_sum) ||
-                        pos_sum > kMaxPos) {
-                        return ViewCheckStatus::overflow;
-                    }
-                } else {
-                    const std::size_t abs_s = std::size_t{0} - static_cast<std::size_t>(s);
-                    std::size_t term = 0;
-                    if (!detail::checked_size_mul(max_idx, abs_s, term) ||
-                        !detail::checked_size_add(neg_sum, term, neg_sum) ||
-                        neg_sum > kMaxNeg) {
-                        return ViewCheckStatus::overflow;
-                    }
+                if (!accumulate_signed_stride_term(shape[d] - 1, strides[d], pos_sum, neg_sum) ||
+                    pos_sum > kMaxPos || neg_sum > kMaxNeg) {
+                    return ViewCheckStatus::overflow;
                 }
             }
             return ViewCheckStatus::ok;
@@ -306,7 +319,14 @@ namespace keisan {
                 }
                 out_strides[idx] = static_cast<std::ptrdiff_t>(stride);
                 if (shape[idx] > 0) {
-                    if (!detail::checked_size_mul(stride, shape[idx], stride) || stride > kMaxPos) {
+                    // For inner axes (idx > 0) or non-unit outer stride, ensure stride * shape[idx]
+                    // fits in ptrdiff_t. For a unit-stride outermost axis (e.g. {PTRDIFF_MAX + 1}),
+                    // only the max reachable offset (shape[0] - 1) needs to fit in ptrdiff_t.
+                    if (idx > 0 || stride > 1) {
+                        if (!detail::checked_size_mul(stride, shape[idx], stride) || stride > kMaxPos) {
+                            return ViewCheckStatus::overflow;
+                        }
+                    } else if (shape[idx] - 1 > kMaxPos) {
                         return ViewCheckStatus::overflow;
                     }
                 }
@@ -328,24 +348,8 @@ namespace keisan {
             std::size_t pos_sum = 0;
             std::size_t neg_sum = 0;
             for (std::size_t d = 0; d < idx.size(); ++d) {
-                if (idx[d] == 0 || strides[d] == 0) {
-                    continue;
-                }
-                const std::ptrdiff_t s = strides[d];
-                if (s > 0) {
-                    const std::size_t abs_s = static_cast<std::size_t>(s);
-                    std::size_t term = 0;
-                    if (!detail::checked_size_mul(idx[d], abs_s, term) ||
-                        !detail::checked_size_add(pos_sum, term, pos_sum)) {
-                        return ViewCheckStatus::overflow;
-                    }
-                } else {
-                    const std::size_t abs_s = std::size_t{0} - static_cast<std::size_t>(s);
-                    std::size_t term = 0;
-                    if (!detail::checked_size_mul(idx[d], abs_s, term) ||
-                        !detail::checked_size_add(neg_sum, term, neg_sum)) {
-                        return ViewCheckStatus::overflow;
-                    }
+                if (!accumulate_signed_stride_term(idx[d], strides[d], pos_sum, neg_sum)) {
+                    return ViewCheckStatus::overflow;
                 }
             }
             if (pos_sum >= neg_sum) {
