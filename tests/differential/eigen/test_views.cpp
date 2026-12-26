@@ -767,6 +767,84 @@ void test_eigen_self_adjoint_hermitian(std::uint64_t seed) {
     }
 }
 
+template<typename T>
+void test_diagonal_view_vs_eigen_impl(std::uint64_t seed) {
+    Rng rng(seed);
+    constexpr std::size_t rows = 7;
+    constexpr std::size_t cols = 9;
+
+    const auto d_row_vec = rng.make_vector<T>(rows, T{-2.0}, T{2.0});
+    std::vector<T> d_row = d_row_vec;
+    for (T& v : d_row) {
+        if (std::abs(v) < 0.25) v = T{0.75}; // keep well-conditioned for solve
+    }
+    const auto d_col_vec = rng.make_vector<T>(cols, T{-2.0}, T{2.0});
+    const auto x_vec = rng.make_vector<T>(rows, T{-3.0}, T{3.0});
+    const auto A_eig = make_row_major_matrix<T>(rng, rows, cols, T{-2.0}, T{2.0});
+    std::vector<T> A_buf(A_eig.data(), A_eig.data() + rows * cols);
+
+    keisan::DiagonalView<const T> Dl(d_row);
+    keisan::DiagonalView<const T> Dr(d_col_vec);
+    keisan::MatrixView<const T> A(A_buf.data(), rows, cols);
+
+    const Eigen::DiagonalMatrix<T, Eigen::Dynamic> eig_Dl = to_eigen_vec(d_row).asDiagonal();
+    const Eigen::DiagonalMatrix<T, Eigen::Dynamic> eig_Dr = to_eigen_vec(d_col_vec).asDiagonal();
+
+    // 1. matvec: y = D * x
+    std::vector<T> y(rows, T{0});
+    keisan::matvec(Dl, std::span<const T>(x_vec), keisan::noalias(y));
+    const Eigen::Matrix<T, Eigen::Dynamic, 1> eig_y = eig_Dl * to_eigen_vec(x_vec);
+    expect_vectors_near(y, eig_y, Tolerance::for_type<T>(), "DiagonalView matvec vs Eigen::DiagonalMatrix");
+
+    // 2. diagonal_solve: D * x = b
+    std::vector<T> sol(rows, T{0});
+    ASSERT_EQ(keisan::diagonal_solve(Dl, std::span<const T>(x_vec), keisan::noalias(sol)),
+              keisan::StructuredSolveStatus::ok);
+    const Eigen::Matrix<T, Eigen::Dynamic, 1> eig_sol = eig_Dl.inverse() * to_eigen_vec(x_vec);
+    expect_vectors_near(sol, eig_sol, Tolerance::for_type<T>(), "DiagonalView solve vs Eigen::DiagonalMatrix::inverse");
+
+    // 3. Left scaling: C = D * A
+    std::vector<T> Cl_buf(rows * cols, T{0});
+    keisan::MatrixView<T> Cl(Cl_buf.data(), rows, cols);
+    keisan::diagonal_left_scale(Dl, A, keisan::noalias(Cl));
+    const RowMajorMatrix<T> eig_Cl = eig_Dl * A_eig;
+    expect_vectors_near(
+        std::span<const T>(Cl_buf),
+        Eigen::Map<const Eigen::Matrix<T, Eigen::Dynamic, 1>>(eig_Cl.data(), static_cast<Eigen::Index>(rows * cols)),
+        Tolerance::for_type<T>(),
+        "DiagonalView D*A vs Eigen::DiagonalMatrix");
+
+    // 4. Right scaling: C = A * D
+    std::vector<T> Cr_buf(rows * cols, T{0});
+    keisan::MatrixView<T> Cr(Cr_buf.data(), rows, cols);
+    keisan::diagonal_right_scale(A, Dr, keisan::noalias(Cr));
+    const RowMajorMatrix<T> eig_Cr = A_eig * eig_Dr;
+    expect_vectors_near(
+        std::span<const T>(Cr_buf),
+        Eigen::Map<const Eigen::Matrix<T, Eigen::Dynamic, 1>>(eig_Cr.data(), static_cast<Eigen::Index>(rows * cols)),
+        Tolerance::for_type<T>(),
+        "DiagonalView A*D vs Eigen::DiagonalMatrix");
+
+    // 5. to_dense (including strided diagonal source)
+    std::vector<T> dense_buf(rows * rows, T{42});
+    keisan::MatrixView<T> D_dense(dense_buf.data(), rows, rows);
+    keisan::to_dense(Dl, keisan::noalias(D_dense));
+    const RowMajorMatrix<T> eig_dense = eig_Dl.toDenseMatrix();
+    expect_vectors_near(
+        std::span<const T>(dense_buf),
+        Eigen::Map<const Eigen::Matrix<T, Eigen::Dynamic, 1>>(eig_dense.data(), static_cast<Eigen::Index>(rows * rows)),
+        Tolerance::for_type<T>(),
+        "DiagonalView to_dense vs Eigen::DiagonalMatrix::toDenseMatrix");
+
+    // Strided diagonal from materialized dense matrix matches solve
+    keisan::DiagonalView<const T> Dl_strided(
+        keisan::StridedSpan<const T>(dense_buf.data(), rows, rows + 1));
+    std::vector<T> sol_strided(rows, T{0});
+    ASSERT_EQ(keisan::diagonal_solve(Dl_strided, std::span<const T>(x_vec), std::span<T>(sol_strided)),
+              keisan::StructuredSolveStatus::ok);
+    expect_vectors_near(sol_strided, eig_sol, Tolerance::for_type<T>(), "DiagonalView strided solve vs Eigen");
+}
+
 } // namespace
 
 TEST(EigenViewsDifferential, SelfAdjointViewRealSymmetricLowerAndUpper) {
@@ -783,4 +861,87 @@ TEST(EigenViewsDifferential, SelfAdjointViewComplexHermitianLowerAndUpper) {
     test_eigen_self_adjoint_hermitian<double, keisan::UpLo::Upper>(kDefaultSeed + 7012);
     test_eigen_self_adjoint_hermitian<float, keisan::UpLo::Lower>(kDefaultSeed + 7013);
     test_eigen_self_adjoint_hermitian<float, keisan::UpLo::Upper>(kDefaultSeed + 7014);
+}
+
+TEST(EigenViewsDifferential, DiagonalViewFloatDoubleComplex) {
+    test_diagonal_view_vs_eigen_impl<float>(0xD1A601ULL);
+    test_diagonal_view_vs_eigen_impl<double>(0xD1A602ULL);
+
+    // Complex differential test against Eigen::DiagonalMatrix<std::complex<double>>
+    using cd = std::complex<double>;
+    Rng rng(0xD1A603ULL);
+    constexpr std::size_t rows = 5;
+    constexpr std::size_t cols = 6;
+    auto make_cvec = [&](std::size_t n, double lo, double hi) {
+        const auto re = rng.make_vector<double>(n, lo, hi);
+        const auto im = rng.make_vector<double>(n, lo, hi);
+        std::vector<cd> v(n);
+        for (std::size_t i = 0; i < n; ++i) v[i] = cd(re[i], im[i]);
+        return v;
+    };
+    auto expect_cvec_near = [](std::span<const cd> actual, const auto& expected, double tol, const char* label) {
+        ASSERT_EQ(actual.size(), static_cast<std::size_t>(expected.size())) << label;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            const cd e = expected(static_cast<Eigen::Index>(i));
+            EXPECT_NEAR(actual[i].real(), e.real(), tol) << label << " real[" << i << "]";
+            EXPECT_NEAR(actual[i].imag(), e.imag(), tol) << label << " imag[" << i << "]";
+        }
+    };
+
+    std::vector<cd> d_row = make_cvec(rows, -2.0, 2.0);
+    for (cd& v : d_row) {
+        if (std::abs(v) < 0.3) v = cd(0.75, -0.5);
+    }
+    const std::vector<cd> d_col = make_cvec(cols, -2.0, 2.0);
+    const std::vector<cd> x_vec = make_cvec(rows, -3.0, 3.0);
+    const std::vector<cd> A_buf = make_cvec(rows * cols, -2.0, 2.0);
+
+    Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>> eig_dl_vec(d_row.data(), static_cast<Eigen::Index>(rows));
+    Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>> eig_dr_vec(d_col.data(), static_cast<Eigen::Index>(cols));
+    Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>> eig_x(x_vec.data(), static_cast<Eigen::Index>(rows));
+    Eigen::Map<const RowMajorMatrix<cd>> eig_A(A_buf.data(), static_cast<Eigen::Index>(rows), static_cast<Eigen::Index>(cols));
+    const Eigen::DiagonalMatrix<cd, Eigen::Dynamic> eig_Dl = eig_dl_vec.asDiagonal();
+    const Eigen::DiagonalMatrix<cd, Eigen::Dynamic> eig_Dr = eig_dr_vec.asDiagonal();
+
+    keisan::DiagonalView<const cd> Dl(d_row);
+    keisan::DiagonalView<const cd> Dr(d_col);
+    keisan::MatrixView<const cd> A(A_buf.data(), rows, cols);
+
+    std::vector<cd> y(rows);
+    keisan::matvec(Dl, std::span<const cd>(x_vec), keisan::noalias(y));
+    const Eigen::Matrix<cd, Eigen::Dynamic, 1> eig_y = eig_Dl * eig_x;
+    expect_cvec_near(y, eig_y, 1e-12, "DiagonalView complex matvec");
+
+    std::vector<cd> sol(rows);
+    ASSERT_EQ(keisan::diagonal_solve(Dl, std::span<const cd>(x_vec), keisan::noalias(sol)),
+              keisan::StructuredSolveStatus::ok);
+    const Eigen::Matrix<cd, Eigen::Dynamic, 1> eig_sol = eig_Dl.inverse() * eig_x;
+    expect_cvec_near(sol, eig_sol, 1e-12, "DiagonalView complex solve");
+
+    std::vector<cd> Cl_buf(rows * cols);
+    keisan::MatrixView<cd> Cl(Cl_buf.data(), rows, cols);
+    keisan::diagonal_left_scale(Dl, A, keisan::noalias(Cl));
+    const RowMajorMatrix<cd> eig_Cl = eig_Dl * eig_A;
+    expect_cvec_near(
+        Cl_buf,
+        Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>>(eig_Cl.data(), static_cast<Eigen::Index>(rows * cols)),
+        1e-12, "DiagonalView complex D*A");
+
+    std::vector<cd> Cr_buf(rows * cols);
+    keisan::MatrixView<cd> Cr(Cr_buf.data(), rows, cols);
+    keisan::diagonal_right_scale(A, Dr, keisan::noalias(Cr));
+    const RowMajorMatrix<cd> eig_Cr = eig_A * eig_Dr;
+    expect_cvec_near(
+        Cr_buf,
+        Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>>(eig_Cr.data(), static_cast<Eigen::Index>(rows * cols)),
+        1e-12, "DiagonalView complex A*D");
+
+    std::vector<cd> dense_buf(rows * rows, cd(42.0, -42.0));
+    keisan::MatrixView<cd> D_dense(dense_buf.data(), rows, rows);
+    keisan::to_dense(Dl, keisan::noalias(D_dense));
+    const RowMajorMatrix<cd> eig_dense = eig_Dl.toDenseMatrix();
+    expect_cvec_near(
+        dense_buf,
+        Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>>(eig_dense.data(), static_cast<Eigen::Index>(rows * rows)),
+        1e-12, "DiagonalView complex to_dense");
 }

@@ -182,6 +182,15 @@ headers:
   - tests/edge_cases_test.cpp
   - tests/vector_math_test.cpp
   - tools/test_views.cpp
+- path: include/keisan/views/diagonal_view.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_diagonal_view.cpp
+  - verification/alive2/diagonal_view_equiv.cpp
 - path: include/keisan/views/self_adjoint_view.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
@@ -191,6 +200,13 @@ headers:
   - tests/differential/eigen/test_views.cpp
   - verification/seahorn/seahorn_self_adjoint_view.cpp
   - verification/alive2/self_adjoint_view_equiv.cpp
+- path: include/keisan/views/structured_status.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_diagonal_view.cpp
 public_namespaces:
 - name: keisan
 - name: keisan::ops
@@ -6236,12 +6252,121 @@ symbols:
   - tests/death/deterministic_abort_death_test.cpp
   - tests/differential/eigen/test_views.cpp
   reason: null
+- symbol: keisan::StructuredSolveStatus
+  kind: enum
+  headers:
+  - include/keisan/views/structured_status.hpp
+  primary_line: 14
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/structured_status.hpp
+    line: 14
+    ast_kind: EnumDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_diagonal_view.cpp
+  reason: null
+- symbol: keisan::DiagonalView
+  kind: class_template
+  headers:
+  - include/keisan/views/diagonal_view.hpp
+  primary_line: 94
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 94
+    ast_kind: ClassTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_diagonal_view.cpp
+  - verification/alive2/diagonal_view_equiv.cpp
+  reason: null
+- symbol: keisan::diagonal_solve
+  kind: function_template
+  headers:
+  - include/keisan/views/diagonal_view.hpp
+  primary_line: 1229
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1229
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1242
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1256
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_diagonal_view.cpp
+  reason: null
+- symbol: keisan::diagonal_left_scale
+  kind: function_template
+  headers:
+  - include/keisan/views/diagonal_view.hpp
+  primary_line: 1273
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1273
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1286
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1299
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/diagonal_view_equiv.cpp
+  reason: null
+- symbol: keisan::diagonal_right_scale
+  kind: function_template
+  headers:
+  - include/keisan/views/diagonal_view.hpp
+  primary_line: 1311
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1311
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1324
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1337
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/diagonal_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/diagonal_view_equiv.cpp
+  reason: null
 - symbol: keisan::to_dense
   kind: function_template
   headers:
+  - include/keisan/views/diagonal_view.hpp
   - include/keisan/views/self_adjoint_view.hpp
   primary_line: 779
-  declaration_count: 3
+  declaration_count: 6
   declarations:
   - header: include/keisan/views/self_adjoint_view.hpp
     line: 779
@@ -6252,10 +6377,20 @@ symbols:
   - header: include/keisan/views/self_adjoint_view.hpp
     line: 801
     ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1352
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1363
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/diagonal_view.hpp
+    line: 1374
+    ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/self_adjoint_view_test.cpp
+  - tests/unit/diagonal_view_test.cpp
   - tests/death/deterministic_abort_death_test.cpp
   - tests/differential/eigen/test_views.cpp
   reason: null

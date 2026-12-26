@@ -402,3 +402,84 @@ TEST(DeterministicAbortDeath, NoAliasSelfAdjointToDenseOverlapAbortsInDebug) {
     KEISAN_EXPECT_ABORT(trigger_noalias_self_adjoint_to_dense_overlap_abort());
 #endif
 }
+
+TEST(DeterministicAbortDeath, NoAliasDiagonalMatvecOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.diagonal.matvec");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 4> d{1.0, 2.0, 3.0, 4.0};
+        std::array<double, 4> buf{1.0, 2.0, 3.0, 4.0};
+        keisan::matvec(keisan::DiagonalView<const double>(d), std::span<const double>(buf), keisan::noalias(buf));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasDiagonalSolveOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.diagonal.solve");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 4> d{1.0, 2.0, 3.0, 4.0};
+        std::array<double, 4> buf{1.0, 2.0, 3.0, 4.0};
+        (void)keisan::diagonal_solve(
+            keisan::DiagonalView<const double>(d), std::span<const double>(buf), keisan::noalias(buf));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasDiagonalLeftScaleOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.diagonal.scale");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 2> d{1.0, 2.0};
+        std::array<double, 4> a{1.0, 2.0, 3.0, 4.0};
+        keisan::MatrixView<double> M(a.data(), 2, 2);
+        keisan::diagonal_left_scale(
+            keisan::DiagonalView<const double>(d), keisan::MatrixView<const double>(M), keisan::noalias(M));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasDiagonalRightScaleOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.diagonal.scale");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 2> d{1.0, 2.0};
+        std::array<double, 4> a{1.0, 2.0, 3.0, 4.0};
+        keisan::MatrixView<double> M(a.data(), 2, 2);
+        keisan::diagonal_right_scale(
+            keisan::MatrixView<const double>(M), keisan::DiagonalView<const double>(d), keisan::noalias(M));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasDiagonalToDenseOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.diagonal.to_dense");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 9> m{1, 0, 0, 0, 2, 0, 0, 0, 3};
+        keisan::MatrixView<double> M(m.data(), 3, 3);
+        keisan::DiagonalView<const double> D(keisan::StridedSpan<const double>(m.data(), 3, 4));
+        keisan::to_dense(D, keisan::noalias(M));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}

@@ -146,6 +146,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_diagonal_view_test
+    SOURCES unit/diagonal_view_test.cpp
+    LABELS unit
+)
+
+keisan_add_gtest(
     keisan_simd_types_test
     SOURCES unit/simd_types_test.cpp
     LABELS unit
