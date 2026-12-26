@@ -23,12 +23,6 @@ namespace keisan {
 
     namespace detail {
 
-        template<typename T, std::size_t Rank>
-        struct is_noalias_view_target<TensorViewND<T, Rank>> : std::bool_constant<!std::is_const_v<T>> {};
-
-        template<typename T>
-        struct is_noalias_view_target<DynTensorView<T>> : std::bool_constant<!std::is_const_v<T>> {};
-
         template<std::size_t N>
         [[nodiscard]] inline bool compute_contiguous_strides_checked(
             const std::array<std::size_t, N>& shape,

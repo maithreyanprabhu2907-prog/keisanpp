@@ -474,6 +474,31 @@ namespace keisan {
             return TensorViewND<T, Rank + 1>(detail::UncheckedViewTag{}, data_, new_shape, new_strides, numel_);
         }
 
+        template<std::size_t NewRank>
+            requires (NewRank >= Rank)
+        [[nodiscard]] constexpr TensorViewND<std::add_const_t<T>, NewRank> broadcast_to(
+            const std::array<std::size_t, NewRank>& target_shape
+        ) const {
+            std::array<std::ptrdiff_t, NewRank> new_strides{};
+            std::size_t new_numel = 0;
+            const auto bc_st = detail::compute_nd_broadcast_strides_checked(
+                std::span<const std::size_t>(shape_),
+                std::span<const std::ptrdiff_t>(strides_),
+                std::span<const std::size_t>(target_shape),
+                std::span<std::ptrdiff_t>(new_strides),
+                new_numel
+            );
+            if (bc_st != detail::ViewCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+                detail::report_nd_view_error(bc_st, "keisan: TensorViewND::broadcast_to incompatible shape or overflow");
+#endif
+                return {};
+            }
+            return TensorViewND<std::add_const_t<T>, NewRank>(
+                detail::UncheckedViewTag{}, data_, target_shape, new_strides, new_numel
+            );
+        }
+
         template<typename... Indices>
             requires (sizeof...(Indices) == Rank && (std::is_convertible_v<Indices, std::size_t> && ...))
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr T& operator()(Indices... indices) const noexcept {
@@ -958,7 +983,39 @@ namespace keisan {
             return DynTensorView(detail::UncheckedViewTag{}, data_, sh, st, numel_);
         }
 
+        [[nodiscard]] constexpr DynTensorView<std::add_const_t<T>> broadcast_to(
+            std::span<const std::size_t> target_shape,
+            std::span<std::ptrdiff_t> out_strides
+        ) const {
+            if (out_strides.size() < target_shape.size()) {
+#if !defined(KEISAN_NO_CHECKS)
+                detail::report_nd_view_error(
+                    detail::ViewCheckStatus::size_too_small,
+                    "keisan: DynTensorView::broadcast_to output strides span too small"
+                );
+#endif
+                return {};
+            }
+            auto st = out_strides.first(target_shape.size());
+            std::size_t new_numel = 0;
+            const auto bc_st = detail::compute_nd_broadcast_strides_checked(
+                shape_, strides_, target_shape, st, new_numel
+            );
+            if (bc_st != detail::ViewCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+                detail::report_nd_view_error(bc_st, "keisan: DynTensorView::broadcast_to incompatible shape or overflow");
+#endif
+                return {};
+            }
+            return DynTensorView<std::add_const_t<T>>(
+                detail::UncheckedViewTag{}, data_, target_shape, st, new_numel
+            );
+        }
+
     private:
+        template<typename U>
+        friend class DynTensorView;
+
         constexpr DynTensorView(
             detail::UncheckedViewTag,
             T* data,
@@ -972,5 +1029,22 @@ namespace keisan {
         std::span<const std::ptrdiff_t> strides_{};
         std::size_t numel_ = 0;
     };
+
+    namespace detail {
+        template<typename T, std::size_t Rank>
+        struct is_noalias_view_target<TensorViewND<T, Rank>> : std::bool_constant<!std::is_const_v<T>> {};
+
+        template<typename T>
+        struct is_noalias_view_target<DynTensorView<T>> : std::bool_constant<!std::is_const_v<T>> {};
+    } // namespace detail
+
+    template<typename T, std::size_t Rank, std::size_t NewRank>
+        requires (NewRank >= Rank)
+    [[nodiscard]] constexpr TensorViewND<std::add_const_t<T>, NewRank> broadcast_to(
+        const TensorViewND<T, Rank>& view,
+        const std::array<std::size_t, NewRank>& target_shape
+    ) {
+        return view.broadcast_to(target_shape);
+    }
 
 } // namespace keisan

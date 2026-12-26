@@ -1196,3 +1196,63 @@ TEST(EigenViewsDifferential, TriangularViewAllModesComplex) {
     test_eigen_triangular_complex<float, keisan::TriangularMode::UnitLower>(0x71B007ULL);
     test_eigen_triangular_complex<float, keisan::TriangularMode::UnitUpper>(0x71B008ULL);
 }
+
+TEST(EigenViewsTest, TensorViewNDBroadcastElementwiseAndNoAlias) {
+    using namespace keisan::ops;
+    Rng rng(13002);
+    constexpr std::size_t R = 7;
+    constexpr std::size_t C = 13;
+
+    const auto A_eig = make_row_major_matrix<double>(rng, R, C, -2.0, 2.0);
+    const auto B_eig = make_row_major_matrix<double>(rng, R, C, -2.0, 2.0);
+    const auto row_eig = rng.make_vector<double>(C, -1.5, 1.5);
+    const auto col_eig = rng.make_vector<double>(R, -1.5, 1.5);
+
+    std::vector<double> A_buf(A_eig.data(), A_eig.data() + R * C);
+    std::vector<double> B_buf(B_eig.data(), B_eig.data() + R * C);
+    std::vector<double> out_buf(R * C, 0.0);
+
+    keisan::TensorViewND<const double, 2> A(A_buf.data(), {R, C});
+    keisan::TensorViewND<const double, 2> B(B_buf.data(), {R, C});
+    keisan::TensorViewND<const double, 1> row_v(row_eig.data(), {C});
+    keisan::TensorViewND<const double, 2> col_v(col_eig.data(), {R, 1});
+    keisan::TensorViewND<double, 2> out(out_buf.data(), {R, C});
+
+    // Broadcast row + col + binary arithmetic
+    keisan::noalias(out) <<= (A + row_v) * col_v - B * 0.5;
+    RowMajorMatrix<double> expected =
+        ((A_eig.rowwise() + to_eigen_vec(row_eig).transpose()).array().colwise() *
+         to_eigen_vec(col_eig).array()) - (B_eig.array() * 0.5);
+    expect_vectors_near(
+        out_buf,
+        Eigen::Map<const Eigen::VectorXd>(expected.data(), static_cast<Eigen::Index>(R * C)),
+        Tolerance::for_type<double>(),
+        "TensorViewND broadcast (A + row) * col - 0.5*B vs Eigen"
+    );
+
+    // Transposed & reversed broadcast expression vs Eigen
+    std::vector<double> tr_out_buf(C * R, 0.0);
+    keisan::TensorViewND<double, 2> tr_out(tr_out_buf.data(), {C, R});
+    keisan::noalias(tr_out) <<= A.transpose().reverse(0) + B.transpose().reverse(1);
+    const RowMajorMatrix<double> exp_tr =
+        A_eig.transpose().colwise().reverse() + B_eig.transpose().rowwise().reverse();
+    expect_vectors_near(
+        tr_out_buf,
+        Eigen::Map<const Eigen::VectorXd>(exp_tr.data(), static_cast<Eigen::Index>(C * R)),
+        Tolerance::for_type<double>(),
+        "TensorViewND transpose+reverse add vs Eigen"
+    );
+
+    // Broadcast FMA & elementwise math ops vs Eigen arrays
+    out <<= keisan::exp(A * 0.25) + keisan::sin(row_v) + keisan::clamp(col_v, -0.5, 0.5);
+    const RowMajorMatrix<double> exp_math =
+        (A_eig.array() * 0.25).exp().matrix() +
+        (to_eigen_vec(row_eig).array().sin().matrix().transpose()).replicate(static_cast<Eigen::Index>(R), 1) +
+        (to_eigen_vec(col_eig).array().max(-0.5).min(0.5).matrix()).replicate(1, static_cast<Eigen::Index>(C));
+    expect_vectors_near(
+        out_buf,
+        Eigen::Map<const Eigen::VectorXd>(exp_math.data(), static_cast<Eigen::Index>(R * C)),
+        Tolerance::for_type<double>(),
+        "TensorViewND broadcast exp+sin+clamp vs Eigen"
+    );
+}

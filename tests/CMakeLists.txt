@@ -128,6 +128,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_nd_expr_test
+    SOURCES unit/nd_expr_test.cpp
+    LABELS unit
+)
+
+keisan_add_gtest(
     keisan_evaluator_traits_noalias_test
     SOURCES unit/evaluator_traits_noalias_test.cpp
     LABELS unit

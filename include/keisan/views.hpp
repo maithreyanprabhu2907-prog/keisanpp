@@ -10,6 +10,7 @@
 
 #include "views/checks.hpp"
 #include "views/tensor_view_nd.hpp"
+#include "views/nd_expr.hpp"
 #include "views/matrix_view.hpp"
 #include "views/tensor_view3d.hpp"
 #include "views/view_ops.hpp"

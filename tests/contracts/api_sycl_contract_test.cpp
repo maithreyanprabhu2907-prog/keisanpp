@@ -61,8 +61,22 @@ TEST(ApiSyclContract, SyclCompatibleViewsAndAstTypes) {
     static_assert(keisan::SyclCompatible<keisan::StridedSpan<const double>>);
     static_assert(keisan::SyclCompatible<keisan::MatrixView<double>>);
     static_assert(keisan::SyclCompatible<keisan::TensorView3D<double>>);
+    static_assert(keisan::SyclCompatible<keisan::TensorViewND<double, 2>>);
+    static_assert(keisan::SyclCompatible<keisan::TensorViewND<const double, 3>>);
     static_assert(keisan::SyclCompatible<decltype(bin_expr)>);
     static_assert(keisan::SyclCompatible<decltype(tern_expr)>);
+
+    keisan::TensorViewND<const double, 2> nd_a(dummy, {2, 4});
+    keisan::TensorViewND<const double, 1> nd_b(dummy, {4});
+    keisan::TensorViewND<const double, 2> nd_c(dummy, {2, 1});
+    auto nd_bc = keisan::broadcast_to(nd_b, std::array<std::size_t, 3>{2, 2, 4});
+    auto nd_unary = keisan::abs(nd_a);
+    auto nd_bin = 2.0 * nd_a + nd_b;
+    auto nd_tern = keisan::fma(nd_a, nd_b, nd_c);
+    static_assert(keisan::SyclCompatible<decltype(nd_bc)>);
+    static_assert(keisan::SyclCompatible<decltype(nd_unary)>);
+    static_assert(keisan::SyclCompatible<decltype(nd_bin)>);
+    static_assert(keisan::SyclCompatible<decltype(nd_tern)>);
 
     SUCCEED();
 }

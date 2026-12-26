@@ -218,6 +218,15 @@ headers:
   - tests/differential/eigen/test_views.cpp
   - verification/seahorn/seahorn_triangular_view.cpp
   - verification/alive2/triangular_view_equiv.cpp
+- path: include/keisan/views/nd_expr.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/nd_expr_test.cpp
+  - tests/contracts/api_sycl_contract_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_nd_broadcast.cpp
+  - verification/alive2/nd_broadcast_equiv.cpp
 public_namespaces:
 - name: keisan
 - name: keisan::ops
@@ -6588,4 +6597,88 @@ symbols:
   - tests/death/deterministic_abort_death_test.cpp
   - tests/differential/eigen/test_views.cpp
   - verification/alive2/triangular_view_equiv.cpp
+  reason: null
+- symbol: keisan::broadcast_to
+  kind: function_template
+  headers:
+  - include/keisan/views.hpp
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/tensor_view_nd.hpp
+    line: 530
+    ast_kind: CXXMethodDecl
+  - header: include/keisan/views/tensor_view_nd.hpp
+    line: 985
+    ast_kind: CXXMethodDecl
+  - header: include/keisan/views/tensor_view_nd.hpp
+    line: 1020
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/nd_expr_test.cpp
+  - tests/contracts/api_sycl_contract_test.cpp
+  - verification/seahorn/seahorn_nd_broadcast.cpp
+  reason: null
+- symbol: keisan::NDExpression
+  kind: concept
+  headers:
+  - include/keisan/views.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/nd_expr.hpp
+    line: 1470
+    ast_kind: ConceptDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/nd_expr_test.cpp
+  reason: null
+- symbol: keisan::NDOperand
+  kind: concept
+  headers:
+  - include/keisan/views.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/nd_expr.hpp
+    line: 1473
+    ast_kind: ConceptDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/nd_expr_test.cpp
+  - tests/contracts/api_sycl_contract_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/nd_broadcast_equiv.cpp
+  reason: null
+- symbol: keisan::assign (N-D overloads)
+  kind: function_template
+  headers:
+  - include/keisan/views.hpp
+  declaration_count: 6
+  declarations:
+  - header: include/keisan/views/nd_expr.hpp
+    line: 1480
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/nd_expr_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/nd_broadcast_equiv.cpp
+  reason: null
+- symbol: keisan::ops::operator<<= (N-D overloads)
+  kind: function_template
+  headers:
+  - include/keisan/views.hpp
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/views/nd_expr.hpp
+    line: 1550
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/nd_expr_test.cpp
+  - tests/differential/eigen/test_views.cpp
   reason: null

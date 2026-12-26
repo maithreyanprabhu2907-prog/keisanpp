@@ -757,6 +757,111 @@ namespace keisan {
             return ViewCheckStatus::ok;
         }
 
+        [[nodiscard]] constexpr ViewCheckStatus check_nd_broadcast_shape(
+            std::span<const std::size_t> src_shape,
+            std::span<const std::size_t> dst_shape
+        ) noexcept {
+            if (src_shape.size() > dst_shape.size()) {
+                return ViewCheckStatus::rank_mismatch;
+            }
+            const std::size_t lead = dst_shape.size() - src_shape.size();
+            for (std::size_t d = 0; d < src_shape.size(); ++d) {
+                const std::size_t s = src_shape[d];
+                const std::size_t t = dst_shape[d + lead];
+                if (s != t && s != 1) {
+                    return ViewCheckStatus::shape_mismatch;
+                }
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus compute_nd_common_broadcast_shape_checked(
+            std::span<const std::size_t> shape_a,
+            std::span<const std::size_t> shape_b,
+            std::span<std::size_t> out_shape,
+            std::size_t& out_numel
+        ) noexcept {
+            const std::size_t rank_a = shape_a.size();
+            const std::size_t rank_b = shape_b.size();
+            const std::size_t out_rank = (rank_a > rank_b) ? rank_a : rank_b;
+            if (out_shape.size() != out_rank) {
+                return ViewCheckStatus::rank_mismatch;
+            }
+            const std::size_t lead_a = out_rank - rank_a;
+            const std::size_t lead_b = out_rank - rank_b;
+            std::size_t total = 1;
+            for (std::size_t d = 0; d < out_rank; ++d) {
+                const std::size_t a = (d >= lead_a) ? shape_a[d - lead_a] : std::size_t{1};
+                const std::size_t b = (d >= lead_b) ? shape_b[d - lead_b] : std::size_t{1};
+                std::size_t dim = 0;
+                if (a == b) {
+                    dim = a;
+                } else if (a == 1) {
+                    dim = b;
+                } else if (b == 1) {
+                    dim = a;
+                } else {
+                    return ViewCheckStatus::shape_mismatch;
+                }
+                out_shape[d] = dim;
+                if (!detail::checked_size_mul(total, dim, total)) {
+                    return ViewCheckStatus::overflow;
+                }
+            }
+            out_numel = total;
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus compute_nd_broadcast_strides_checked(
+            std::span<const std::size_t> src_shape,
+            std::span<const std::ptrdiff_t> src_strides,
+            std::span<const std::size_t> dst_shape,
+            std::span<std::ptrdiff_t> out_strides,
+            std::size_t& out_numel
+        ) noexcept {
+            if (check_nd_rank_match(src_shape.size(), src_strides.size()) != ViewCheckStatus::ok ||
+                check_nd_rank_match(dst_shape.size(), out_strides.size()) != ViewCheckStatus::ok) {
+                return ViewCheckStatus::rank_mismatch;
+            }
+            const ViewCheckStatus bc_st = check_nd_broadcast_shape(src_shape, dst_shape);
+            if (bc_st != ViewCheckStatus::ok) {
+                return bc_st;
+            }
+            std::size_t dst_numel = 0;
+            const ViewCheckStatus sh_st = check_nd_shape(dst_shape, dst_numel);
+            if (sh_st != ViewCheckStatus::ok) {
+                return sh_st;
+            }
+            const ViewCheckStatus st_st = check_nd_strides(src_shape, src_strides);
+            if (st_st != ViewCheckStatus::ok) {
+                return st_st;
+            }
+            const std::size_t lead = dst_shape.size() - src_shape.size();
+            for (std::size_t d = 0; d < lead; ++d) {
+                out_strides[d] = 0;
+            }
+            for (std::size_t d = 0; d < src_shape.size(); ++d) {
+                out_strides[d + lead] = (src_shape[d] == 1) ? std::ptrdiff_t{0} : src_strides[d];
+            }
+            out_numel = dst_numel;
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr bool has_nd_zero_stride_on_multi_extent(
+            std::span<const std::size_t> shape,
+            std::span<const std::ptrdiff_t> strides
+        ) noexcept {
+            if (shape.size() != strides.size()) {
+                return true;
+            }
+            for (std::size_t d = 0; d < shape.size(); ++d) {
+                if (shape[d] > 1 && strides[d] == 0) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         template<std::size_t Rank>
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr std::ptrdiff_t compute_nd_linear_offset(
             const std::array<std::size_t, Rank>& idx,
