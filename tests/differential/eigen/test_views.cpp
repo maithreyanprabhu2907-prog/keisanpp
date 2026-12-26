@@ -945,3 +945,254 @@ TEST(EigenViewsDifferential, DiagonalViewFloatDoubleComplex) {
         Eigen::Map<const Eigen::Matrix<cd, Eigen::Dynamic, 1>>(eig_dense.data(), static_cast<Eigen::Index>(rows * rows)),
         1e-12, "DiagonalView complex to_dense");
 }
+
+namespace {
+
+template<keisan::TriangularMode Mode>
+constexpr unsigned int to_eigen_tri_mode() noexcept {
+    if constexpr (Mode == keisan::TriangularMode::Lower) return Eigen::Lower;
+    if constexpr (Mode == keisan::TriangularMode::Upper) return Eigen::Upper;
+    if constexpr (Mode == keisan::TriangularMode::UnitLower) return Eigen::UnitLower;
+    return Eigen::UnitUpper;
+}
+
+template<typename Real, keisan::TriangularMode Mode>
+void test_eigen_triangular_real(std::uint64_t seed) {
+    Rng rng(seed);
+    constexpr std::size_t n = 9;
+    constexpr std::size_t k = 6;
+    constexpr std::size_t m = 5;
+    const Real qnan = std::numeric_limits<Real>::quiet_NaN();
+    const bool is_lower = (Mode == keisan::TriangularMode::Lower || Mode == keisan::TriangularMode::UnitLower);
+    const bool is_unit = (Mode == keisan::TriangularMode::UnitLower || Mode == keisan::TriangularMode::UnitUpper);
+    const Tolerance tol = Tolerance::for_type<Real>();
+
+    std::vector<Real> t_buf(n * n, qnan);
+    RowMajorMatrix<Real> eig_raw(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n));
+    eig_raw.setConstant(qnan);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const bool keep = (i == j) ? !is_unit : (is_lower ? (i > j) : (i < j));
+            if (keep) {
+                Real v = (i == j)
+                    ? (rng.uniform<Real>(Real{1.5}, Real{3.0}) * ((i & 1u) ? Real{-1} : Real{1}))
+                    : rng.uniform<Real>(Real{-0.3}, Real{0.3});
+                t_buf[i * n + j] = v;
+                eig_raw(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+            }
+        }
+    }
+
+    constexpr unsigned int eig_mode = to_eigen_tri_mode<Mode>();
+    const auto eig_tri = eig_raw.template triangularView<eig_mode>();
+    const auto eig_trit = eig_raw.transpose().template triangularView<
+        to_eigen_tri_mode<keisan::detail::effective_triangular_mode(Mode, keisan::TriangularOp::Transpose)>()>();
+    const RowMajorMatrix<Real> eig_dense = eig_tri.toDenseMatrix();
+
+    const auto x_vec = rng.make_vector<Real>(n, Real{-2}, Real{2});
+    const auto b_vec = rng.make_vector<Real>(n, Real{-2}, Real{2});
+    const auto B_eig = make_row_major_matrix<Real>(rng, n, k, Real{-1.5}, Real{1.5});
+    const auto A_eig = make_row_major_matrix<Real>(rng, m, n, Real{-1.5}, Real{1.5});
+    std::vector<Real> B_buf(B_eig.data(), B_eig.data() + n * k);
+    std::vector<Real> A_buf(A_eig.data(), A_eig.data() + m * n);
+
+    keisan::TriangularView<keisan::MatrixView<const Real>, Mode> kt(
+        keisan::MatrixView<const Real>(t_buf.data(), n, n));
+
+    std::vector<Real> y(n, qnan), yt(n, qnan), sol(n, qnan), solt(n, qnan);
+    std::vector<Real> dense_out(n * n, qnan);
+    std::vector<Real> tb_out(n * k, qnan), ttb_out(n * k, qnan);
+    std::vector<Real> at_out(m * n, qnan), att_out(m * n, qnan);
+
+    keisan::matvec(kt, std::span<const Real>(x_vec), std::span<Real>(y));
+    keisan::matvec<keisan::TriangularOp::Transpose>(kt, std::span<const Real>(x_vec), std::span<Real>(yt));
+    ASSERT_EQ(keisan::triangular_solve(kt, std::span<const Real>(b_vec), std::span<Real>(sol)),
+              keisan::StructuredSolveStatus::ok);
+    ASSERT_EQ(keisan::triangular_solve<keisan::TriangularOp::Transpose>(kt, std::span<const Real>(b_vec), std::span<Real>(solt)),
+              keisan::StructuredSolveStatus::ok);
+    keisan::to_dense(kt, keisan::MatrixView<Real>(dense_out.data(), n, n));
+    keisan::triangular_product(kt, keisan::MatrixView<const Real>(B_buf.data(), n, k),
+                               keisan::MatrixView<Real>(tb_out.data(), n, k));
+    keisan::triangular_product<keisan::TriangularOp::Transpose>(
+        kt, keisan::MatrixView<const Real>(B_buf.data(), n, k),
+        keisan::MatrixView<Real>(ttb_out.data(), n, k));
+    keisan::triangular_product(keisan::MatrixView<const Real>(A_buf.data(), m, n), kt,
+                               keisan::MatrixView<Real>(at_out.data(), m, n));
+    keisan::triangular_product<keisan::TriangularOp::Transpose>(
+        keisan::MatrixView<const Real>(A_buf.data(), m, n), kt,
+        keisan::MatrixView<Real>(att_out.data(), m, n));
+
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> eig_x = to_eigen_vec(x_vec);
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> eig_b = to_eigen_vec(b_vec);
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> y_ref = eig_tri * eig_x;
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> yt_ref = eig_trit * eig_x;
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> sol_ref = eig_tri.solve(eig_b);
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> solt_ref = eig_trit.solve(eig_b);
+    const RowMajorMatrix<Real> tb_ref = eig_tri * B_eig;
+    const RowMajorMatrix<Real> ttb_ref = eig_trit * B_eig;
+    const RowMajorMatrix<Real> at_ref = A_eig * eig_tri;
+    const RowMajorMatrix<Real> att_ref = A_eig * eig_trit;
+
+    expect_vectors_near(y, y_ref, tol, "TriangularView real matvec vs Eigen");
+    expect_vectors_near(yt, yt_ref, tol, "TriangularView real matvec^T vs Eigen");
+    expect_vectors_near(sol, sol_ref, tol, "TriangularView real solve vs Eigen");
+    expect_vectors_near(solt, solt_ref, tol, "TriangularView real solve^T vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(dense_out.data(), n, n), eig_dense,
+                         tol, "TriangularView real to_dense vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(tb_out.data(), n, k), tb_ref,
+                         tol, "TriangularView real T*B vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(ttb_out.data(), n, k), ttb_ref,
+                         tol, "TriangularView real T^T*B vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(at_out.data(), m, n), at_ref,
+                         tol, "TriangularView real A*T vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(att_out.data(), m, n), att_ref,
+                         tol, "TriangularView real A*T^T vs Eigen");
+}
+
+template<typename Real, keisan::TriangularMode Mode>
+void test_eigen_triangular_complex(std::uint64_t seed) {
+    using C = std::complex<Real>;
+    Rng rng(seed);
+    constexpr std::size_t n = 8;
+    constexpr std::size_t k = 5;
+    constexpr std::size_t m = 4;
+    const Real qnan = std::numeric_limits<Real>::quiet_NaN();
+    const C cnan(qnan, qnan);
+    const bool is_lower = (Mode == keisan::TriangularMode::Lower || Mode == keisan::TriangularMode::UnitLower);
+    const bool is_unit = (Mode == keisan::TriangularMode::UnitLower || Mode == keisan::TriangularMode::UnitUpper);
+    const double tol = std::is_same_v<Real, float> ? 1e-4 : 1e-11;
+
+    std::vector<C> t_buf(n * n, cnan);
+    RowMajorMatrix<C> eig_raw(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n));
+    eig_raw.setConstant(cnan);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const bool keep = (i == j) ? !is_unit : (is_lower ? (i > j) : (i < j));
+            if (keep) {
+                const C v = (i == j)
+                    ? C(rng.uniform<Real>(Real{1.8}, Real{3.2}), rng.uniform<Real>(Real{-0.5}, Real{0.5}))
+                    : C(rng.uniform<Real>(Real{-0.25}, Real{0.25}), rng.uniform<Real>(Real{-0.25}, Real{0.25}));
+                t_buf[i * n + j] = v;
+                eig_raw(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+            }
+        }
+    }
+
+    constexpr unsigned int eig_mode = to_eigen_tri_mode<Mode>();
+    constexpr unsigned int eig_tmode =
+        to_eigen_tri_mode<keisan::detail::effective_triangular_mode(Mode, keisan::TriangularOp::ConjTranspose)>();
+    const auto eig_tri = eig_raw.template triangularView<eig_mode>();
+    const auto eig_trih = eig_raw.adjoint().template triangularView<eig_tmode>();
+
+    std::vector<C> x_vec(n), b_vec(n);
+    Eigen::Matrix<C, Eigen::Dynamic, 1> eig_x(static_cast<Eigen::Index>(n));
+    Eigen::Matrix<C, Eigen::Dynamic, 1> eig_b(static_cast<Eigen::Index>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        x_vec[i] = C(rng.uniform<Real>(Real{-2}, Real{2}), rng.uniform<Real>(Real{-2}, Real{2}));
+        b_vec[i] = C(rng.uniform<Real>(Real{-2}, Real{2}), rng.uniform<Real>(Real{-2}, Real{2}));
+        eig_x(static_cast<Eigen::Index>(i)) = x_vec[i];
+        eig_b(static_cast<Eigen::Index>(i)) = b_vec[i];
+    }
+
+    RowMajorMatrix<C> B_eig(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(k));
+    std::vector<C> B_buf(n * k);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < k; ++j) {
+            const C v(rng.uniform<Real>(Real{-1.2}, Real{1.2}), rng.uniform<Real>(Real{-1.2}, Real{1.2}));
+            B_buf[i * k + j] = v;
+            B_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+        }
+    }
+
+    RowMajorMatrix<C> A_eig(static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n));
+    std::vector<C> A_buf(m * n);
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const C v(rng.uniform<Real>(Real{-1.2}, Real{1.2}), rng.uniform<Real>(Real{-1.2}, Real{1.2}));
+            A_buf[i * n + j] = v;
+            A_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+        }
+    }
+
+    keisan::TriangularView<keisan::MatrixView<const C>, Mode> kt(
+        keisan::MatrixView<const C>(t_buf.data(), n, n));
+
+    std::vector<C> y(n, cnan), yh(n, cnan), sol(n, cnan), solh(n, cnan);
+    std::vector<C> tb_out(n * k, cnan), thb_out(n * k, cnan);
+    std::vector<C> at_out(m * n, cnan), ath_out(m * n, cnan);
+
+    keisan::matvec(kt, std::span<const C>(x_vec), std::span<C>(y));
+    keisan::matvec<keisan::TriangularOp::ConjTranspose>(kt, std::span<const C>(x_vec), std::span<C>(yh));
+    ASSERT_EQ(keisan::triangular_solve(kt, std::span<const C>(b_vec), std::span<C>(sol)),
+              keisan::StructuredSolveStatus::ok);
+    ASSERT_EQ(keisan::triangular_solve<keisan::TriangularOp::ConjTranspose>(kt, std::span<const C>(b_vec), std::span<C>(solh)),
+              keisan::StructuredSolveStatus::ok);
+    keisan::triangular_product(kt, keisan::MatrixView<const C>(B_buf.data(), n, k),
+                               keisan::MatrixView<C>(tb_out.data(), n, k));
+    keisan::triangular_product<keisan::TriangularOp::ConjTranspose>(
+        kt, keisan::MatrixView<const C>(B_buf.data(), n, k),
+        keisan::MatrixView<C>(thb_out.data(), n, k));
+    keisan::triangular_product(keisan::MatrixView<const C>(A_buf.data(), m, n), kt,
+                               keisan::MatrixView<C>(at_out.data(), m, n));
+    keisan::triangular_product<keisan::TriangularOp::ConjTranspose>(
+        keisan::MatrixView<const C>(A_buf.data(), m, n), kt,
+        keisan::MatrixView<C>(ath_out.data(), m, n));
+
+    const Eigen::Matrix<C, Eigen::Dynamic, 1> y_ref = eig_tri * eig_x;
+    const Eigen::Matrix<C, Eigen::Dynamic, 1> yh_ref = eig_trih * eig_x;
+    const Eigen::Matrix<C, Eigen::Dynamic, 1> sol_ref = eig_tri.solve(eig_b);
+    const Eigen::Matrix<C, Eigen::Dynamic, 1> solh_ref = eig_trih.solve(eig_b);
+    const RowMajorMatrix<C> tb_ref = eig_tri * B_eig;
+    const RowMajorMatrix<C> thb_ref = eig_trih * B_eig;
+    const RowMajorMatrix<C> at_ref = A_eig * eig_tri;
+    const RowMajorMatrix<C> ath_ref = A_eig * eig_trih;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        expect_complex_near(y[i], y_ref(static_cast<Eigen::Index>(i)), tol, "TriangularView complex matvec vs Eigen");
+        expect_complex_near(yh[i], yh_ref(static_cast<Eigen::Index>(i)), tol, "TriangularView complex matvec^H vs Eigen");
+        expect_complex_near(sol[i], sol_ref(static_cast<Eigen::Index>(i)), tol, "TriangularView complex solve vs Eigen");
+        expect_complex_near(solh[i], solh_ref(static_cast<Eigen::Index>(i)), tol, "TriangularView complex solve^H vs Eigen");
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < k; ++j) {
+            expect_complex_near(tb_out[i * k + j], tb_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                                tol, "TriangularView complex T*B vs Eigen");
+            expect_complex_near(thb_out[i * k + j], thb_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                                tol, "TriangularView complex T^H*B vs Eigen");
+        }
+    }
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            expect_complex_near(at_out[i * n + j], at_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                                tol, "TriangularView complex A*T vs Eigen");
+            expect_complex_near(ath_out[i * n + j], ath_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                                tol, "TriangularView complex A*T^H vs Eigen");
+        }
+    }
+}
+
+} // namespace
+
+TEST(EigenViewsDifferential, TriangularViewAllModesReal) {
+    KEISAN_CONTRACT("views.triangular");
+    test_eigen_triangular_real<double, keisan::TriangularMode::Lower>(0x71A001ULL);
+    test_eigen_triangular_real<double, keisan::TriangularMode::Upper>(0x71A002ULL);
+    test_eigen_triangular_real<double, keisan::TriangularMode::UnitLower>(0x71A003ULL);
+    test_eigen_triangular_real<double, keisan::TriangularMode::UnitUpper>(0x71A004ULL);
+    test_eigen_triangular_real<float, keisan::TriangularMode::Lower>(0x71A005ULL);
+    test_eigen_triangular_real<float, keisan::TriangularMode::Upper>(0x71A006ULL);
+    test_eigen_triangular_real<float, keisan::TriangularMode::UnitLower>(0x71A007ULL);
+    test_eigen_triangular_real<float, keisan::TriangularMode::UnitUpper>(0x71A008ULL);
+}
+
+TEST(EigenViewsDifferential, TriangularViewAllModesComplex) {
+    KEISAN_CONTRACT("views.triangular");
+    test_eigen_triangular_complex<double, keisan::TriangularMode::Lower>(0x71B001ULL);
+    test_eigen_triangular_complex<double, keisan::TriangularMode::Upper>(0x71B002ULL);
+    test_eigen_triangular_complex<double, keisan::TriangularMode::UnitLower>(0x71B003ULL);
+    test_eigen_triangular_complex<double, keisan::TriangularMode::UnitUpper>(0x71B004ULL);
+    test_eigen_triangular_complex<float, keisan::TriangularMode::Lower>(0x71B005ULL);
+    test_eigen_triangular_complex<float, keisan::TriangularMode::Upper>(0x71B006ULL);
+    test_eigen_triangular_complex<float, keisan::TriangularMode::UnitLower>(0x71B007ULL);
+    test_eigen_triangular_complex<float, keisan::TriangularMode::UnitUpper>(0x71B008ULL);
+}

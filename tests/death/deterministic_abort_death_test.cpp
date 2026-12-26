@@ -483,3 +483,73 @@ TEST(DeterministicAbortDeath, NoAliasDiagonalToDenseOverlapAbortsInDebug) {
     KEISAN_EXPECT_ABORT(run());
 #endif
 }
+
+TEST(DeterministicAbortDeath, NoAliasTriangularMatvecOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.triangular.matvec");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 4> t{2.0, 0.0, 1.0, 3.0};
+        std::array<double, 2> x{1.0, 2.0};
+        keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Lower> L(
+            keisan::MatrixView<const double>(t.data(), 2, 2));
+        keisan::matvec(L, std::span<const double>(x), keisan::noalias(x));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasTriangularSolveOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.triangular.solve");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 4> t{2.0, 0.0, 1.0, 3.0};
+        std::array<double, 2> b{1.0, 2.0};
+        keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Lower> L(
+            keisan::MatrixView<const double>(t.data(), 2, 2));
+        const auto st = keisan::triangular_solve(L, std::span<const double>(b), keisan::noalias(b));
+        (void)st;
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasTriangularToDenseOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.triangular.to_dense");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 4> t{2.0, 0.0, 1.0, 3.0};
+        keisan::MatrixView<double> M(t.data(), 2, 2);
+        keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Lower> L{
+            keisan::MatrixView<const double>(M)};
+        keisan::to_dense(L, keisan::noalias(M));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasTriangularProductOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.triangular.product");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    auto run = [] {
+        std::array<double, 4> t{2.0, 0.0, 1.0, 3.0};
+        std::array<double, 4> b{1.0, 2.0, 3.0, 4.0};
+        keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Lower> L(
+            keisan::MatrixView<const double>(t.data(), 2, 2));
+        keisan::MatrixView<double> B(b.data(), 2, 2);
+        keisan::triangular_product(L, keisan::MatrixView<const double>(B), keisan::noalias(B));
+    };
+    KEISAN_EXPECT_ABORT(run());
+#endif
+}

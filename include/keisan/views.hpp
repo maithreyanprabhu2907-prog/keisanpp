@@ -15,3 +15,4 @@
 #include "views/view_ops.hpp"
 #include "views/self_adjoint_view.hpp"
 #include "views/diagonal_view.hpp"
+#include "views/triangular_view.hpp"

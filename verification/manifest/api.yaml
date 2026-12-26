@@ -205,8 +205,19 @@ headers:
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/diagonal_view_test.cpp
+  - tests/unit/triangular_view_test.cpp
   - tests/differential/eigen/test_views.cpp
   - verification/seahorn/seahorn_diagonal_view.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+- path: include/keisan/views/triangular_view.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+  - verification/alive2/triangular_view_equiv.cpp
 public_namespaces:
 - name: keisan
 - name: keisan::ops
@@ -6365,8 +6376,9 @@ symbols:
   headers:
   - include/keisan/views/diagonal_view.hpp
   - include/keisan/views/self_adjoint_view.hpp
+  - include/keisan/views/triangular_view.hpp
   primary_line: 779
-  declaration_count: 6
+  declaration_count: 9
   declarations:
   - header: include/keisan/views/self_adjoint_view.hpp
     line: 779
@@ -6386,11 +6398,194 @@ symbols:
   - header: include/keisan/views/diagonal_view.hpp
     line: 1374
     ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1453
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1464
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1475
+    ast_kind: FunctionTemplateDecl
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/self_adjoint_view_test.cpp
   - tests/unit/diagonal_view_test.cpp
+  - tests/unit/triangular_view_test.cpp
   - tests/death/deterministic_abort_death_test.cpp
   - tests/differential/eigen/test_views.cpp
+  reason: null
+- symbol: keisan::TriangularMode
+  kind: enum
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 26
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 26
+    ast_kind: EnumDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+  reason: null
+- symbol: keisan::TriangularOp
+  kind: enum
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 33
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 33
+    ast_kind: EnumDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+  reason: null
+- symbol: keisan::TriangularAccess
+  kind: struct
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 39
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 39
+    ast_kind: CXXRecordDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+  reason: null
+- symbol: keisan::TriangularView
+  kind: class_template
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 305
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 305
+    ast_kind: ClassTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+  - verification/alive2/triangular_view_equiv.cpp
+  reason: null
+- symbol: keisan::triangular_solve
+  kind: function_template
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 1408
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1408
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1422
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1437
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_triangular_view.cpp
+  - verification/alive2/triangular_view_equiv.cpp
+  reason: null
+- symbol: keisan::triangular_copy
+  kind: function_template
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 1504
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1504
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1516
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1528
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  reason: null
+- symbol: keisan::triangular_scale
+  kind: function_template
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 1558
+  declaration_count: 4
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1558
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1570
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1583
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1596
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  reason: null
+- symbol: keisan::triangular_product
+  kind: function_template
+  headers:
+  - include/keisan/views/triangular_view.hpp
+  primary_line: 1627
+  declaration_count: 6
+  declarations:
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1627
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1641
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1655
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1685
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1699
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/triangular_view.hpp
+    line: 1713
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/triangular_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/alive2/triangular_view_equiv.cpp
   reason: null
