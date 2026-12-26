@@ -44,6 +44,55 @@ namespace keisan::detail {
 
         enum class OverlapKind : std::uint8_t { None, Exact, Partial };
 
+        enum class AliasPreconditionStatus : std::uint8_t { ok = 0, overlap, overflow };
+
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr AliasPreconditionStatus check_disjoint_range(
+            std::uintptr_t a_beg,
+            std::size_t a_bytes,
+            std::uintptr_t b_beg,
+            std::size_t b_bytes
+        ) noexcept {
+            if (a_beg == 0 || b_beg == 0 || a_bytes == 0 || b_bytes == 0) {
+                return AliasPreconditionStatus::ok;
+            }
+            constexpr auto kMaxAddr = std::numeric_limits<std::uintptr_t>::max();
+            const auto a_len = static_cast<std::uintptr_t>(a_bytes);
+            const auto b_len = static_cast<std::uintptr_t>(b_bytes);
+            if (a_len > kMaxAddr - a_beg || b_len > kMaxAddr - b_beg) {
+                return AliasPreconditionStatus::overflow;
+            }
+            const auto a_end = a_beg + a_len;
+            const auto b_end = b_beg + b_len;
+            if (addr_ranges_overlap(a_beg, a_end, b_beg, b_end)) {
+                return AliasPreconditionStatus::overlap;
+            }
+            return AliasPreconditionStatus::ok;
+        }
+
+        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool strided_span_byte_size_checked(
+            std::size_t size,
+            std::size_t stride,
+            std::size_t elem_size,
+            std::size_t& out_bytes
+        ) noexcept {
+            if (size == 0 || elem_size == 0) {
+                out_bytes = 0;
+                return true;
+            }
+            if (stride == 0) {
+                out_bytes = elem_size;
+                return true;
+            }
+            std::size_t span_off = 0;
+            std::size_t span_elems = 0;
+            if (!checked_size_mul(size - 1, stride, span_off) ||
+                !checked_size_add(span_off, 1, span_elems) ||
+                !checked_size_mul(span_elems, elem_size, out_bytes)) {
+                return false;
+            }
+            return true;
+        }
+
         [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr OverlapKind combine_overlap(OverlapKind a, OverlapKind b) noexcept {
             if (a == OverlapKind::Partial || b == OverlapKind::Partial) return OverlapKind::Partial;
             if (a == OverlapKind::Exact || b == OverlapKind::Exact) return OverlapKind::Exact;

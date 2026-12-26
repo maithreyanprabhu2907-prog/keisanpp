@@ -5946,3 +5946,69 @@ symbols:
     line: 355
     ast_kind: FunctionTemplateDecl
   reason: null
+- symbol: keisan::evaluator_traits
+  kind: class_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 764
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/core/ast.hpp
+    line: 764
+    ast_kind: ClassTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/evaluator_traits_noalias_test.cpp
+  reason: null
+- symbol: keisan::NoAliasProxy
+  kind: class_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 588
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/core/operators.hpp
+    line: 588
+    ast_kind: ClassTemplateDecl
+  - header: include/keisan/core/operators.hpp
+    line: 591
+    ast_kind: ClassTemplatePartialSpecializationDecl
+  - header: include/keisan/core/operators.hpp
+    line: 658
+    ast_kind: ClassTemplatePartialSpecializationDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/evaluator_traits_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_kcore.cpp
+  reason: null
+- symbol: keisan::noalias
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 726
+  declaration_count: 4
+  declarations:
+  - header: include/keisan/core/operators.hpp
+    line: 726
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/core/operators.hpp
+    line: 731
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/core/operators.hpp
+    line: 734
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/core/operators.hpp
+    line: 737
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/evaluator_traits_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_kcore.cpp
+  - verification/seahorn/seahorn_noalias.cpp
+  - verification/alive2/noalias_assign_equiv.cpp
+  reason: null

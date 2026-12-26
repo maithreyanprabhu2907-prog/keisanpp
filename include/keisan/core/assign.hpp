@@ -410,8 +410,12 @@ namespace keisan {
             CompoundFn fn) noexcept {
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
+            constexpr std::size_t Unroll = evaluator_traits<StorageT>::unroll_hint;
             // Never read past the source view even when size checks are compiled out.
             if (storage.size() < n) { n = storage.size(); }
+            if constexpr (RestrictDst) {
+                detail::assert_expr_no_alias(storage, p, n * sizeof(T));
+            }
             auto load_p = [&](std::size_t idx) -> V {
                 if constexpr (DstAligned) { return V::loada(p + idx); }
                 else { return V::loadu(p + idx); }
@@ -425,23 +429,36 @@ namespace keisan {
                 else { v.storeu(p + idx); }
             };
             std::size_t i = 0;
-            for (; i + 4 * W <= n; i += 4 * W) {
-                V va0 = load_p(i);
-                V va1 = load_p(i + W);
-                V va2 = load_p(i + 2 * W);
-                V va3 = load_p(i + 3 * W);
-                const V vb0 = eval_s(i);
-                const V vb1 = eval_s(i + W);
-                const V vb2 = eval_s(i + 2 * W);
-                const V vb3 = eval_s(i + 3 * W);
-                fn(va0, vb0);
-                fn(va1, vb1);
-                fn(va2, vb2);
-                fn(va3, vb3);
-                store_p(i, va0);
-                store_p(i + W, va1);
-                store_p(i + 2 * W, va2);
-                store_p(i + 3 * W, va3);
+            if constexpr (Unroll >= 4) {
+                for (; i + 4 * W <= n; i += 4 * W) {
+                    V va0 = load_p(i);
+                    V va1 = load_p(i + W);
+                    V va2 = load_p(i + 2 * W);
+                    V va3 = load_p(i + 3 * W);
+                    const V vb0 = eval_s(i);
+                    const V vb1 = eval_s(i + W);
+                    const V vb2 = eval_s(i + 2 * W);
+                    const V vb3 = eval_s(i + 3 * W);
+                    fn(va0, vb0);
+                    fn(va1, vb1);
+                    fn(va2, vb2);
+                    fn(va3, vb3);
+                    store_p(i, va0);
+                    store_p(i + W, va1);
+                    store_p(i + 2 * W, va2);
+                    store_p(i + 3 * W, va3);
+                }
+            } else if constexpr (Unroll >= 2) {
+                for (; i + 2 * W <= n; i += 2 * W) {
+                    V va0 = load_p(i);
+                    V va1 = load_p(i + W);
+                    const V vb0 = eval_s(i);
+                    const V vb1 = eval_s(i + W);
+                    fn(va0, vb0);
+                    fn(va1, vb1);
+                    store_p(i, va0);
+                    store_p(i + W, va1);
+                }
             }
             for (; i + W <= n; i += W) {
                 V va = load_p(i);
@@ -734,6 +751,167 @@ namespace keisan {
             requires (!std::is_const_v<T>)
         inline void assign_zero_malloc(StridedSpan<T> dst, const Src& src, WorkspaceArena& arena) {
             assign_strided_impl(dst, src, arena);
+        }
+
+        // ============================================================================
+        // Explicit noalias fast paths (skip runtime overlap classification;
+        // debug-only disjointness assertion via KEISAN_ASSERT_NO_ALIAS).
+        // ============================================================================
+
+        template<std::size_t StaticExtent = std::dynamic_extent, typename T, VectorOperand Src>
+        KEISAN_HOST_DEVICE_INLINE void assign_fixed_extent_noalias_impl(T* dst, std::size_t count, const Src& src) {
+            KEISAN_CHECK_SIZE_EQ(count, src.size(), "keisan: destination size mismatch in noalias assign");
+            if (count == 0) return;
+            decltype(auto) storage = detail::as_operand_ref(src);
+            using StorageT = std::remove_cvref_t<decltype(storage)>;
+            constexpr std::size_t EffectiveExtent =
+                (StaticExtent != std::dynamic_extent) ? StaticExtent : detail::static_extent_v<StorageT>;
+            const std::size_t loop_count =
+                (EffectiveExtent != std::dynamic_extent) ? EffectiveExtent : count;
+            detail::assert_expr_no_alias(storage, dst, loop_count * sizeof(T));
+#if !defined(__SYCL_DEVICE_ONLY__)
+            if constexpr (is_same_type_trivially_copyable_vec_ref_v<StorageT, T>) {
+                std::memcpy(dst, storage.data(), loop_count * sizeof(T));
+                return;
+            } else
+#endif
+            {
+                if constexpr (simd::is_supported_v<T>) {
+                    using V = simd::SimdVec<T>;
+                    if constexpr (detail::can_eval_simd_v<StorageT, V>) {
+                        dispatch_assign_simd<EffectiveExtent, true>(dst, count, storage);
+                        return;
+                    }
+                }
+                T* KEISAN_RESTRICT dst_r = dst;
+                if constexpr (EffectiveExtent != std::dynamic_extent) {
+                    KEISAN_PRAGMA_SIMD
+                    for (std::size_t i = 0; i < EffectiveExtent; ++i) {
+                        dst_r[i] = static_cast<T>(storage[i]);
+                    }
+                } else {
+                    KEISAN_PRAGMA_SIMD
+                    for (std::size_t i = 0; i < count; ++i) {
+                        dst_r[i] = static_cast<T>(storage[i]);
+                    }
+                }
+            }
+        }
+
+        template<typename T, typename Alloc, VectorOperand Src>
+        KEISAN_FORCE_INLINE void assign_noalias(std::vector<T, Alloc>& dst, const Src& src) {
+            const std::size_t n = src.size();
+            if (dst.capacity() < n) [[unlikely]] {
+                KEISAN_THROW_OR_ABORT(std::length_error,
+                                      "keisan: destination capacity < source size (zero-malloc invariant violated)");
+                return;
+            }
+            if (n < dst.size()) {
+                assign_fixed_extent_noalias_impl<std::dynamic_extent>(dst.data(), n, src);
+                dst.resize(n);
+            } else {
+                dst.resize(n);
+                assign_fixed_extent_noalias_impl<std::dynamic_extent>(dst.data(), n, src);
+            }
+        }
+
+        template<typename T, std::size_t Extent, VectorOperand Src>
+        KEISAN_HOST_DEVICE_INLINE void assign_noalias(std::span<T, Extent> dst, const Src& src) {
+            KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: span size mismatch in noalias assignment");
+            assign_fixed_extent_noalias_impl<Extent>(dst.data(), dst.size(), src);
+        }
+
+        template<typename T, std::size_t N, VectorOperand Src>
+        KEISAN_HOST_DEVICE_INLINE void assign_noalias(std::array<T, N>& dst, const Src& src) {
+            KEISAN_CHECK_SIZE_EQ(N, src.size(), "keisan: array size mismatch in noalias assignment");
+            assign_fixed_extent_noalias_impl<N>(dst.data(), N, src);
+        }
+
+        template<typename T, VectorOperand Src>
+            requires (!std::is_const_v<T>)
+        KEISAN_HOST_DEVICE_INLINE void assign_noalias(StridedSpan<T> dst, const Src& src) {
+            KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: StridedSpan size mismatch in noalias assignment");
+            const std::size_t n = dst.size();
+            if (n == 0) return;
+            if (dst.stride() == 1) {
+                assign_fixed_extent_noalias_impl<std::dynamic_extent>(dst.data(), n, src);
+                return;
+            }
+            decltype(auto) storage = as_operand_ref(src);
+            assign_strided_direct_impl<true, T>(dst.data(), n, dst.stride(), storage);
+        }
+
+        template<typename T, typename StorageT, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_ptr_noalias_storage(
+            T* p,
+            std::size_t n,
+            const StorageT& storage,
+            CompoundFn fn
+        ) noexcept {
+            if constexpr (simd::is_supported_v<T>) {
+                using V = simd::SimdVec<T>;
+                if constexpr (can_eval_simd_v<StorageT, V> &&
+                              requires(V& va, const V& vb) { fn(va, vb); }) {
+                    dispatch_apply_vec_inplace_simd<true>(p, n, storage, fn);
+                    return;
+                }
+            }
+            T* KEISAN_RESTRICT p_r = p;
+            KEISAN_PRAGMA_SIMD
+            for (std::size_t i = 0; i < n; ++i) {
+                fn(p_r[i], static_cast<T>(storage[i]));
+            }
+        }
+
+        template<typename T, VectorOperand Src, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_ptr_noalias(
+            T* p,
+            std::size_t n,
+            const Src& src,
+            CompoundFn fn
+        ) noexcept {
+            if (n == 0) return;
+            decltype(auto) storage = as_operand_ref(src);
+            detail::assert_expr_no_alias(storage, p, n * sizeof(T));
+            apply_vec_inplace_ptr_noalias_storage(p, n, storage, fn);
+        }
+
+        template<typename T, typename Alloc, VectorOperand Src, typename CompoundFn>
+        KEISAN_FORCE_INLINE void apply_vec_inplace_noalias(std::vector<T, Alloc>& dst, const Src& src, CompoundFn fn) {
+            KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: vector size mismatch in noalias compound assignment");
+            apply_vec_inplace_ptr_noalias(dst.data(), dst.size(), src, fn);
+        }
+
+        template<typename T, std::size_t Extent, VectorOperand Src, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_noalias(std::span<T, Extent> dst, const Src& src, CompoundFn fn) {
+            KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: span size mismatch in noalias compound assignment");
+            apply_vec_inplace_ptr_noalias(dst.data(), dst.size(), src, fn);
+        }
+
+        template<typename T, std::size_t N, VectorOperand Src, typename CompoundFn>
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_noalias(std::array<T, N>& dst, const Src& src, CompoundFn fn) {
+            KEISAN_CHECK_SIZE_EQ(N, src.size(), "keisan: array size mismatch in noalias compound assignment");
+            apply_vec_inplace_ptr_noalias(dst.data(), N, src, fn);
+        }
+
+        template<typename T, VectorOperand Src, typename CompoundFn>
+            requires (!std::is_const_v<T>)
+        KEISAN_HOST_DEVICE_INLINE void apply_vec_inplace_noalias(StridedSpan<T> dst, const Src& src, CompoundFn fn) {
+            KEISAN_CHECK_SIZE_EQ(dst.size(), src.size(), "keisan: StridedSpan size mismatch in noalias compound assignment");
+            const std::size_t n = dst.size();
+            if (n == 0) return;
+            decltype(auto) storage = as_operand_ref(src);
+            const std::size_t span_elems = (dst.stride() == 0) ? 1 : ((n - 1) * dst.stride() + 1);
+            detail::assert_expr_no_alias(storage, dst.data(), span_elems * sizeof(T));
+            if (dst.stride() == 1) {
+                apply_vec_inplace_ptr_noalias_storage(dst.data(), n, storage, fn);
+                return;
+            }
+            T* KEISAN_RESTRICT p = dst.data();
+            const std::size_t s = dst.stride();
+            for (std::size_t i = 0; i < n; ++i) {
+                fn(p[i * s], static_cast<T>(storage[i]));
+            }
         }
 
     } // namespace detail

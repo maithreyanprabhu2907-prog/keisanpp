@@ -55,8 +55,9 @@ run_case "views_nd" "verification/seahorn/seahorn_views_nd.cpp" "sea bpf" "--wit
 run_case "sparse" "verification/seahorn/seahorn_sparse.cpp" "sea bpf" "--bmc=opsem --bound=8"
 run_case "kcore" "verification/seahorn/seahorn_kcore.cpp" "sea pf" ""
 run_case "kcore_overlap" "verification/seahorn/seahorn_kcore_overlap.cpp" "sea pf" ""
+run_case "noalias" "verification/seahorn/seahorn_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
 run_case "ktensor_bounds" "verification/seahorn/seahorn_ktensor_bounds.cpp" "sea bpf" "--bmc=opsem --bound=9"
 run_case "ktensor_lu" "verification/seahorn/seahorn_ktensor_lu.cpp" "sea bpf" "--bmc=opsem --bound=9"
 run_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-fno-builtin"
 
-echo "[seahorn] All 10 SeaHorn verification suites passed (unsat)."
+echo "[seahorn] All 11 SeaHorn verification suites passed (unsat)."

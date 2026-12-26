@@ -554,4 +554,213 @@ namespace keisan::detail {
             return true;
         }
 
+        // ============================================================================
+        // Lightweight Compile-Time Evaluator Traits (zero runtime state / SYCL-safe)
+        // ============================================================================
+
+        template<typename T>
+        struct container_alignment_hint : std::integral_constant<std::size_t, 0> {};
+
+        template<typename T, typename Alloc>
+        struct container_alignment_hint<std::vector<T, Alloc>>
+            : std::integral_constant<std::size_t, alignof(T)> {};
+
+        template<typename T, std::size_t Align>
+        struct container_alignment_hint<std::vector<T, aligned_allocator<T, Align>>>
+            : std::integral_constant<std::size_t, (Align > alignof(T)) ? Align : alignof(T)> {};
+
+        template<typename T, std::size_t N>
+        struct container_alignment_hint<std::array<T, N>>
+            : std::integral_constant<std::size_t, alignof(T)> {};
+
+        template<typename T, std::size_t Extent>
+        struct container_alignment_hint<std::span<T, Extent>>
+            : std::integral_constant<std::size_t, alignof(T)> {};
+
+        template<typename T>
+        struct container_alignment_hint<StridedSpan<T>>
+            : std::integral_constant<std::size_t, alignof(T)> {};
+
+        [[nodiscard]] constexpr std::size_t combine_eval_alignment(std::size_t a, std::size_t b) noexcept {
+            if (a == 0) return b;
+            if (b == 0) return a;
+            return (a < b) ? a : b;
+        }
+
+        [[nodiscard]] constexpr std::size_t compute_eval_unroll(
+            bool contiguous,
+            bool unit_inner_stride,
+            std::size_t cost
+        ) noexcept {
+            if (!contiguous || !unit_inner_stride) return 1;
+            if (cost <= 4) return 4;
+            if (cost <= 8) return 2;
+            return 1;
+        }
+
+        template<typename Op>
+        constexpr std::size_t unary_op_cost_hint() noexcept {
+            if constexpr (std::is_same_v<Op, OpNeg> || std::is_same_v<Op, OpPos> ||
+                          std::is_same_v<Op, OpConj> || std::is_same_v<Op, OpAbs>) {
+                return 1;
+            } else {
+                return 4;
+            }
+        }
+
+        template<typename Op>
+        constexpr std::size_t bin_op_cost_hint() noexcept {
+            if constexpr (std::is_same_v<Op, OpAdd> || std::is_same_v<Op, OpSub> ||
+                          std::is_same_v<Op, OpMul> || std::is_same_v<Op, OpMin> ||
+                          std::is_same_v<Op, OpMax>) {
+                return 1;
+            } else if constexpr (std::is_same_v<Op, OpDiv>) {
+                return 4;
+            } else {
+                return 2;
+            }
+        }
+
+        template<typename Op>
+        constexpr std::size_t ternary_op_cost_hint() noexcept {
+            if constexpr (std::is_same_v<Op, OpFma>) {
+                return 1;
+            } else if constexpr (std::is_same_v<Op, OpClamp>) {
+                return 2;
+            } else {
+                return 3;
+            }
+        }
+
+        template<typename T>
+        struct eval_traits_impl {
+            static constexpr bool is_contiguous = false;
+            static constexpr bool has_unit_inner_stride = false;
+            static constexpr std::size_t alignment = 0;
+            static constexpr std::size_t cost_hint = 1;
+            static constexpr std::size_t unroll_hint = 1;
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<T>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<T>;
+            static constexpr std::size_t static_extent = std::dynamic_extent;
+        };
+
+        template<typename S>
+        struct eval_traits_impl<ScalarVal<S>> {
+            static constexpr bool is_contiguous = true;
+            static constexpr bool has_unit_inner_stride = true;
+            static constexpr std::size_t alignment = 0;
+            static constexpr std::size_t cost_hint = 0;
+            static constexpr std::size_t unroll_hint = 4;
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<ScalarVal<S>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<ScalarVal<S>>;
+            static constexpr std::size_t static_extent = std::dynamic_extent;
+        };
+
+        template<typename Vec>
+        struct eval_traits_impl<VecRef<Vec>> {
+            using CleanVec = std::remove_cvref_t<Vec>;
+            static constexpr bool is_contiguous = is_contiguous_vector_v<CleanVec>;
+            static constexpr bool has_unit_inner_stride = is_contiguous;
+            static constexpr std::size_t alignment = container_alignment_hint<CleanVec>::value;
+            static constexpr std::size_t cost_hint = is_contiguous ? 1 : 4;
+            static constexpr std::size_t unroll_hint = compute_eval_unroll(is_contiguous, has_unit_inner_stride, cost_hint);
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<VecRef<Vec>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<VecRef<Vec>>;
+            static constexpr std::size_t static_extent = static_extent_v<CleanVec>;
+        };
+
+        template<typename Vec>
+        struct eval_traits_impl<OwnedVecLeaf<Vec>> {
+            using CleanVec = std::remove_cvref_t<Vec>;
+            static constexpr bool is_contiguous = is_contiguous_vector_v<CleanVec>;
+            static constexpr bool has_unit_inner_stride = is_contiguous;
+            static constexpr std::size_t alignment = container_alignment_hint<CleanVec>::value;
+            static constexpr std::size_t cost_hint = is_contiguous ? 1 : 4;
+            static constexpr std::size_t unroll_hint = compute_eval_unroll(is_contiguous, has_unit_inner_stride, cost_hint);
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<OwnedVecLeaf<Vec>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<OwnedVecLeaf<Vec>>;
+            static constexpr std::size_t static_extent = std::dynamic_extent;
+        };
+
+        template<typename T>
+        struct eval_traits_impl<StridedSpan<T>> {
+            static constexpr bool is_contiguous = false;
+            static constexpr bool has_unit_inner_stride = false;
+            static constexpr std::size_t alignment = alignof(T);
+            static constexpr std::size_t cost_hint = 4;
+            static constexpr std::size_t unroll_hint = 1;
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<StridedSpan<T>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<StridedSpan<T>>;
+            static constexpr std::size_t static_extent = std::dynamic_extent;
+        };
+
+        template<typename Op, typename Arg>
+        struct eval_traits_impl<UnaryExpr<Op, Arg>> {
+            using AT = eval_traits_impl<std::remove_cvref_t<Arg>>;
+            static constexpr bool is_contiguous = AT::is_contiguous;
+            static constexpr bool has_unit_inner_stride = AT::has_unit_inner_stride;
+            static constexpr std::size_t alignment = AT::alignment;
+            static constexpr std::size_t cost_hint = AT::cost_hint + unary_op_cost_hint<Op>();
+            static constexpr std::size_t unroll_hint = compute_eval_unroll(is_contiguous, has_unit_inner_stride, cost_hint);
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<UnaryExpr<Op, Arg>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<UnaryExpr<Op, Arg>>;
+            static constexpr std::size_t static_extent = UnaryExpr<Op, Arg>::static_extent;
+        };
+
+        template<typename Op, typename Lhs, typename Rhs>
+        struct eval_traits_impl<BinExpr<Op, Lhs, Rhs>> {
+            using LT = eval_traits_impl<std::remove_cvref_t<Lhs>>;
+            using RT = eval_traits_impl<std::remove_cvref_t<Rhs>>;
+            static constexpr bool is_contiguous = LT::is_contiguous && RT::is_contiguous;
+            static constexpr bool has_unit_inner_stride = LT::has_unit_inner_stride && RT::has_unit_inner_stride;
+            static constexpr std::size_t alignment = combine_eval_alignment(LT::alignment, RT::alignment);
+            static constexpr std::size_t cost_hint = LT::cost_hint + RT::cost_hint + bin_op_cost_hint<Op>();
+            static constexpr std::size_t unroll_hint = compute_eval_unroll(is_contiguous, has_unit_inner_stride, cost_hint);
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<BinExpr<Op, Lhs, Rhs>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<BinExpr<Op, Lhs, Rhs>>;
+            static constexpr std::size_t static_extent = BinExpr<Op, Lhs, Rhs>::static_extent;
+        };
+
+        template<typename Op, typename A, typename B, typename C>
+        struct eval_traits_impl<TernaryExpr<Op, A, B, C>> {
+            using AT = eval_traits_impl<std::remove_cvref_t<A>>;
+            using BT = eval_traits_impl<std::remove_cvref_t<B>>;
+            using CT = eval_traits_impl<std::remove_cvref_t<C>>;
+            static constexpr bool is_contiguous = AT::is_contiguous && BT::is_contiguous && CT::is_contiguous;
+            static constexpr bool has_unit_inner_stride =
+                AT::has_unit_inner_stride && BT::has_unit_inner_stride && CT::has_unit_inner_stride;
+            static constexpr std::size_t alignment =
+                combine_eval_alignment(combine_eval_alignment(AT::alignment, BT::alignment), CT::alignment);
+            static constexpr std::size_t cost_hint =
+                AT::cost_hint + BT::cost_hint + CT::cost_hint + ternary_op_cost_hint<Op>();
+            static constexpr std::size_t unroll_hint = compute_eval_unroll(is_contiguous, has_unit_inner_stride, cost_hint);
+            static constexpr bool is_trivially_copyable = std::is_trivially_copyable_v<TernaryExpr<Op, A, B, C>>;
+            static constexpr bool is_sycl_compatible = SyclCompatible<TernaryExpr<Op, A, B, C>>;
+            static constexpr std::size_t static_extent = TernaryExpr<Op, A, B, C>::static_extent;
+        };
+
+        // Raw contiguous containers/views and scalars forward to their AST leaf traits.
+        template<typename T, typename Alloc>
+        struct eval_traits_impl<std::vector<T, Alloc>>
+            : eval_traits_impl<VecRef<std::vector<T, Alloc>>> {};
+
+        template<typename T, std::size_t N>
+        struct eval_traits_impl<std::array<T, N>>
+            : eval_traits_impl<VecRef<std::array<T, N>>> {};
+
+        template<typename T, std::size_t Extent>
+        struct eval_traits_impl<std::span<T, Extent>>
+            : eval_traits_impl<VecRef<std::span<T, Extent>>> {};
+
+        template<Scalar S>
+        struct eval_traits_impl<S>
+            : eval_traits_impl<ScalarVal<S>> {};
+
 } // namespace keisan::detail
+
+namespace keisan {
+
+    template<typename Expr>
+    struct evaluator_traits : detail::eval_traits_impl<std::remove_cvref_t<Expr>> {};
+
+} // namespace keisan

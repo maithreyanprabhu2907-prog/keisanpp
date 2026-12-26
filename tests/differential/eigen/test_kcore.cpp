@@ -525,6 +525,72 @@ TEST(EigenKcoreTest, OverlapAliasing) {
     }
 }
 
+template<typename T>
+void run_noalias_fused_expr_tests(std::size_t n) {
+    using namespace keisan::ops;
+    Rng rng(0x7400ULL + n + sizeof(T));
+    const auto tol = Tolerance::for_type<T>();
+
+    const auto x = rng.make_vector<T>(n, T{-4}, T{4});
+    const auto y = rng.make_vector<T>(n, T{-4}, T{4});
+    std::vector<T> z(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        z[i] = rng.bernoulli(0.5) ? rng.uniform<T>(T{0.75}, T{3}) : rng.uniform<T>(T{-3}, T{-0.75});
+    }
+
+    const auto ex = to_eigen_arr(x);
+    const auto ey = to_eigen_arr(y);
+    const auto ez = to_eigen_arr(z);
+    const T s1 = T{1.75};
+    const T s2 = T{-0.5};
+
+    // Checked vs noalias fused 1D expression against Eigen 5.0
+    auto expr = s1 * x + y * s2 - (x * y) / (keisan::abs(z) + T{1.0});
+    Eigen::Array<T, Eigen::Dynamic, 1> expected =
+        s1 * ex + ey * s2 - (ex * ey) / (ez.abs() + T{1.0});
+
+    std::vector<T> checked_dst(n), noalias_dst;
+    noalias_dst.reserve(n);
+    checked_dst <<= expr;
+    keisan::noalias(noalias_dst) <<= expr;
+    expect_vectors_near(checked_dst, expected.matrix(), tol, "checked fused expr");
+    expect_vectors_near(noalias_dst, expected.matrix(), tol, "noalias(vector) fused expr");
+
+    // Compound ops on disjoint std::vector and std::span
+    keisan::noalias(noalias_dst) += x * s1;
+    keisan::noalias(noalias_dst) -= y * s2;
+    keisan::noalias(noalias_dst) *= (keisan::abs(z) + T{0.5});
+    keisan::noalias(noalias_dst) /= (keisan::abs(z) + T{0.5});
+    Eigen::Array<T, Eigen::Dynamic, 1> expected_comp =
+        ((expected + ex * s1 - ey * s2) * (ez.abs() + T{0.5})) / (ez.abs() + T{0.5});
+    expect_vectors_near(noalias_dst, expected_comp.matrix(), tol, "noalias(vector) compound ops");
+
+    std::vector<T> sp_buf(n, T{0});
+    std::span<T> sp(sp_buf);
+    keisan::noalias(sp) <<= expr;
+    keisan::noalias(sp) += y;
+    expect_vectors_near(std::span<const T>(sp), (expected + ey).matrix(), tol, "noalias(span) fused + compound");
+
+    // StridedSpan with stride 2
+    std::vector<T> ss_raw(n * 2, T{0});
+    keisan::StridedSpan<T> ss(ss_raw.data(), n, 2);
+    keisan::noalias(ss) <<= expr;
+    keisan::noalias(ss) += x;
+    Eigen::Array<T, Eigen::Dynamic, 1> expected_ss = expected + ex;
+    for (std::size_t i = 0; i < n; ++i) {
+        expect_scalars_near(ss[i], expected_ss(static_cast<Eigen::Index>(i)), tol, "noalias(StridedSpan)");
+    }
+}
+
+TEST(EigenKcoreTest, NoAliasFusedExpressions) {
+    KEISAN_CONTRACT("core.expression.aliasing", "core.ops.compound_assignment");
+    const std::array<std::size_t, 6> sizes = {0, 1, 7, 33, 1024, 1500};
+    for (std::size_t n : sizes) {
+        run_noalias_fused_expr_tests<float>(n);
+        run_noalias_fused_expr_tests<double>(n);
+    }
+}
+
 TEST(EigenKcoreTest, MathAndLimiters) {
     KEISAN_CONTRACT("math.elementwise.reference", "math.limiters.clamp_min_max");
     const std::array<std::size_t, 6> sizes = {0, 1, 7, 16, 33, 257};

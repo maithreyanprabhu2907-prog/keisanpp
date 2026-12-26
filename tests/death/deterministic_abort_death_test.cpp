@@ -29,6 +29,37 @@ void trigger_matrix_view_oob_abort() {
     (void)x;
 }
 
+void trigger_noalias_same_type_overlap_abort() {
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    std::span<double> full(buf);
+    keisan::noalias(full.subspan(1, 6)) <<= full.subspan(0, 6);
+}
+
+void trigger_noalias_expr_overlap_abort() {
+    using namespace keisan::ops;
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    std::span<double> full(buf);
+    keisan::noalias(full.subspan(1, 6)) <<= full.subspan(0, 6) * 2.0 + 1.0;
+}
+
+void trigger_noalias_compound_overlap_abort() {
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    std::span<double> full(buf);
+    keisan::noalias(full.subspan(0, 6)) += full.subspan(1, 6);
+}
+
+void trigger_noalias_exact_self_overlap_abort() {
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    keisan::noalias(buf) <<= buf;
+}
+
+void trigger_noalias_strided_compound_overlap_abort() {
+    std::array<double, 8> buf{1, 2, 3, 4, 5, 6, 7, 8};
+    keisan::StridedSpan<double> ss(buf.data(), 4, 2);
+    std::span<const double> src(buf.data() + 1, 4);
+    keisan::noalias(ss) += src;
+}
+
 } // namespace
 
 TEST(DeterministicAbortDeath, AssertNoAliasAbortsOnOverlap) {
@@ -39,6 +70,61 @@ TEST(DeterministicAbortDeath, AssertNoAliasAbortsOnOverlap) {
     GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
 #else
     KEISAN_EXPECT_ABORT(trigger_alias_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasSameTypeOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing");
+
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_same_type_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasExprOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing");
+
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_expr_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasCompoundOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing");
+
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_compound_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasExactSelfOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing");
+
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_exact_self_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasStridedCompoundOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing");
+
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_strided_compound_overlap_abort());
 #endif
 }
 
