@@ -4,6 +4,7 @@
 
 #include "tensor_view3d.hpp"
 #include "../gemm.hpp"
+#include "../ktensor.hpp"
 
 namespace keisan {
 

@@ -11,9 +11,9 @@ namespace keisan {
     // ============================================================================
 
     template<typename T,
-             std::size_t Nx = std::dynamic_extent,
-             std::size_t Ny = std::dynamic_extent,
-             std::size_t Nz = std::dynamic_extent>
+             std::size_t Nx,
+             std::size_t Ny,
+             std::size_t Nz>
     class TensorView3D {
     public:
         using element_type = T;
@@ -327,6 +327,12 @@ namespace keisan {
             );
         }
 
+        // Preserves (x, y, z) axis ordering so nd(x, y, z) == tv(x, y, z).
+        // Note: to_mdspan() uses (z, y, x) row-major order.
+        [[nodiscard]] constexpr TensorViewND<T, 3> view_as_nd() const noexcept {
+            return TensorViewND<T, 3>(*this);
+        }
+
         [[nodiscard]] constexpr auto span() const {
 #if !defined(KEISAN_NO_CHECKS)
             std::size_t total = 0;
@@ -363,5 +369,23 @@ namespace keisan {
             Extents::static_extent(0)
         >;
 #endif
+
+    template<typename T, std::size_t Rank>
+    template<typename U, std::size_t Nx, std::size_t Ny, std::size_t Nz>
+        requires (Rank == 3 &&
+                  (std::is_same_v<T, U> || (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)))
+    constexpr TensorViewND<T, Rank>::TensorViewND(const TensorView3D<U, Nx, Ny, Nz>& tv) noexcept
+        : data_(tv.data()),
+          shape_{tv.nx(), tv.ny(), tv.nz()},
+          strides_{
+              1,
+              static_cast<std::ptrdiff_t>(tv.stride_y()),
+              static_cast<std::ptrdiff_t>(tv.stride_z())
+          },
+          numel_(tv.nx() * tv.ny() * tv.nz()) {
+        assert(tv.stride_y() <= static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) &&
+               tv.stride_z() <= static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) &&
+               "keisan: TensorView3D stride exceeds ptrdiff_t range");
+    }
 
 } // namespace keisan

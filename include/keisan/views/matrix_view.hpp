@@ -2,7 +2,7 @@
 
 // keisan/views/matrix_view.hpp - Non-owning 2D MatrixView<T, Rows, Cols>
 
-#include "checks.hpp"
+#include "tensor_view_nd.hpp"
 
 namespace keisan {
 
@@ -10,7 +10,7 @@ namespace keisan {
     // MatrixView<T, Rows, Cols>
     // ============================================================================
 
-    template<typename T, std::size_t Rows = std::dynamic_extent, std::size_t Cols = std::dynamic_extent>
+    template<typename T, std::size_t Rows, std::size_t Cols>
     class MatrixView {
     public:
         using element_type = T;
@@ -241,6 +241,10 @@ namespace keisan {
             );
         }
 
+        [[nodiscard]] constexpr TensorViewND<T, 2> view_as_nd() const noexcept {
+            return TensorViewND<T, 2>(*this);
+        }
+
         [[nodiscard]] constexpr auto span() const {
 #if !defined(KEISAN_NO_CHECKS)
             if (detail::check_matrix_dimensions(rows(), cols()) != detail::ViewCheckStatus::ok) {
@@ -273,5 +277,18 @@ namespace keisan {
             Extents::static_extent(1)
         >;
 #endif
+
+    template<typename T, std::size_t Rank>
+    template<typename U, std::size_t Rows, std::size_t Cols>
+        requires (Rank == 2 &&
+                  (std::is_same_v<T, U> || (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)))
+    constexpr TensorViewND<T, Rank>::TensorViewND(const MatrixView<U, Rows, Cols>& mv) noexcept
+        : data_(mv.data()),
+          shape_{mv.rows(), mv.cols()},
+          strides_{static_cast<std::ptrdiff_t>(mv.row_stride()), 1},
+          numel_(mv.rows() * mv.cols()) {
+        assert(mv.row_stride() <= static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) &&
+               "keisan: MatrixView row_stride exceeds ptrdiff_t range");
+    }
 
 } // namespace keisan

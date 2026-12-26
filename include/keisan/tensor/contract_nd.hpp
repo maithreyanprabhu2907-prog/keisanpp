@@ -1,11 +1,13 @@
 #pragma once
 
 // keisan/tensor/contract_nd.hpp
-// Arbitrary-rank strided tensor views (TensorViewND, DynTensorView) and
-// general N-D tensor contraction engine lowered onto cache-blocked Level-3 GEMM.
+// General N-D tensor contraction engine lowered onto cache-blocked Level-3 GEMM.
+// Arbitrary-rank strided tensor views (TensorViewND, DynTensorView) live in
+// keisan/views/tensor_view_nd.hpp and are re-exported here for backwards compatibility.
 
 #include "../gemm.hpp"
 #include "../kmem.hpp"
+#include "../views/tensor_view_nd.hpp"
 
 #include <array>
 #include <cstddef>
@@ -27,41 +29,15 @@ namespace keisan {
             std::array<std::ptrdiff_t, N>& out_strides,
             std::size_t& out_size
         ) noexcept {
-            std::size_t total = 1;
-            for (std::size_t i = 0; i < N; ++i) {
-                if (mul_overflows(total, shape[i], total)) {
-                    return false;
-                }
-            }
-            out_size = total;
-            std::size_t stride = 1;
-            for (std::size_t ri = N; ri > 0; --ri) {
-                const std::size_t idx = ri - 1;
-                if (stride > static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max())) {
-                    return false;
-                }
-                out_strides[idx] = static_cast<std::ptrdiff_t>(stride);
-                if (shape[idx] > 0) {
-                    if (mul_overflows(stride, shape[idx], stride)) {
-                        stride = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
-                    }
-                }
-            }
-            return true;
+            return compute_nd_contiguous_strides_checked(shape, out_strides, out_size) ==
+                   ViewCheckStatus::ok;
         }
 
         [[nodiscard]] inline bool compute_dyn_numel_checked(
             std::span<const std::size_t> shape,
             std::size_t& out_size
         ) noexcept {
-            std::size_t total = 1;
-            for (std::size_t d : shape) {
-                if (mul_overflows(total, d, total)) {
-                    return false;
-                }
-            }
-            out_size = total;
-            return true;
+            return check_nd_shape(shape, out_size) == ViewCheckStatus::ok;
         }
 
         [[nodiscard]] inline std::ptrdiff_t compute_linear_offset(
@@ -556,138 +532,6 @@ namespace keisan {
         }
 
     } // namespace detail
-
-    // Non-owning arbitrary-rank strided tensor view (compile-time Rank, zero heap allocation).
-    template<typename T, std::size_t Rank>
-    class TensorViewND {
-    public:
-        using element_type = T;
-        using value_type = std::remove_cv_t<T>;
-        static constexpr std::size_t rank_v = Rank;
-
-        constexpr TensorViewND() noexcept = default;
-
-        TensorViewND(T* data, const std::array<std::size_t, Rank>& shape)
-            : data_(data), shape_(shape) {
-            if (!detail::compute_contiguous_strides_checked(shape_, strides_, numel_)) {
-#if !defined(KEISAN_NO_CHECKS)
-                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorViewND shape overflow");
-#endif
-                numel_ = 0;
-                return;
-            }
-#if !defined(KEISAN_NO_CHECKS)
-            if (numel_ > 0 && data_ == nullptr) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorViewND null data pointer");
-                return;
-            }
-#endif
-        }
-
-        TensorViewND(
-            T* data,
-            const std::array<std::size_t, Rank>& shape,
-            const std::array<std::ptrdiff_t, Rank>& strides
-        ) : data_(data), shape_(shape), strides_(strides) {
-            if (!detail::compute_dyn_numel_checked(shape_, numel_)) {
-#if !defined(KEISAN_NO_CHECKS)
-                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: TensorViewND shape overflow");
-#endif
-                numel_ = 0;
-                return;
-            }
-#if !defined(KEISAN_NO_CHECKS)
-            if (numel_ > 0 && data_ == nullptr) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: TensorViewND null data pointer");
-                return;
-            }
-#endif
-        }
-
-        // Implicit const conversion (TensorViewND<T, Rank> -> TensorViewND<const T, Rank>).
-        template<typename U>
-            requires (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)
-        constexpr TensorViewND(const TensorViewND<U, Rank>& other) noexcept
-            : data_(other.data()), shape_(other.shape()), strides_(other.strides()), numel_(other.size()) {}
-
-        [[nodiscard]] constexpr T* data() const noexcept { return data_; }
-        [[nodiscard]] constexpr const std::array<std::size_t, Rank>& shape() const noexcept { return shape_; }
-        [[nodiscard]] constexpr const std::array<std::ptrdiff_t, Rank>& strides() const noexcept { return strides_; }
-        [[nodiscard]] constexpr std::size_t size() const noexcept { return numel_; }
-        [[nodiscard]] static constexpr std::size_t rank() noexcept { return Rank; }
-        [[nodiscard]] constexpr std::size_t extent(std::size_t axis) const noexcept { return shape_[axis]; }
-        [[nodiscard]] constexpr std::ptrdiff_t stride(std::size_t axis) const noexcept { return strides_[axis]; }
-
-        template<typename... Indices>
-            requires (sizeof...(Indices) == Rank && (std::is_convertible_v<Indices, std::size_t> && ...))
-        [[nodiscard]] KEISAN_FORCE_INLINE T& operator()(Indices... indices) const noexcept {
-            const std::array<std::size_t, Rank> idx{static_cast<std::size_t>(indices)...};
-            std::ptrdiff_t off = 0;
-            for (std::size_t d = 0; d < Rank; ++d) {
-                off += static_cast<std::ptrdiff_t>(idx[d]) * strides_[d];
-            }
-            return data_[off];
-        }
-
-    private:
-        T* data_ = nullptr;
-        std::array<std::size_t, Rank> shape_{};
-        std::array<std::ptrdiff_t, Rank> strides_{};
-        std::size_t numel_ = 0;
-    };
-
-    // Non-owning runtime-rank strided tensor view (zero heap allocation).
-    template<typename T>
-    class DynTensorView {
-    public:
-        using element_type = T;
-        using value_type = std::remove_cv_t<T>;
-
-        constexpr DynTensorView() noexcept = default;
-
-        DynTensorView(
-            T* data,
-            std::span<const std::size_t> shape,
-            std::span<const std::ptrdiff_t> strides
-        ) : data_(data), shape_(shape), strides_(strides) {
-#if !defined(KEISAN_NO_CHECKS)
-            if (shape.size() != strides.size()) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: DynTensorView shape/strides rank mismatch");
-                return;
-            }
-#endif
-            if (!detail::compute_dyn_numel_checked(shape_, numel_)) {
-#if !defined(KEISAN_NO_CHECKS)
-                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: DynTensorView shape overflow");
-#endif
-                numel_ = 0;
-                return;
-            }
-#if !defined(KEISAN_NO_CHECKS)
-            if (numel_ > 0 && data_ == nullptr) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: DynTensorView null data pointer");
-                return;
-            }
-#endif
-        }
-
-        template<typename U>
-            requires (std::is_const_v<T> && std::is_same_v<std::remove_const_t<T>, U>)
-        constexpr DynTensorView(const DynTensorView<U>& other) noexcept
-            : data_(other.data()), shape_(other.shape()), strides_(other.strides()), numel_(other.size()) {}
-
-        [[nodiscard]] constexpr T* data() const noexcept { return data_; }
-        [[nodiscard]] constexpr std::span<const std::size_t> shape() const noexcept { return shape_; }
-        [[nodiscard]] constexpr std::span<const std::ptrdiff_t> strides() const noexcept { return strides_; }
-        [[nodiscard]] constexpr std::size_t size() const noexcept { return numel_; }
-        [[nodiscard]] constexpr std::size_t rank() const noexcept { return shape_.size(); }
-
-    private:
-        T* data_ = nullptr;
-        std::span<const std::size_t> shape_{};
-        std::span<const std::ptrdiff_t> strides_{};
-        std::size_t numel_ = 0;
-    };
 
     // Scratch elements required to lower an N-D tensor contraction onto cache-blocked GEMM.
     template<typename T>

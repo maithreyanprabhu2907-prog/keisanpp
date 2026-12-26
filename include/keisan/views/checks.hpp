@@ -4,8 +4,8 @@
 
 #include "../kcore.hpp"
 #include "../kmem.hpp"
-#include "../ktensor.hpp"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -35,7 +35,9 @@ namespace keisan {
             size_too_small,
             out_of_range,
             invalid_stride,
-            not_contiguous
+            not_contiguous,
+            null_pointer,
+            rank_mismatch
         };
 
         [[nodiscard]] constexpr std::size_t normalize_unit_stride(
@@ -208,6 +210,170 @@ namespace keisan {
                 return ViewCheckStatus::out_of_range;
             }
             return ViewCheckStatus::ok;
+        }
+
+        // ====================================================================
+        // Arbitrary-rank N-D view validation leaf kernels (pure, noexcept, zero-malloc)
+        // ====================================================================
+
+        [[nodiscard]] constexpr ViewCheckStatus check_nd_rank_match(
+            std::size_t shape_rank,
+            std::size_t strides_rank
+        ) noexcept {
+            return (shape_rank == strides_rank) ? ViewCheckStatus::ok : ViewCheckStatus::rank_mismatch;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_nd_shape(
+            std::span<const std::size_t> shape,
+            std::size_t& out_numel
+        ) noexcept {
+            std::size_t total = 1;
+            for (std::size_t d : shape) {
+                if (!detail::checked_size_mul(total, d, total)) {
+                    return ViewCheckStatus::overflow;
+                }
+            }
+            out_numel = total;
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_nd_data_pointer(
+            const void* data,
+            std::size_t numel
+        ) noexcept {
+            return (numel == 0 || data != nullptr) ? ViewCheckStatus::ok : ViewCheckStatus::null_pointer;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus check_nd_strides(
+            std::span<const std::size_t> shape,
+            std::span<const std::ptrdiff_t> strides
+        ) noexcept {
+            if (check_nd_rank_match(shape.size(), strides.size()) != ViewCheckStatus::ok) {
+                return ViewCheckStatus::rank_mismatch;
+            }
+            for (std::size_t ext : shape) {
+                if (ext == 0) {
+                    return ViewCheckStatus::ok;
+                }
+            }
+            constexpr std::size_t kMaxPos = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+            constexpr std::size_t kMaxNeg = kMaxPos + 1;
+            std::size_t pos_sum = 0;
+            std::size_t neg_sum = 0;
+            for (std::size_t d = 0; d < shape.size(); ++d) {
+                if (shape[d] <= 1) {
+                    continue;
+                }
+                const std::size_t max_idx = shape[d] - 1;
+                const std::ptrdiff_t s = strides[d];
+                if (s >= 0) {
+                    const std::size_t abs_s = static_cast<std::size_t>(s);
+                    std::size_t term = 0;
+                    if (!detail::checked_size_mul(max_idx, abs_s, term) ||
+                        !detail::checked_size_add(pos_sum, term, pos_sum) ||
+                        pos_sum > kMaxPos) {
+                        return ViewCheckStatus::overflow;
+                    }
+                } else {
+                    const std::size_t abs_s = std::size_t{0} - static_cast<std::size_t>(s);
+                    std::size_t term = 0;
+                    if (!detail::checked_size_mul(max_idx, abs_s, term) ||
+                        !detail::checked_size_add(neg_sum, term, neg_sum) ||
+                        neg_sum > kMaxNeg) {
+                        return ViewCheckStatus::overflow;
+                    }
+                }
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        template<std::size_t N>
+        [[nodiscard]] constexpr ViewCheckStatus compute_nd_contiguous_strides_checked(
+            const std::array<std::size_t, N>& shape,
+            std::array<std::ptrdiff_t, N>& out_strides,
+            std::size_t& out_size
+        ) noexcept {
+            const ViewCheckStatus shape_st = check_nd_shape(std::span<const std::size_t>(shape), out_size);
+            if (shape_st != ViewCheckStatus::ok) {
+                return shape_st;
+            }
+            constexpr std::size_t kMaxPos = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+            std::size_t stride = 1;
+            for (std::size_t ri = N; ri > 0; --ri) {
+                const std::size_t idx = ri - 1;
+                if (stride > kMaxPos) {
+                    return ViewCheckStatus::overflow;
+                }
+                out_strides[idx] = static_cast<std::ptrdiff_t>(stride);
+                if (shape[idx] > 0) {
+                    if (!detail::checked_size_mul(stride, shape[idx], stride) || stride > kMaxPos) {
+                        return ViewCheckStatus::overflow;
+                    }
+                }
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        [[nodiscard]] constexpr ViewCheckStatus compute_nd_linear_offset_checked(
+            std::span<const std::size_t> idx,
+            std::span<const std::ptrdiff_t> strides,
+            std::ptrdiff_t& out_offset
+        ) noexcept {
+            if (check_nd_rank_match(idx.size(), strides.size()) != ViewCheckStatus::ok) {
+                return ViewCheckStatus::rank_mismatch;
+            }
+            constexpr std::ptrdiff_t kMinDiff = std::numeric_limits<std::ptrdiff_t>::min();
+            constexpr std::size_t kMaxPos = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+            constexpr std::size_t kMaxNeg = kMaxPos + 1;
+            std::size_t pos_sum = 0;
+            std::size_t neg_sum = 0;
+            for (std::size_t d = 0; d < idx.size(); ++d) {
+                if (idx[d] == 0 || strides[d] == 0) {
+                    continue;
+                }
+                const std::ptrdiff_t s = strides[d];
+                if (s > 0) {
+                    const std::size_t abs_s = static_cast<std::size_t>(s);
+                    std::size_t term = 0;
+                    if (!detail::checked_size_mul(idx[d], abs_s, term) ||
+                        !detail::checked_size_add(pos_sum, term, pos_sum)) {
+                        return ViewCheckStatus::overflow;
+                    }
+                } else {
+                    const std::size_t abs_s = std::size_t{0} - static_cast<std::size_t>(s);
+                    std::size_t term = 0;
+                    if (!detail::checked_size_mul(idx[d], abs_s, term) ||
+                        !detail::checked_size_add(neg_sum, term, neg_sum)) {
+                        return ViewCheckStatus::overflow;
+                    }
+                }
+            }
+            if (pos_sum >= neg_sum) {
+                const std::size_t mag = pos_sum - neg_sum;
+                if (mag > kMaxPos) {
+                    return ViewCheckStatus::overflow;
+                }
+                out_offset = static_cast<std::ptrdiff_t>(mag);
+            } else {
+                const std::size_t mag = neg_sum - pos_sum;
+                if (mag > kMaxNeg) {
+                    return ViewCheckStatus::overflow;
+                }
+                out_offset = (mag == kMaxNeg) ? kMinDiff : -static_cast<std::ptrdiff_t>(mag);
+            }
+            return ViewCheckStatus::ok;
+        }
+
+        template<std::size_t Rank>
+        [[nodiscard]] KEISAN_FORCE_INLINE constexpr std::ptrdiff_t compute_nd_linear_offset(
+            const std::array<std::size_t, Rank>& idx,
+            const std::array<std::ptrdiff_t, Rank>& strides
+        ) noexcept {
+            std::size_t off = 0;
+            for (std::size_t d = 0; d < Rank; ++d) {
+                off += idx[d] * static_cast<std::size_t>(strides[d]);
+            }
+            return static_cast<std::ptrdiff_t>(off);
         }
     } // namespace detail
 

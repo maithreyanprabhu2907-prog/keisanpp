@@ -3884,18 +3884,19 @@ symbols:
   reason: null
 - symbol: keisan::DynTensorView
   headers:
-  - include/keisan/ktensor.hpp
+  - include/keisan/views.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/arch_overhaul_test.cpp
-  notes: Added during modular header inventory sync.
+  - tests/unit/tensor_view_nd_test.cpp
+  notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp).
   kind: class_template
-  primary_line: 640
+  primary_line: 130
   declaration_count: 1
   declarations:
-  - header: include/keisan/ktensor.hpp
-    line: 640
+  - header: include/keisan/views.hpp
+    line: 130
     ast_kind: ClassTemplateDecl
   reason: null
 - symbol: keisan::GemmBlockParams
@@ -3916,18 +3917,19 @@ symbols:
   reason: null
 - symbol: keisan::TensorViewND
   headers:
-  - include/keisan/ktensor.hpp
+  - include/keisan/views.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/arch_overhaul_test.cpp
-  notes: Added during modular header inventory sync.
+  - tests/unit/tensor_view_nd_test.cpp
+  notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp).
   kind: class_template
-  primary_line: 561
+  primary_line: 30
   declaration_count: 1
   declarations:
-  - header: include/keisan/ktensor.hpp
-    line: 561
+  - header: include/keisan/views.hpp
+    line: 30
     ast_kind: ClassTemplateDecl
   reason: null
 - symbol: keisan::Transpose
