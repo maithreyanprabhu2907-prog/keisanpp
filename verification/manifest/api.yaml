@@ -182,6 +182,15 @@ headers:
   - tests/edge_cases_test.cpp
   - tests/vector_math_test.cpp
   - tools/test_views.cpp
+- path: include/keisan/views/self_adjoint_view.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/self_adjoint_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_self_adjoint_view.cpp
+  - verification/alive2/self_adjoint_view_equiv.cpp
 public_namespaces:
 - name: keisan
 - name: keisan::ops
@@ -6140,4 +6149,113 @@ symbols:
   - verification/seahorn/seahorn_views_noalias.cpp
   - verification/alive2/noalias_assign_equiv.cpp
   - verification/alive2/views_noalias_equiv.cpp
+  reason: null
+- symbol: keisan::SelfAdjointIndex
+  kind: struct
+  headers:
+  - include/keisan/views/self_adjoint_view.hpp
+  primary_line: 33
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 33
+    ast_kind: CXXRecordDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/self_adjoint_view_test.cpp
+  - verification/seahorn/seahorn_self_adjoint_view.cpp
+  reason: null
+- symbol: keisan::SelfAdjointView
+  kind: class_template
+  headers:
+  - include/keisan/views/self_adjoint_view.hpp
+  primary_line: 116
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 116
+    ast_kind: ClassTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/self_adjoint_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_self_adjoint_view.cpp
+  - verification/alive2/self_adjoint_view_equiv.cpp
+  reason: null
+- symbol: keisan::UpLo
+  kind: enum
+  headers:
+  - include/keisan/views/self_adjoint_view.hpp
+  primary_line: 28
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 28
+    ast_kind: EnumDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/self_adjoint_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  - verification/seahorn/seahorn_self_adjoint_view.cpp
+  - verification/alive2/self_adjoint_view_equiv.cpp
+  reason: null
+- symbol: keisan::self_adjoint_product
+  kind: function_template
+  headers:
+  - include/keisan/views/self_adjoint_view.hpp
+  primary_line: 825
+  declaration_count: 6
+  declarations:
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 825
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 838
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 851
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 879
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 892
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 905
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/self_adjoint_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
+  reason: null
+- symbol: keisan::to_dense
+  kind: function_template
+  headers:
+  - include/keisan/views/self_adjoint_view.hpp
+  primary_line: 779
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 779
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 790
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views/self_adjoint_view.hpp
+    line: 801
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/self_adjoint_view_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/differential/eigen/test_views.cpp
   reason: null

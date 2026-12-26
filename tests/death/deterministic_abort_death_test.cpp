@@ -147,6 +147,42 @@ void trigger_noalias_contract_nd_neg_stride_overlap_abort() {
     keisan::contract_nd(A_rev, B, keisan::noalias(C), std::array<std::size_t, 1>{1}, std::array<std::size_t, 1>{0});
 }
 
+void trigger_noalias_self_adjoint_matvec_overlap_abort() {
+    std::array<double, 16> s_buf{};
+    std::array<double, 4> x{1, 2, 3, 4};
+    keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Lower> S(
+        keisan::MatrixView<const double>(s_buf.data(), 4, 4));
+    keisan::matvec(S, std::span<const double>(x), keisan::noalias(x));
+}
+
+void trigger_noalias_self_adjoint_product_left_overlap_abort() {
+    std::array<double, 16> s_buf{};
+    std::array<double, 16> b_buf{};
+    keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Lower> S(
+        keisan::MatrixView<const double>(s_buf.data(), 4, 4));
+    keisan::MatrixView<const double> B(b_buf.data(), 4, 4);
+    keisan::MatrixView<double> C(b_buf.data(), 4, 4);
+    keisan::self_adjoint_product(S, B, keisan::noalias(C));
+}
+
+void trigger_noalias_self_adjoint_product_right_overlap_abort() {
+    std::array<double, 16> s_buf{};
+    std::array<double, 16> a_buf{};
+    keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Upper> S(
+        keisan::MatrixView<const double>(s_buf.data(), 4, 4));
+    keisan::MatrixView<const double> A(a_buf.data(), 4, 4);
+    keisan::MatrixView<double> C(s_buf.data(), 4, 4);
+    keisan::self_adjoint_product(A, S, keisan::noalias(C));
+}
+
+void trigger_noalias_self_adjoint_to_dense_overlap_abort() {
+    std::array<double, 16> s_buf{};
+    keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Lower> S(
+        keisan::MatrixView<const double>(s_buf.data(), 4, 4));
+    keisan::MatrixView<double> C(s_buf.data(), 4, 4);
+    keisan::to_dense(S, keisan::noalias(C));
+}
+
 } // namespace
 
 TEST(DeterministicAbortDeath, AssertNoAliasAbortsOnOverlap) {
@@ -324,5 +360,45 @@ TEST(DeterministicAbortDeath, NoAliasContractNdNegStrideOverlapAbortsInDebug) {
     GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
 #else
     KEISAN_EXPECT_ABORT(trigger_noalias_contract_nd_neg_stride_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasSelfAdjointMatvecOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.self_adjoint");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_self_adjoint_matvec_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasSelfAdjointProductLeftOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.self_adjoint");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_self_adjoint_product_left_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasSelfAdjointProductRightOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.self_adjoint");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_self_adjoint_product_right_overlap_abort());
+#endif
+}
+
+TEST(DeterministicAbortDeath, NoAliasSelfAdjointToDenseOverlapAbortsInDebug) {
+    KEISAN_CONTRACT("core.expression.aliasing", "views.self_adjoint");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    KEISAN_EXPECT_ABORT(trigger_noalias_self_adjoint_to_dense_overlap_abort());
 #endif
 }

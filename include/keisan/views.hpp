@@ -13,3 +13,4 @@
 #include "views/matrix_view.hpp"
 #include "views/tensor_view3d.hpp"
 #include "views/view_ops.hpp"
+#include "views/self_adjoint_view.hpp"

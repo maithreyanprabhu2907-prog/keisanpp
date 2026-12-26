@@ -578,3 +578,209 @@ TEST(EigenViewsTest, TensorViewNDSliceTransposeReverseReshapeRoundTrip) {
         }
     }
 }
+
+namespace {
+
+template<typename Real>
+void expect_complex_near(
+    std::complex<Real> actual,
+    std::complex<Real> expected,
+    double tol,
+    const char* label
+) {
+    const double dre = std::abs(static_cast<double>(actual.real()) - static_cast<double>(expected.real()));
+    const double dim = std::abs(static_cast<double>(actual.imag()) - static_cast<double>(expected.imag()));
+    const double scale = std::max({
+        1.0,
+        static_cast<double>(std::abs(expected)),
+        static_cast<double>(std::abs(actual))
+    });
+    EXPECT_LE(dre, tol * scale) << label << " real mismatch: actual=" << actual << " expected=" << expected;
+    EXPECT_LE(dim, tol * scale) << label << " imag mismatch: actual=" << actual << " expected=" << expected;
+}
+
+template<typename Real, keisan::UpLo Mode>
+void test_eigen_self_adjoint_real(std::uint64_t seed) {
+    Rng rng(seed);
+    constexpr std::size_t n = 11;
+    constexpr std::size_t k = 7;
+    constexpr std::size_t m = 5;
+    const Real qnan = std::numeric_limits<Real>::quiet_NaN();
+
+    const auto raw_full = make_row_major_matrix<Real>(rng, n, n, Real{-1.5}, Real{1.5});
+    std::vector<Real> s_buf(n * n, qnan);
+    RowMajorMatrix<Real> eig_raw(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n));
+    eig_raw.setConstant(qnan);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const bool keep = (Mode == keisan::UpLo::Lower) ? (i >= j) : (i <= j);
+            if (keep) {
+                const Real v = raw_full(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+                s_buf[i * n + j] = v;
+                eig_raw(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+            }
+        }
+    }
+
+    constexpr unsigned int eig_uplo = (Mode == keisan::UpLo::Lower) ? Eigen::Lower : Eigen::Upper;
+    const auto eig_sa = eig_raw.template selfadjointView<eig_uplo>();
+    const Eigen::Matrix<Real, Eigen::Dynamic, Eigen::Dynamic> eig_dense = eig_sa;
+
+    const auto x_vec = rng.make_vector<Real>(n, Real{-2}, Real{2});
+    const auto B_eig = make_row_major_matrix<Real>(rng, n, k, Real{-1.5}, Real{1.5});
+    const auto A_eig = make_row_major_matrix<Real>(rng, m, n, Real{-1.5}, Real{1.5});
+    std::vector<Real> B_buf(B_eig.data(), B_eig.data() + n * k);
+    std::vector<Real> A_buf(A_eig.data(), A_eig.data() + m * n);
+
+    keisan::SelfAdjointView<keisan::MatrixView<const Real>, Mode> ks(
+        keisan::MatrixView<const Real>(s_buf.data(), n, n));
+
+    std::vector<Real> y(n, qnan);
+    std::vector<Real> dense_out(n * n, qnan);
+    std::vector<Real> sb_out(n * k, qnan);
+    std::vector<Real> as_out(m * n, qnan);
+
+    keisan::matvec(ks, std::span<const Real>(x_vec), std::span<Real>(y));
+    keisan::to_dense(ks, keisan::MatrixView<Real>(dense_out.data(), n, n));
+    keisan::self_adjoint_product(ks, keisan::MatrixView<const Real>(B_buf.data(), n, k),
+                                 keisan::MatrixView<Real>(sb_out.data(), n, k));
+    keisan::self_adjoint_product(keisan::MatrixView<const Real>(A_buf.data(), m, n), ks,
+                                 keisan::MatrixView<Real>(as_out.data(), m, n));
+
+    const Eigen::Matrix<Real, Eigen::Dynamic, 1> y_ref = eig_sa * to_eigen_vec(x_vec);
+    const RowMajorMatrix<Real> sb_ref = eig_sa * B_eig;
+    const RowMajorMatrix<Real> as_ref = A_eig * eig_sa;
+
+    expect_vectors_near(y, y_ref, Tolerance::for_type<Real>(), "SelfAdjointView real matvec vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(dense_out.data(), n, n), eig_dense,
+                         Tolerance::for_type<Real>(), "SelfAdjointView real to_dense vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(sb_out.data(), n, k), sb_ref,
+                         Tolerance::for_type<Real>(), "SelfAdjointView real S*B vs Eigen");
+    expect_matrices_near(keisan::MatrixView<const Real>(as_out.data(), m, n), as_ref,
+                         Tolerance::for_type<Real>(), "SelfAdjointView real A*S vs Eigen");
+}
+
+template<typename Real, keisan::UpLo Mode>
+void test_eigen_self_adjoint_hermitian(std::uint64_t seed) {
+    using C = std::complex<Real>;
+    Rng rng(seed);
+    constexpr std::size_t n = 9;
+    constexpr std::size_t k = 6;
+    constexpr std::size_t m = 5;
+    const Real qnan = std::numeric_limits<Real>::quiet_NaN();
+    const C cnan(qnan, qnan);
+    const double tol = std::is_same_v<Real, float> ? 1e-4 : 1e-12;
+
+    std::vector<C> s_buf(n * n, cnan);
+    RowMajorMatrix<C> eig_raw(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(n));
+    eig_raw.setConstant(cnan);
+
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const bool keep = (Mode == keisan::UpLo::Lower) ? (i >= j) : (i <= j);
+            if (keep) {
+                const C v(rng.uniform<Real>(Real{-1.5}, Real{1.5}),
+                          rng.uniform<Real>(Real{-1.5}, Real{1.5}));
+                // Deliberately keep non-zero imaginary diagonal to verify real projection parity with Eigen.
+                s_buf[i * n + j] = v;
+                eig_raw(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+            }
+        }
+    }
+
+    constexpr unsigned int eig_uplo = (Mode == keisan::UpLo::Lower) ? Eigen::Lower : Eigen::Upper;
+    const auto eig_sa = eig_raw.template selfadjointView<eig_uplo>();
+    const RowMajorMatrix<C> eig_dense = eig_sa;
+
+    std::vector<C> x_vec(n);
+    Eigen::Matrix<C, Eigen::Dynamic, 1> eig_x(static_cast<Eigen::Index>(n));
+    for (std::size_t i = 0; i < n; ++i) {
+        x_vec[i] = C(rng.uniform<Real>(Real{-2}, Real{2}), rng.uniform<Real>(Real{-2}, Real{2}));
+        eig_x(static_cast<Eigen::Index>(i)) = x_vec[i];
+    }
+
+    RowMajorMatrix<C> B_eig(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(k));
+    std::vector<C> B_buf(n * k);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < k; ++j) {
+            const C v(rng.uniform<Real>(Real{-1.5}, Real{1.5}), rng.uniform<Real>(Real{-1.5}, Real{1.5}));
+            B_buf[i * k + j] = v;
+            B_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+        }
+    }
+
+    RowMajorMatrix<C> A_eig(static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n));
+    std::vector<C> A_buf(m * n);
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const C v(rng.uniform<Real>(Real{-1.5}, Real{1.5}), rng.uniform<Real>(Real{-1.5}, Real{1.5}));
+            A_buf[i * n + j] = v;
+            A_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) = v;
+        }
+    }
+
+    keisan::SelfAdjointView<keisan::MatrixView<const C>, Mode> ks(
+        keisan::MatrixView<const C>(s_buf.data(), n, n));
+
+    std::vector<C> y(n, cnan);
+    std::vector<C> dense_out(n * n, cnan);
+    std::vector<C> sb_out(n * k, cnan);
+    std::vector<C> as_out(m * n, cnan);
+
+    keisan::matvec(ks, std::span<const C>(x_vec), std::span<C>(y));
+    keisan::to_dense(ks, keisan::MatrixView<C>(dense_out.data(), n, n));
+    keisan::self_adjoint_product(ks, keisan::MatrixView<const C>(B_buf.data(), n, k),
+                                 keisan::MatrixView<C>(sb_out.data(), n, k));
+    keisan::self_adjoint_product(keisan::MatrixView<const C>(A_buf.data(), m, n), ks,
+                                 keisan::MatrixView<C>(as_out.data(), m, n));
+
+    const Eigen::Matrix<C, Eigen::Dynamic, 1> y_ref = eig_sa * eig_x;
+    const RowMajorMatrix<C> sb_ref = eig_sa * B_eig;
+    const RowMajorMatrix<C> as_ref = A_eig * eig_sa;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        expect_complex_near(y[i], y_ref(static_cast<Eigen::Index>(i)), tol, "SelfAdjointView hermitian matvec vs Eigen");
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            const C expected_ij = (i == j)
+                ? C(eig_dense(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)).real(), Real{0})
+                : eig_dense(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+            expect_complex_near(dense_out[i * n + j], expected_ij, tol,
+                                "SelfAdjointView hermitian to_dense vs Eigen (real diagonal projected)");
+        }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < k; ++j) {
+            expect_complex_near(sb_out[i * k + j],
+                                sb_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                                tol, "SelfAdjointView hermitian S*B vs Eigen");
+        }
+    }
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            expect_complex_near(as_out[i * n + j],
+                                as_ref(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                                tol, "SelfAdjointView hermitian A*S vs Eigen");
+        }
+    }
+}
+
+} // namespace
+
+TEST(EigenViewsDifferential, SelfAdjointViewRealSymmetricLowerAndUpper) {
+    KEISAN_CONTRACT("views.self_adjoint");
+    test_eigen_self_adjoint_real<double, keisan::UpLo::Lower>(kDefaultSeed + 7001);
+    test_eigen_self_adjoint_real<double, keisan::UpLo::Upper>(kDefaultSeed + 7002);
+    test_eigen_self_adjoint_real<float, keisan::UpLo::Lower>(kDefaultSeed + 7003);
+    test_eigen_self_adjoint_real<float, keisan::UpLo::Upper>(kDefaultSeed + 7004);
+}
+
+TEST(EigenViewsDifferential, SelfAdjointViewComplexHermitianLowerAndUpper) {
+    KEISAN_CONTRACT("views.self_adjoint");
+    test_eigen_self_adjoint_hermitian<double, keisan::UpLo::Lower>(kDefaultSeed + 7011);
+    test_eigen_self_adjoint_hermitian<double, keisan::UpLo::Upper>(kDefaultSeed + 7012);
+    test_eigen_self_adjoint_hermitian<float, keisan::UpLo::Lower>(kDefaultSeed + 7013);
+    test_eigen_self_adjoint_hermitian<float, keisan::UpLo::Upper>(kDefaultSeed + 7014);
+}
