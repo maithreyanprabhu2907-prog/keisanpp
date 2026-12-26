@@ -1,16 +1,18 @@
-> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · **🟦 kcore** · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [Benchmarks](Benchmarks.md)
+> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · **🟦 kcore** · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
 
 # 🟦 `kcore` — Vector Math & Assignment
+
+> Deep operator, assignment, math, and SIMD reference: [docs/reference/kcore.md](reference/kcore.md).
 
 Write normal math like `u + 0.5 * f`. `keisan` combines the whole formula into **one fast loop** without creating temporary vectors.
 
 | Name | What it does |
 |---|---|
-| [`assign`](#assign) | Compute an expression into a `vector` (never allocates) |
-| [`assign_into`](#assign_into) | Compute an expression into a raw pointer (`constexpr` & GPU safe) |
+| [`assign`](#assign) | Compute an expression into a `vector`, `span`, or `StridedSpan` |
+| [`assign_into`](#assign_into) | Compute an expression into a raw pointer (SYCL GPU safe; runtime only) |
 | [`assign_stream`](#assign_stream) | Write huge arrays straight to RAM (skips CPU cache) |
 | [`assign_parallel`](#assign_parallel) | Multi-threaded `assign` using OpenMP |
-| [`+=`, `-=`, `*=`, `/=`](#compound-assignment) | Update a `vector`, `span`, or `array` in place |
+| [`+=`, `-=`, `*=`, `/=`](#compound-assignment) | Update a `vector`, `span`, `StridedSpan`, or `array` in place |
 | [`+`, `-`, `*`, `/`](#arithmetic-operators) | Build vector math formulas with zero temp allocations |
 | [`fma`](#fma) | Compute `a * b + c` in one step |
 | [`clamp`](#clamp) | Clamp values between `lo` and `hi` |
@@ -22,7 +24,7 @@ Write normal math like `u + 0.5 * f`. `keisan` combines the whole formula into *
 ```cpp
 void assign(std::vector<T>& dst, const Expr& src);
 ```
-Computes `src` and writes the result into `dst` without allocating memory.
+Computes `src` and writes the result into `dst` without allocating expression temporaries. Pass a `WorkspaceArena&` to cover partial-overlap scratch without heap allocation.
 
 ```cpp
 using namespace keisan::ops;
@@ -33,8 +35,9 @@ keisan::assign(out, u + 0.5 * f);
 <details>
 <summary>Notes</summary>
 
-- Throws `std::length_error` if `dst.capacity() < src.size()`.
-- Safe if `dst` also appears on the right side (e.g. `assign(u, u + 1.0)`).
+- Throws `std::length_error` if `dst.capacity() < src.size()`, even when `KEISAN_NO_CHECKS` is defined.
+- Safe if `dst` also appears on the right side (e.g. `assign(u, u + 1.0)`). When shrinking, evaluation runs before `resize()`.
+- Overloads also accept `std::span` and `StridedSpan`; `std::array` takes a `WorkspaceArena&` or uses `<<=`.
 
 </details>
 
@@ -44,7 +47,7 @@ keisan::assign(out, u + 0.5 * f);
 ```cpp
 void assign_into(T* dst, std::size_t n, const Expr& src);
 ```
-Same as `assign`, but writes to a raw pointer. Works in `constexpr` and inside SYCL GPU kernels.
+Same as `assign`, but writes to a raw pointer. Works inside SYCL GPU kernels. Runtime only: arithmetic expression construction (`+`, `-`, `*`, `/`, `fma`, `clamp`, `min`, `max`, `abs`, `conj`) and reductions are `constexpr`; `assign`/`assign_into` and math helpers such as `sqrt`/`sin` are not.
 
 ```cpp
 double buf[256];
@@ -55,6 +58,8 @@ keisan::assign_into(buf, 256, u * 2.0 - f);
 <summary>Notes</summary>
 
 - `dst` must have room for at least `n` elements, and `src.size()` must equal `n`.
+- With checks disabled (`KEISAN_NO_CHECKS`), a size mismatch is undefined behavior.
+- Partial overlap uses a stack buffer, optional scratch/arena, then heap fallback (or errors under `KEISAN_STRICT_ZERO_MALLOC`).
 
 </details>
 
@@ -63,8 +68,9 @@ keisan::assign_into(buf, 256, u * 2.0 - f);
 ## `assign_stream`
 ```cpp
 void assign_stream(std::vector<T>& dst, const Expr& src);
+void assign_stream(std::span<T> dst, const Expr& src);
 ```
-Writes results straight to RAM, skipping the CPU cache. Use this **only** for huge write-only arrays (several MB) that you won't read right away.
+Writes results straight to RAM, skipping the CPU cache, on x86 `float`/`double` builds. Use this **only** for huge write-only arrays (several MB) that you won't read right away.
 
 ```cpp
 keisan::aligned_vector<double> big(1 << 22);
@@ -74,7 +80,8 @@ keisan::assign_stream(big, a * b + c);
 <details>
 <summary>Notes</summary>
 
-- `dst` must be 32-byte aligned on AVX (`aligned_vector<T>` handles this for you).
+- No destination alignment precondition: leading elements are peeled to the 64/32/16-byte boundary automatically.
+- Partial overlap falls back to `assign()`. Exact aliasing still streams without `restrict`.
 - For smaller arrays that fit in cache, `assign()` is much faster.
 
 </details>
@@ -84,8 +91,9 @@ keisan::assign_stream(big, a * b + c);
 ## `assign_parallel`
 ```cpp
 void assign_parallel(std::vector<T>& dst, const Expr& src);
+void assign_parallel(std::span<T> dst, const Expr& src);
 ```
-Splits `assign` across CPU cores with OpenMP. Automatically falls back to single-core `assign()` for small arrays (`n < 131072`).
+Splits `assign` across CPU cores with OpenMP. Automatically falls back to single-core evaluation for small arrays (`n < 131072`), partial overlap, or builds without OpenMP.
 
 ```cpp
 keisan::assign_parallel(out, keisan::sin(u) * keisan::exp(-f));
@@ -95,7 +103,7 @@ keisan::assign_parallel(out, keisan::sin(u) * keisan::exp(-f));
 <summary>Notes</summary>
 
 - Link `OpenMP::OpenMP_CXX` in CMake to enable multi-threading.
-- Resizes `dst` if needed, unless `KEISAN_STRICT_ZERO_MALLOC` is defined.
+- `std::vector`: without `KEISAN_STRICT_ZERO_MALLOC`, `resize()` may allocate if capacity is too small. With it, a capacity shortfall throws `std::length_error`.
 
 </details>
 
@@ -105,7 +113,7 @@ keisan::assign_parallel(out, keisan::sin(u) * keisan::exp(-f));
 ```cpp
 dst <<= expr;  dst += expr;   dst -= expr;   dst *= expr;   dst /= expr;
 ```
-Assigns or updates `std::vector`, `std::span`, `StridedSpan`, or `std::array` in place in one SIMD loop.
+Assigns or updates `std::vector`, `std::span`, `StridedSpan`, or `std::array` in place in one fused pass. `StridedSpan` assignment evaluates SIMD chunks into a stack buffer and scatters lanes when eligible; strided compound updates use scalar loops. Its overlap path uses the scratch ladder.
 
 ```cpp
 using namespace keisan::ops;
@@ -120,7 +128,7 @@ u += u * 0.25;     // self-update is safe
 ```cpp
 a + b   a - b   a * b   a / b   -a   +a
 ```
-Available via `using namespace keisan::ops;`. They build a formula without running a loop or allocating memory until you call `assign`, `assign_into`, `+=`, `sum`, or `dot`.
+Available via `using namespace keisan::ops;`. They build a lazy, `constexpr` formula without running a loop or allocating memory until you call `assign`, `assign_into`, `+=`, `sum`, or `dot`. Rvalue `std::array` operands are rejected at compile time. Same-type rvalue `std::vector&&` operations evaluate eagerly in place; mixed-type rvalue vectors build a lazy AST owning the moved buffer.
 
 ```cpp
 using namespace keisan::ops;
@@ -133,11 +141,19 @@ auto formula = (a + b) * 0.5 - c;
 ```cpp
 fma(a, b, c)   // computes a * b + c
 ```
-Fused multiply-add. Mixes vectors and scalars freely.
+Fused multiply-add. Mixes vectors and scalars freely; at least one operand must be a vector.
 
 ```cpp
 keisan::assign(out, keisan::fma(0.5, f, u));
 ```
+
+<details>
+<summary>Notes</summary>
+
+- At runtime, scalar evaluation uses single-rounding `std::fma`; SIMD uses backend `simd::fma` (hardware FMA only when available).
+- During constant evaluation, scalar `fma` uses `a * b + c` (two roundings).
+
+</details>
 
 ---
 
@@ -145,7 +161,7 @@ keisan::assign(out, keisan::fma(0.5, f, u));
 ```cpp
 clamp(v, lo, hi)
 ```
-Clamps every element of `v` between `lo` and `hi` (each can be a vector or scalar).
+Clamps every element of vector `v` between `lo` and `hi` (`lo` and `hi` can each be a vector or scalar).
 
 ```cpp
 keisan::assign(out, keisan::clamp(u, 0.0, 1.0));
@@ -159,7 +175,7 @@ abs(x)   sqrt(x)   sin(x)   cos(x)   tan(x)   tanh(x)
 exp(x)   expm1(x)  log(x)   log1p(x) pow(base, exp)
 atan2(y, x)        copysign(mag, sgn)
 ```
-Applies standard math functions element-by-element inside the same fused loop.
+Applies standard math functions element-by-element inside the same fused loop. Mixed-type vector leaves and unsupported operations fall back to the scalar loop for the whole expression. The full list is in [docs/reference/kcore.md](reference/kcore.md#elementwise-math).
 
 ```cpp
 using namespace keisan::ops;

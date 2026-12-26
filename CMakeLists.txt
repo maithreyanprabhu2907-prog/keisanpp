@@ -52,7 +52,10 @@ target_include_directories(keisan
 
 option(KEISAN_BUILD_TESTS "Build keisan unit and zero-malloc tests" ${PROJECT_IS_TOP_LEVEL})
 option(KEISAN_BUILD_BENCHMARKS "Build keisan performance benchmarks" ${PROJECT_IS_TOP_LEVEL})
+option(KEISAN_BUILD_XSIMD_BENCH "Build optional xsimd 3-way comparison in simd_math_bench" OFF)
+option(KEISAN_BUILD_SLEEF_BENCH "Build optional SLEEF 4-way comparison in simd_math_bench" OFF)
 option(KEISAN_BUILD_EXAMPLES "Build keisan runnable examples" OFF)
+option(KEISAN_NATIVE_ISA "Auto-detect and verify the best local x86_64 ISA" ${PROJECT_IS_TOP_LEVEL})
 option(KEISAN_ENABLE_AVX2 "Enable AVX2/FMA flags on tests and examples on x86_64" OFF)
 option(KEISAN_ENABLE_AVX512 "Enable AVX-512F/FMA flags on tests, examples, and benchmarks on x86_64" OFF)
 option(KEISAN_BUILD_MACRO_MATRIX_TESTS "Build configuration-macro matrix test targets" OFF)
@@ -67,12 +70,61 @@ if(KEISAN_BUILD_TESTS OR KEISAN_BUILD_BENCHMARKS OR KEISAN_BUILD_EXAMPLES OR KEI
 endif()
 
 set(KEISAN_ARCH_FLAGS "")
+set(KEISAN_SELECTED_ISA "baseline")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64|x86_64|AMD64")
     if(KEISAN_ENABLE_AVX512)
         set(KEISAN_ARCH_FLAGS "-mavx512f" "-mfma")
-    else()
+        set(KEISAN_SELECTED_ISA "avx512")
+    elseif(KEISAN_ENABLE_AVX2)
         set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
+        set(KEISAN_SELECTED_ISA "avx2")
+    elseif(KEISAN_NATIVE_ISA AND NOT CMAKE_CROSSCOMPILING AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "KEISAN_NO_INTRINSICS")
+        include(CheckCXXSourceRuns)
+        set(_keisan_probe_avx512 [==[
+#include <immintrin.h>
+int main() {
+    volatile double a = 1.0, b = 2.0, c = 3.0;
+    alignas(64) double out[8];
+    _mm512_store_pd(out, _mm512_fmadd_pd(_mm512_set1_pd(a), _mm512_set1_pd(b), _mm512_set1_pd(c)));
+    return out[0] == 5.0 ? 0 : 1;
+}
+]==])
+        set(_keisan_probe_avx2 [==[
+#include <immintrin.h>
+int main() {
+    volatile double a = 1.0, b = 2.0, c = 3.0;
+    alignas(32) double out[4];
+    _mm256_store_pd(out, _mm256_fmadd_pd(_mm256_set1_pd(a), _mm256_set1_pd(b), _mm256_set1_pd(c)));
+    return out[0] == 5.0 ? 0 : 1;
+}
+]==])
+        set(_keisan_saved_required_flags "${CMAKE_REQUIRED_FLAGS}")
+        set(CMAKE_REQUIRED_FLAGS "-mavx512f -mfma")
+        unset(KEISAN_PROBE_AVX512 CACHE)
+        check_cxx_source_runs("${_keisan_probe_avx512}" KEISAN_PROBE_AVX512)
+        set(_keisan_avx512_ok ${KEISAN_PROBE_AVX512})
+        unset(KEISAN_PROBE_AVX512 CACHE)
+        if(_keisan_avx512_ok)
+            set(KEISAN_ARCH_FLAGS "-mavx512f" "-mfma")
+            set(KEISAN_SELECTED_ISA "avx512")
+        else()
+            set(CMAKE_REQUIRED_FLAGS "-mavx2 -mfma")
+            unset(KEISAN_PROBE_AVX2 CACHE)
+            check_cxx_source_runs("${_keisan_probe_avx2}" KEISAN_PROBE_AVX2)
+            set(_keisan_avx2_ok ${KEISAN_PROBE_AVX2})
+            unset(KEISAN_PROBE_AVX2 CACHE)
+            if(_keisan_avx2_ok)
+                set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
+                set(KEISAN_SELECTED_ISA "avx2")
+            endif()
+        endif()
+        set(CMAKE_REQUIRED_FLAGS "${_keisan_saved_required_flags}")
     endif()
+endif()
+if(KEISAN_ARCH_FLAGS)
+    message(STATUS "keisan: verified ISA tier ${KEISAN_SELECTED_ISA} (${KEISAN_ARCH_FLAGS})")
+else()
+    message(STATUS "keisan: ISA tier ${KEISAN_SELECTED_ISA}")
 endif()
 
 function(keisan_apply_warnings target)
@@ -83,7 +135,7 @@ function(keisan_apply_warnings target)
 endfunction()
 
 function(keisan_apply_arch target)
-    if((KEISAN_ENABLE_AVX512 OR KEISAN_ENABLE_AVX2) AND KEISAN_ARCH_FLAGS)
+    if(KEISAN_ARCH_FLAGS)
         target_compile_options(${target} PRIVATE ${KEISAN_ARCH_FLAGS})
     endif()
 endfunction()
@@ -226,6 +278,49 @@ if(KEISAN_BUILD_BENCHMARKS)
         ${KEISAN_ARCH_FLAGS}
         -Wall -Wextra -Wpedantic -Werror
     )
+
+    add_executable(simd_math_bench benchmarks/simd_math_bench.cpp)
+    target_link_libraries(simd_math_bench PRIVATE keisan::keisan)
+    if(TARGET OpenMP::OpenMP_CXX)
+        target_link_libraries(simd_math_bench PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    execute_process(
+        COMMAND git rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE KEISAN_BENCH_GIT_REV
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT KEISAN_BENCH_GIT_REV)
+        set(KEISAN_BENCH_GIT_REV "unknown")
+    endif()
+    target_compile_definitions(simd_math_bench PRIVATE KEISAN_GIT_REV="${KEISAN_BENCH_GIT_REV}")
+    target_compile_options(simd_math_bench PRIVATE
+        $<$<CONFIG:Release>:-O3>
+        ${KEISAN_ARCH_FLAGS}
+        -fno-fast-math -ffp-contract=off
+        -Wall -Wextra -Wpedantic -Werror
+    )
+    if(KEISAN_BUILD_XSIMD_BENCH)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Xsimd.cmake")
+        if(TARGET xsimd)
+            target_link_libraries(simd_math_bench PRIVATE xsimd)
+            target_compile_definitions(simd_math_bench PRIVATE KEISAN_HAS_XSIMD_BENCH=1)
+        elseif(TARGET xsimd::xsimd)
+            target_link_libraries(simd_math_bench PRIVATE xsimd::xsimd)
+            target_compile_definitions(simd_math_bench PRIVATE KEISAN_HAS_XSIMD_BENCH=1)
+        endif()
+    endif()
+    if(KEISAN_BUILD_SLEEF_BENCH)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Sleef.cmake")
+        if(TARGET sleef)
+            target_link_libraries(simd_math_bench PRIVATE sleef)
+            target_compile_definitions(simd_math_bench PRIVATE KEISAN_HAS_SLEEF_BENCH=1)
+        elseif(TARGET sleef::sleef)
+            target_link_libraries(simd_math_bench PRIVATE sleef::sleef)
+            target_compile_definitions(simd_math_bench PRIVATE KEISAN_HAS_SLEEF_BENCH=1)
+        endif()
+    endif()
 
     # Optimization Comparison Benchmarks (-Ofast vs -O3 vs -Os)
     add_executable(bench_ofast benchmarks/opt_compare.cpp)

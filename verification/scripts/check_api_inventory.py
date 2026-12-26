@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import posixpath
 import re
 import subprocess
 
@@ -11,6 +12,34 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 API_PATH = ROOT / "verification/manifest/api.yaml"
 HEADERS_DIR = ROOT / "include/keisan"
+
+SUBDIR_TO_UMBRELLA = {
+    "config": "include/keisan/ksimd.hpp",
+    "simd": "include/keisan/ksimd.hpp",
+    "mem": "include/keisan/kmem.hpp",
+    "core": "include/keisan/kcore.hpp",
+    "reduce": "include/keisan/kreduce.hpp",
+    "gemm": "include/keisan/gemm.hpp",
+    "tensor": "include/keisan/ktensor.hpp",
+    "views": "include/keisan/views.hpp",
+    "matrix_free": "include/keisan/matrix_free.hpp",
+    "sparse": "include/keisan/sparse.hpp",
+}
+FILE_TO_UMBRELLA = {
+    "include/keisan/simd/complex.hpp": "include/keisan/kcore.hpp",
+}
+
+
+def canonical_umbrella(header_rel: str) -> str:
+    norm = posixpath.normpath(header_rel.replace("\\", "/"))
+    if norm in FILE_TO_UMBRELLA:
+        return FILE_TO_UMBRELLA[norm]
+    if norm.startswith("include/keisan/"):
+        rest = norm[len("include/keisan/"):]
+        parts = rest.split("/")
+        if len(parts) > 1 and parts[0] in SUBDIR_TO_UMBRELLA:
+            return SUBDIR_TO_UMBRELLA[parts[0]]
+    return norm
 
 SYMBOL_KINDS = {
     "FunctionTemplateDecl", "FunctionDecl", "ClassTemplateDecl", "CXXRecordDecl",
@@ -62,7 +91,7 @@ def public_symbols(ast_text: str) -> dict[str, set[str]]:
             marker = "include/keisan/"
             marker_idx = block_header.find(marker)
             if marker_idx >= 0:
-                block_header = block_header[marker_idx:]
+                block_header = canonical_umbrella(block_header[marker_idx:])
             stack = [("NamespaceDecl", ["keisan"])]
             continue
         match = re.match(r"^(?:\| |  )*(?:\|-|`-)(.*)$", line)
@@ -82,7 +111,7 @@ def public_symbols(ast_text: str) -> dict[str, set[str]]:
             if (
                 parent_ns is not None
                 and name
-                and not name.startswith(("detail", "__", "(anonymous"))
+                and not name.startswith(("detail", "math_detail", "__", "(anonymous"))
             ):
                 ns_path: list[str] | None = [*parent_ns, name]
             else:
@@ -110,8 +139,8 @@ def public_symbols(ast_text: str) -> dict[str, set[str]]:
 def macro_symbols() -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     pattern = re.compile(r"^\s*#\s*define\s+(KEISAN_[A-Za-z0-9_]+)")
-    for path in sorted(HEADERS_DIR.glob("*.hpp")):
-        rel = path.relative_to(ROOT).as_posix()
+    for path in sorted(HEADERS_DIR.rglob("*.hpp")):
+        rel = canonical_umbrella(path.relative_to(ROOT).as_posix())
         for line in path.read_text().splitlines():
             match = pattern.match(line)
             if match:

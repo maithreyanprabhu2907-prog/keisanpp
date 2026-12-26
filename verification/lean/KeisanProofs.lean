@@ -5,6 +5,7 @@ import KeisanProofs.KCoreAst
 import KeisanProofs.KSimdRefinement
 import KeisanProofs.KTensorOps
 import KeisanProofs.SparseKrylov
+import KeisanProofs.SimdMathInvariants
 
 #print axioms KeisanProofs.tensor3d_plane_stride_no_overflow
 #print axioms KeisanProofs.tensor3d_span_no_overflow
@@ -30,3 +31,19 @@ import KeisanProofs.SparseKrylov
 #print axioms KeisanProofs.spmv_row_reads_in_bounds
 #print axioms KeisanProofs.spmv_disjoint_row_writes
 #print axioms KeisanProofs.krylov_step_status_sound
+#print axioms KeisanProofs.ieee_abs_gt_iff_nan
+#print axioms KeisanProofs.ieee_subnormal_iff_range
+#print axioms KeisanProofs.atan_fold_partition_complete
+#print axioms KeisanProofs.atan2_swap_ratio_bounded
+#print axioms KeisanProofs.asin_acos_fold_partition_complete
+#print axioms KeisanProofs.pow_annex_f_top_precedence
+#print axioms KeisanProofs.hyp_cosh_even_sinh_odd
+#print axioms KeisanProofs.exp_normal_guard_bounds
+#print axioms KeisanProofs.expm1_f32_pow2i_clamp_normal
+#print axioms KeisanProofs.tanh_min_sat_bounded
+#print axioms KeisanProofs.log1p_two_sum_domain_pos
+#print axioms KeisanProofs.erf_erfc_partition_complete
+#print axioms KeisanProofs.lgamma_shift_ordered
+#print axioms KeisanProofs.lgamma_root_guard_covers_poles
+#print axioms KeisanProofs.tgamma_stirling_cutoff_safe
+#print axioms KeisanProofs.avx512_mask8_all_of_equiv

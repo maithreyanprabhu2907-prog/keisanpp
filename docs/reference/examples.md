@@ -5,7 +5,7 @@
 ---
 
 ## 1. `auto expr = a + b;` vs `auto vec = make_vec() + b;`
-**The trivial detail:** `auto` on an lvalue expression captures a *non-owning view*, while `auto` on an rvalue `std::vector` triggers *eager in-place mutation* and returns a `std::vector`.
+**The trivial detail:** `auto` on an lvalue expression captures a *non-owning view*, while `auto` on a same-type rvalue `std::vector` triggers *eager in-place mutation* and returns a `std::vector`. Mixed-type rvalue vectors build a lazy AST that owns the moved buffer.
 
 ```cpp
 #include <keisan/keisan.hpp>
@@ -25,17 +25,20 @@ int main() {
     a[0] = 99.0;       // expr has NOT been evaluated yet!
     out <<= expr;      // out[0] is 99.0 + 3.0 = 102.0
 
-    // 2. Temporary container in `auto` -> DANGLING POINTER
-    // std::array{...} is destroyed at the semicolon; `bad` holds a dead pointer.
-    auto bad = a + std::array<double, 4>{1, 2, 3, 4}; // UB if evaluated later!
+    // 2. Temporary std::array -> COMPILE ERROR (deleted overload)
+    // A lazy expression would hold a pointer into the temporary and dangle.
+    // auto bad = a + std::array<double, 4>{1, 2, 3, 4};
 
-    // 3. Rvalue std::vector&& -> EAGER in-place mutation, returns std::vector!
+    // 3. Same-type rvalue std::vector&& -> EAGER in-place mutation, returns std::vector!
     auto eager = make_vec(4) + b; // type: aligned_vector<double>, NOT BinExpr
     // Also mutates `a` in-place if you write:
     auto moved = std::move(a) + b; // `a` is now moved-from and modified!
+
+    // 4. Mixed-type rvalue std::vector&& -> lazy BinExpr owning the moved buffer
+    auto mixed = std::vector<float>(4, 1.0f) + 2.0; // OwnedVecLeaf<float>, no extra malloc
 }
 ```
-**Takeaway:** Never store `auto expr = ...;` across statements unless you are 100% sure every operand outlives `expr`. Prefer writing `out <<= ...;` directly so temporaries live until the end of the full expression.
+**Takeaway:** Never store `auto expr = ...;` across statements unless every referenced operand outlives `expr`. Rvalue `std::array` operands are rejected at compile time.
 
 ---
 
@@ -98,13 +101,15 @@ int main() {
 
 ---
 
-## 4. When `assign_stream` Hurts Speed (and When It Silently Doesn't Stream)
-**The trivial detail:** Non-temporal streaming stores (`_mm256_stream_pd`) bypass CPU cache and emit `_mm_sfence()`. Two trivial mistakes make it counterproductive:
-1. Calling it on arrays that fit in L2/L3 cache (or arrays you read right after).
-2. Calling it with **any** aliasing—`assign_stream` passes `dst_elem_size = 0` to `has_partial_overlap`, so even exact aliasing (`assign_stream(u, u + 1.0)`) silently falls back to `assign()`.
+## 4. When `assign_stream` Hurts Speed (and When It Falls Back)
+**The trivial detail:** Non-temporal streaming stores (`_mm256_stream_pd`) bypass CPU cache and emit `_mm_sfence()`. Three details matter:
+1. Calling it on arrays that fit in L2/L3 cache (or arrays you read right after) is counterproductive.
+2. **Partial overlap** falls back to `assign()`.
+3. **Exact aliasing** (`assign_stream(u, u + 1.0)`) stays on the streaming path, compiled without `restrict`. It does not fall back, but reading and writing the same lines can serialize memory traffic.
 
 ```cpp
 #include <keisan/keisan.hpp>
+#include <span>
 
 int main() {
     using namespace keisan::ops;
@@ -115,17 +120,23 @@ int main() {
     keisan::assign_stream(small_out, small_a * 2.0); // anti-pattern!
     double s = keisan::sum(small_out);               // cache miss!
 
-    // 2. Self-update: silently falls back to normal cached assign()!
+    // 2. Exact alias: still streams, no restrict. Prefer a separate output.
     keisan::aligned_vector<double> big(1 << 22, 1.0);
-    keisan::assign_stream(big, big * 2.0); // NOT streaming (overlaps dst)
+    keisan::assign_stream(big, big * 2.0); // streaming path, not a fallback
+
+    // 3. Partial overlap: falls back to assign(), which needs overlap scratch.
+    std::span<double> dst(big.data() + 1, big.size() - 1);
+    std::span<const double> src(big.data(), big.size() - 1);
+    keisan::assign_stream(dst, src * 2.0); // assign() + heap scratch above 1024
+    (void)s;
 }
 ```
-**Takeaway:** Use `assign_stream(out, expr)` only when `out` is distinct from all inputs, multi-megabyte, and won't be read back immediately.
+**Takeaway:** Use `assign_stream(out, expr)` only when `out` is distinct from all inputs, multi-megabyte, and won't be read back immediately. Streaming native paths exist for x86 `float`/`double`; other types use the normal path.
 
 ---
 
 ## 5. `assign_parallel` Has Different Zero-Malloc Rules Than `assign`
-**The trivial detail:** `assign` and `assign_stream` *always* throw `std::length_error` if `dst.capacity() < src.size()`. `assign_parallel` only checks `dst.capacity()` when `KEISAN_STRICT_ZERO_MALLOC` is defined—otherwise `dst.resize(n)` quietly allocates! Also, `assign_parallel` falls back to single-threaded `assign()` whenever `n < 131072` or when there is partial overlap.
+**The trivial detail:** `assign` and `assign_stream` *always* throw `std::length_error` if `dst.capacity() < src.size()`. `assign_parallel` only checks `dst.capacity()` when `KEISAN_STRICT_ZERO_MALLOC` is defined—otherwise `dst.resize(n)` quietly allocates! Also, `assign_parallel` falls back to single-threaded `assign()` whenever `n < 131072` or when there is partial overlap; exact aliasing stays on the parallel path without `restrict`. Without OpenMP (or above `INT64_MAX` elements), it falls back to `assign_into()`.
 
 ```cpp
 #include <keisan/keisan.hpp>
@@ -145,7 +156,7 @@ int main() {
 ---
 
 ## 6. `operator|` Precedence & Zero-Temp Fused Inner Products
-**The trivial detail:** `u | v` is `keisan::dot(u, v)`, and `(a + b) | c` fuses `a + b` into the dot product loop with zero allocations. However, C++'s bitwise-OR `|` has **lower** precedence than `+`, `-`, `*`, `/`.
+**The trivial detail:** `u | v` is `keisan::dot_conj(u, v)` (for real vectors, the ordinary dot product; for complex vectors, the left operand is conjugated), and `(a + b) | c` fuses `a + b` into the reduction loop with zero allocations. However, C++'s bitwise-OR `|` has **lower** precedence than `+`, `-`, `*`, `/`.
 
 ```cpp
 #include <keisan/keisan.hpp>
@@ -155,16 +166,16 @@ int main() {
 
     keisan::aligned_vector<double> a(1024, 1.0), b(1024, 2.0), c(1024, 3.0);
 
-    // Parses as (a + b) | c  -> fused dot(a + b, c)
+    // Parses as (a + b) | c  -> fused dot_conj(a + b, c) (same as dot for real)
     double ok = a + b | c;
 
-    // Parses as a | (b + c)  -> fused dot(a, b + c)
+    // Parses as a | (b + c)  -> fused dot_conj(a, b + c)
     double also_ok = a | b + c;
 
-    // Trap: if you meant dot(a, b) + 1.0:
-    // `a | b + 1.0` parses as `a | (b + 1.0)` == dot(a, b + 1.0), NOT dot(a, b) + 1.0!
-    double wrong = a | b + 1.0;       // dot(a, b + 1.0)
-    double right = (a | b) + 1.0;     // dot(a, b) + 1.0
+    // Trap: if you meant dot_conj(a, b) + 1.0:
+    // `a | b + 1.0` parses as `a | (b + 1.0)` == dot_conj(a, b + 1.0), NOT dot_conj(a, b) + 1.0!
+    double wrong = a | b + 1.0;       // dot_conj(a, b + 1.0)
+    double right = (a | b) + 1.0;     // dot_conj(a, b) + 1.0
 }
 ```
 
@@ -173,19 +184,20 @@ int main() {
 ## 7. `abs(INT_MIN)` and `constexpr` vs Runtime `fma`
 **The trivial detail:**
 - `keisan::abs` on signed integers computes `U{0} - static_cast<U>(x)` using unsigned arithmetic, avoiding C++ signed-overflow UB on `std::numeric_limits<int>::min()`.
-- `keisan::fma` is `constexpr`, but uses `a * b + c` (two roundings) during `if consteval` and `std::fma(a, b, c)` (single rounding) at runtime—so compile-time and runtime results can differ by 1 ULP on ill-conditioned inputs where $a \cdot b \approx -c$.
+- `keisan::fma` builds a `constexpr` expression, but scalar evaluation uses `a * b + c` (two roundings) during constant evaluation and `std::fma(a, b, c)` (single rounding) at runtime. SIMD uses backend `simd::fma`. Runtime sinks (`assign`, `assign_into`, `<<=`) are not `constexpr`.
 
 ```cpp
 #include <keisan/keisan.hpp>
 #include <array>
 #include <limits>
 
-constexpr auto test_consteval() {
-    std::array<double, 2> out{};
-    std::array<double, 2> a{1e16, 1.0}, b{1.0, 2.0}, c{-1e16, 3.0};
-    keisan::assign_into(out.data(), 2, keisan::fma(a, b, c));
-    return out;
-}
+inline constexpr std::array<double, 2> kA{1e16, 1.0};
+inline constexpr std::array<double, 2> kB{1.0, 2.0};
+inline constexpr std::array<double, 2> kC{-1e16, 3.0};
+
+// Compile-time expression evaluation: scalar fma uses a*b+c and indexing is constexpr.
+constexpr auto ct_fma = keisan::fma(kA, kB, kC);
+static_assert(ct_fma[0] == (kA[0] * kB[0] + kC[0]));
 
 int main() {
     using namespace keisan::ops;
@@ -195,8 +207,10 @@ int main() {
     std::array<int, 2> abs_ints{};
     abs_ints <<= keisan::abs(ints);
 
-    // Compile-time assign_into uses a*b+c; runtime assign_into uses std::fma
-    constexpr auto ct = test_consteval();
-    (void)ct;
+    // Runtime assign_into evaluates scalar OpFma with std::fma (single rounding).
+    std::array<double, 2> out{};
+    keisan::assign_into(out.data(), 2, ct_fma);
+    (void)abs_ints;
+    (void)out;
 }
 ```

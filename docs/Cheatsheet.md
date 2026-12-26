@@ -1,4 +1,4 @@
-> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · **Cheatsheet** · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [Benchmarks](Benchmarks.md)
+> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · **Cheatsheet** · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
 
 # `keisan++` Cheatsheet
 
@@ -10,8 +10,8 @@
 
 | Name | Usage | What it does |
 |---|---|---|
-| [`assign`](kcore.md#assign) | `assign(dst, expr)` | Compute `expr` into `dst` in one loop (no allocation) |
-| [`assign_into`](kcore.md#assign_into) | `assign_into(ptr, n, expr)` | Compute `expr` into a raw pointer (`constexpr` & GPU safe) |
+| [`assign`](kcore.md#assign) | `assign(dst, expr)` | Compute `expr` into `dst` in one loop (no expression temps; arena for overlap scratch) |
+| [`assign_into`](kcore.md#assign_into) | `assign_into(ptr, n, expr)` | Compute `expr` into a raw pointer (SYCL GPU safe; runtime only) |
 | [`assign_stream`](kcore.md#assign_stream) | `assign_stream(dst, expr)` | Write huge arrays straight to RAM (skips CPU cache) |
 | [`assign_parallel`](kcore.md#assign_parallel) | `assign_parallel(dst, expr)` | Multi-threaded `assign` using OpenMP |
 | [`<<=`, `+=`, `-=`, `*=`, `/=`](kcore.md#compound-assignment) | `dst <<= expr`, `dst += expr` | Assign or update a vector, span, `StridedSpan`, or array in place |
@@ -29,8 +29,8 @@
 | [`aligned_allocator`](kmem.md#aligned_allocator--aligned_vector) | `aligned_allocator<T, 64>` | 64-byte aligned C++ allocator |
 | [`aligned_vector`](kmem.md#aligned_allocator--aligned_vector) | `aligned_vector<double>` | `std::vector` aligned to 64 bytes for fast SIMD |
 | [`StridedSpan`](kmem.md#stridedspan) | `StridedSpan(ptr, n, stride)` | View every `stride`-th element without copying (supports `<<=`, `+=`, `begin`/`end`, `subspan`) |
-| [`MatrixView`](kmem.md#matrixview--tensorview3d) | `MatrixView<double>(ptr, rows, cols)` | Non-owning row-major 2D view (`row`, `col`, `subview`, optional `std::mdspan`) |
-| [`TensorView3D`](kmem.md#matrixview--tensorview3d) | `TensorView3D<double>(ptr, nx, ny, nz)` | Non-owning 3D x-fastest/z-slowest tensor view |
+| [`MatrixView`](views.md#types) | `MatrixView<double>(ptr, rows, cols)` | Non-owning row-major 2D view (`row`, `col`, `subview`, optional `std::mdspan`) |
+| [`TensorView3D`](views.md#types) | `TensorView3D<double>(ptr, nx, ny, nz)` | Non-owning 3D x-fastest/z-slowest tensor view |
 | [`WorkspaceArena`](kmem.md#workspacearena) | `WorkspaceArena(bytes)` | Fast scratchpad memory; `allocate<T>(n)` and `reset()` |
 
 ---
@@ -69,6 +69,16 @@
 
 ---
 
+## 👁️ [`views`](views.md) — Non-Owning Views
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`MatrixView`](views.md#types) | `MatrixView<T>(ptr, rows, cols)` | Row-major 2D view with optional static extents and `std::mdspan` interop |
+| [`TensorView3D`](views.md#types) | `TensorView3D<T>(ptr, nx, ny, nz)` | X-fastest, Z-slowest 3D view |
+| [`matvec` / `contract_axis`](views.md#operations) | `matvec(view, x, y)` | View overloads that accept strided subviews and scratch/arena storage |
+
+---
+
 ## 🟪 [`ksimd`](ksimd.md) — Concepts & Macros
 
 | Name | Kind | What it does |
@@ -76,9 +86,9 @@
 | [`Scalar`](ksimd.md#concepts) | Concept | `float`, `double`, integers, or `std::complex` |
 | [`NumericVector`](ksimd.md#concepts) | Concept | `vector`, `aligned_vector`, `span`, `array`, or `StridedSpan` |
 | [`VectorExpression` / `VectorOperand`](ksimd.md#concepts) | Concepts | Math expressions and valid vector inputs |
-| [`SyclCompatible` / `is_sycl_compatible_v`](ksimd.md#SyclCompatible--real_of_t) | Concept / Trait | True if safe to pass into a SYCL GPU kernel |
-| [`real_of_t`](ksimd.md#SyclCompatible--real_of_t) | Type Trait | Gets `double` from `std::complex<double>` |
+| [`SyclCompatible` / `is_sycl_compatible_v`](ksimd.md#syclcompatible--real_of_t) | Concept / Trait | True if safe to pass into a SYCL GPU kernel |
+| [`real_of_t`](ksimd.md#syclcompatible--real_of_t) | Type Trait | Gets `double` from `std::complex<double>` |
 | [`KEISAN_NO_INTRINSICS`](ksimd.md#compile-time-macros) | Macro | Turn off SIMD; use plain portable loops |
 | [`KEISAN_STRICT_ZERO_MALLOC`](ksimd.md#compile-time-macros) | Macro | Error instead of allocating if a buffer is too small |
 | [`KEISAN_NO_EXCEPTIONS`](ksimd.md#compile-time-macros) | Macro | Abort instead of throwing exceptions |
-| [`KEISAN_NO_CHECKS`](ksimd.md#compile-time-macros) | Macro | Skip size-mismatch checks in release builds |
+| [`KEISAN_NO_CHECKS`](ksimd.md#compile-time-macros) | Macro | Disable documented precondition checks regardless of build type |

@@ -19,11 +19,16 @@
  *               under KEISAN_STRICT_ZERO_MALLOC).
  *   - kreduce : Portable SIMD sum/dot/norms (FAST) & bit-identical pairwise tree reductions
  *               (REPRODUCIBLE), plus OpenMP-parallel helpers.
- *   - ktensor : matvec[_static], 3D sum-factorization contract_axis, vectorized SoA batched
- *               solvers & LU factorization (N in [1, 32]), gather / scatter_add, transpositions.
- *   - views   : MatrixView<T>, TensorView3D<T>, and optional C++23 std::mdspan interop.
- *   - sparse  : CsrMatrixView, CsrMatrix, spmv, and Krylov solvers (CG, GMRES, BiCGSTAB)
- *               that require caller-provided scratch spans or WorkspaceArena storage.
+ *   - gemm        : L1/L2/L3 cache-panel packing micro-kernels and general Level-3 BLAS GEMM
+ *                   (C = alpha * op(A) * op(B) + beta * C).
+ *   - ktensor     : matvec[_static], 3D sum-factorization contract_axis, arbitrary-rank
+ *                   tensor contraction engine (contract_nd), vectorized SoA batched solvers
+ *                   & LU factorization (N in [1, 32]), gather / scatter_add, transpositions.
+ *   - views       : MatrixView<T>, TensorView3D<T>, and optional C++23 std::mdspan interop.
+ *   - matrix_free : Mesh/element-aware cell-batching, deterministic conflict-free graph coloring,
+ *                   and parallel face-integral matrix-free scheduler.
+ *   - sparse      : CsrMatrixView, CsrMatrix, spmv, and Krylov solvers (CG, GMRES, BiCGSTAB)
+ *                   that require caller-provided scratch spans or WorkspaceArena storage.
  *
  * Configuration Macros (define before including keisan.hpp):
  *   - KEISAN_STRICT_ZERO_MALLOC : Disables all internal heap fallbacks (throws bad_alloc / aborts on overflow).
@@ -39,6 +44,8 @@
 #include "kmem.hpp"
 #include "ksimd.hpp"
 #include "kreduce.hpp"
+#include "gemm.hpp"
 #include "ktensor.hpp"
 #include "views.hpp"
+#include "matrix_free.hpp"
 #include "sparse.hpp"

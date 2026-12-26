@@ -57,6 +57,12 @@ Thumbs.db
 
 # Generated benchmark output
 benchmark_results.md
+benchmarks/results/
+benchmark-report.html
+simd-math-benchmark.html
+
+# Python bytecode
+__pycache__/
 
 # Coverage / local temp build artifacts
 build-*/

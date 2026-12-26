@@ -58,6 +58,11 @@ configuration_macros:
   - .githooks/pre-push
   notes: Documented compile-time configuration macro exercised by the macro matrix.
 headers:
+- path: include/keisan/gemm.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
 - path: include/keisan/kcore.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
@@ -108,6 +113,60 @@ headers:
   - tests/property_test.cpp
   - tests/audit_math.cpp
   - tools/test_ktensor.cpp
+- path: include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+- path: include/keisan/simd/half.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+- path: include/keisan/simd/integers.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+- path: include/keisan/simd/math/common.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/differential/mpfr/wave1_math_oracle_test.cpp
+- path: include/keisan/simd/math/exp_log.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/differential/mpfr/wave1_math_oracle_test.cpp
+- path: include/keisan/simd/math/hyp.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+- path: include/keisan/simd/math/pow.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+- path: include/keisan/simd/math/special.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+- path: include/keisan/simd/math/trig.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+- path: include/keisan/simd/math/trig_reduce.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/differential/mpfr/wave1_math_oracle_test.cpp
 - path: include/keisan/sparse.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
@@ -324,6 +383,14 @@ public_macros:
   - macro matrix
   - tests/vector_math_test.cpp
   - tests/edge_cases_test.cpp
+- name: KEISAN_MATH_HAS_FMA
+  header: include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Compile-time flag indicating guaranteed single-rounding hardware FMA support in simd/math/common.hpp.
 symbols:
 - symbol: keisan::abs
   kind: function_template
@@ -346,6 +413,24 @@ symbols:
   - tests/audit_math.cpp
   - tests/property_test.cpp
   - tools/test_kcore.cpp
+  reason: null
+- symbol: keisan::acos
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 273
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 273
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 277
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
   reason: null
 - symbol: keisan::aligned_allocator
   kind: class_template
@@ -384,6 +469,42 @@ symbols:
   - tests/property_test.cpp
   - tests/coverage_boost_test.cpp
   - tools/test_kcore.cpp
+  reason: null
+- symbol: keisan::arg
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 364
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 364
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 368
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
+- symbol: keisan::asin
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 266
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 266
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 270
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
   reason: null
 - symbol: keisan::assign
   kind: function_template
@@ -521,6 +642,24 @@ symbols:
   - tests/audit_math.cpp
   - tests/property_test.cpp
   - tools/test_kcore.cpp
+  reason: null
+- symbol: keisan::atan
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 280
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 280
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 284
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
   reason: null
 - symbol: keisan::atan2
   kind: function_template
@@ -1005,6 +1144,24 @@ symbols:
   - tests/property_test.cpp
   - tools/test_kcore.cpp
   reason: null
+- symbol: keisan::cosh
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 294
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 294
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 298
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::CsrMatrix
   kind: class_template
   headers:
@@ -1174,6 +1331,42 @@ symbols:
   - tests/mpfr_oracle_test.cpp
   - tools/test_kreduce.cpp
   reason: null
+- symbol: keisan::erf
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 322
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 322
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 326
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
+- symbol: keisan::erfc
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 329
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 329
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 333
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::exp
   kind: function_template
   headers:
@@ -1195,6 +1388,25 @@ symbols:
   - tests/audit_math.cpp
   - tests/property_test.cpp
   - tools/test_kcore.cpp
+  reason: null
+- symbol: keisan::exp2
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 109
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 109
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 113
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/differential/mpfr/wave1_math_oracle_test.cpp
   reason: null
 - symbol: keisan::expm1
   kind: function_template
@@ -1382,6 +1594,24 @@ symbols:
   - tests/property_test.cpp
   - tools/test_sparse.cpp
   reason: null
+- symbol: keisan::imag
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 357
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 357
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 361
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::is_sycl_compatible_v
   kind: variable_template
   headers:
@@ -1455,6 +1685,24 @@ symbols:
   - tests/property_test.cpp
   - tools/test_sparse.cpp
   reason: null
+- symbol: keisan::lgamma
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 336
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 336
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 340
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::log
   kind: function_template
   headers:
@@ -1498,6 +1746,25 @@ symbols:
   - tests/audit_math.cpp
   - tests/property_test.cpp
   - tools/test_kcore.cpp
+  reason: null
+- symbol: keisan::log2
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 123
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 123
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 127
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/differential/mpfr/wave1_math_oracle_test.cpp
   reason: null
 - symbol: keisan::lu_factor_batched_soa
   kind: function_template
@@ -1554,6 +1821,24 @@ symbols:
   - tests/property_test.cpp
   - tests/audit_math.cpp
   - tools/test_ktensor.cpp
+  reason: null
+- symbol: keisan::mag2
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 373
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 373
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 377
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
   reason: null
 - symbol: keisan::MatrixView
   kind: class_template
@@ -2346,6 +2631,24 @@ symbols:
   - tests/property_test.cpp
   - tools/test_sparse.cpp
   reason: null
+- symbol: keisan::real
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 350
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 350
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 354
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::real_of
   kind: type_alias_template
   headers:
@@ -3032,6 +3335,43 @@ symbols:
   - tests/property_test.cpp
   - tools/test_kcore.cpp
   reason: null
+- symbol: keisan::sincos
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 147
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 147
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 256
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/differential/mpfr/wave1_math_oracle_test.cpp
+  reason: null
+- symbol: keisan::sinh
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 287
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 287
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 291
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::SoaBatchView
   kind: class_template
   headers:
@@ -3332,6 +3672,24 @@ symbols:
   - tests/vector_math_test.cpp
   - tools/test_views.cpp
   reason: null
+- symbol: keisan::tgamma
+  kind: function_template
+  headers:
+  - include/keisan/kcore.hpp
+  primary_line: 343
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 343
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/kcore.hpp
+    line: 347
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_wave23_test.cpp
+  reason: null
 - symbol: keisan::transpose_aos_to_soa
   kind: function_template
   headers:
@@ -3523,4 +3881,2066 @@ symbols:
   - tests/property_test.cpp
   - tests/coverage_boost_test.cpp
   - tools/test_kcore.cpp
+  reason: null
+- symbol: keisan::DynTensorView
+  headers:
+  - include/keisan/ktensor.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 640
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ktensor.hpp
+    line: 640
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::GemmBlockParams
+  headers:
+  - include/keisan/gemm.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 28
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/gemm.hpp
+    line: 28
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::TensorViewND
+  headers:
+  - include/keisan/ktensor.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 561
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ktensor.hpp
+    line: 561
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::Transpose
+  headers:
+  - include/keisan/gemm.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: enum
+  primary_line: 18
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/gemm.hpp
+    line: 18
+    ast_kind: EnumDecl
+  reason: null
+- symbol: keisan::contract_nd
+  headers:
+  - include/keisan/ktensor.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 753
+  declaration_count: 6
+  declarations:
+  - header: include/keisan/ktensor.hpp
+    line: 753
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ktensor.hpp
+    line: 831
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ktensor.hpp
+    line: 861
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ktensor.hpp
+    line: 882
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ktensor.hpp
+    line: 904
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ktensor.hpp
+    line: 926
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::contract_nd_scratch_size
+  headers:
+  - include/keisan/ktensor.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 693
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ktensor.hpp
+    line: 693
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::default_gemm_block_params
+  headers:
+  - include/keisan/gemm.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 220
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/gemm.hpp
+    line: 220
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::gemm
+  headers:
+  - include/keisan/gemm.hpp
+  - include/keisan/views.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 277
+  declaration_count: 6
+  declarations:
+  - header: include/keisan/gemm.hpp
+    line: 277
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/gemm.hpp
+    line: 333
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/gemm.hpp
+    line: 370
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views.hpp
+    line: 761
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views.hpp
+    line: 797
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/views.hpp
+    line: 833
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::gemm_scratch_size
+  headers:
+  - include/keisan/gemm.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 227
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/gemm.hpp
+    line: 227
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::BoundaryFaceInfo
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 40
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 40
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::matrix_free::ColorPartition
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 36
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 36
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::matrix_free::ColorPartitionView
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 22
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 22
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::matrix_free::EntityBatchView
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 49
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 49
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::InteriorFaceInfo
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 31
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 31
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::matrix_free::MeshCellConnectivity
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 19
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 19
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::matrix_free::boundary_face_loop
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 291
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 291
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::build_boundary_face_coloring
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 236
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 236
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::matrix_free::build_cell_coloring
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 198
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 198
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::matrix_free::build_interior_face_coloring
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 215
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 215
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::matrix_free::cell_loop
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 54
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 54
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::cell_loop_scratch_size
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 25
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 25
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::color_entities_exact
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 58
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 58
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::default_lane_width
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 91
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 91
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::face_loop_scratch_size
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 35
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 35
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::gather_cell_batch
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 95
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 95
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::gather_face_side_batch
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 139
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 139
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::interior_face_loop
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 157
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 157
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::matrix_free_loop
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 399
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 399
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::scatter_add_cell_batch
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 119
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 119
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::matrix_free::scatter_add_face_side_batch
+  headers:
+  - include/keisan/matrix_free.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/arch_overhaul_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 167
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free.hpp
+    line: 167
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::DoubleFloat
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 91
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 91
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::simd::FrexpResult
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 97
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 97
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::simd::IeeeTraits
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 37
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 37
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::simd::SinCosResult
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 17
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 17
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::simd::TrigReduceResult
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: class_template
+  primary_line: 15
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 15
+    ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::simd::acos
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 386
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 386
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::all_of
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 326
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 326
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::arg
+  headers:
+  - include/keisan/kcore.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 327
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 327
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::asin
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 353
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 353
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::atan
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 403
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 403
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::atan2
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 456
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 456
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::bf16_to_f32
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 249
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 249
+    ast_kind: FunctionDecl
+  - header: include/keisan/ksimd.hpp
+    line: 296
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::simd::bfloat16_t
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 134
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 134
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::simd::copysign
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 342
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 342
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::cos
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 302
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 302
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::cosh
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 153
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 153
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_add
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 769
+  declaration_count: 3
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 769
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ksimd.hpp
+    line: 776
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ksimd.hpp
+    line: 782
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_div
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 825
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 825
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_mul
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 796
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 796
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ksimd.hpp
+    line: 804
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_neg
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 752
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 752
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_normalize
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 746
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 746
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_recip
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 837
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 837
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_select
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 760
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 760
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_sqr
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 812
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 812
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_sub
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 788
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 788
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_to_vec
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 843
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 843
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::erf
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 775
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 775
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::erfc
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 811
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 811
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::estrin
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 911
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 911
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::estrin_eval
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 918
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 918
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::exp
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 535
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 535
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::exp2
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 570
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 570
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::exp2_df
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 429
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 429
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::exp_df
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 399
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 399
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::exp_scaled_pow2
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 492
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 492
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::expm1
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 713
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 713
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::f16_to_f32
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 195
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 195
+    ast_kind: FunctionDecl
+  - header: include/keisan/ksimd.hpp
+    line: 286
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::simd::f32_to_bf16
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 222
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 222
+    ast_kind: FunctionDecl
+  - header: include/keisan/ksimd.hpp
+    line: 291
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::simd::f32_to_f16
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function
+  primary_line: 168
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 168
+    ast_kind: FunctionDecl
+  - header: include/keisan/ksimd.hpp
+    line: 281
+    ast_kind: FunctionDecl
+  reason: null
+- symbol: keisan::simd::float16_t
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type
+  primary_line: 132
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 132
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::simd::floor
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 565
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 565
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::fma_op
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 433
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 433
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::fms_op
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 453
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 453
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::fnma_op
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 443
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 443
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::frexp_pos
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 675
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 675
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::horner
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 853
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 853
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/ksimd.hpp
+    line: 859
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::imag
+  headers:
+  - include/keisan/kcore.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 303
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 303
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_finite
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 392
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 392
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_inf
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 383
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 383
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_int
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 575
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 575
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_nan
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 374
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 374
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_neg_sign
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 419
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 419
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_odd_int
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 603
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 603
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_subnormal
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 401
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 401
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::is_zero
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 410
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 410
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::ldexp_split
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 648
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 648
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::lgamma
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 874
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 874
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::log
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 616
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 616
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::log1p
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 753
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 753
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::log2
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 662
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 662
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::log2_df
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 364
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 364
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::log_df
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 300
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 300
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::math_int_t
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type_alias_template
+  primary_line: 34
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 34
+    ast_kind: TypeAliasTemplateDecl
+  reason: null
+- symbol: keisan::simd::math_uint_t
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: type_alias_template
+  primary_line: 31
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 31
+    ast_kind: TypeAliasTemplateDecl
+  reason: null
+- symbol: keisan::simd::none_of
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 331
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 331
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::norm
+  headers:
+  - include/keisan/kcore.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 309
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 309
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::pow
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 42
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 42
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::pow2i
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 625
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 625
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::quick_two_sum
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 688
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 688
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::real
+  headers:
+  - include/keisan/kcore.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 297
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/kcore.hpp
+    line: 297
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::rint
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 497
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 497
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::set_sign_if
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 361
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 361
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::sign_bit
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 349
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 349
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::sin
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 296
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 296
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::sincos
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 290
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 290
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::sinh
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 124
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 124
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::tan
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 326
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 326
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::tanh
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 786
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 786
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::tgamma
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 957
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 957
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::trig_reduce_pi_2
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 382
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 382
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::trunc
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 531
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 531
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::two_prod
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 720
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 720
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::two_sqr
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 740
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 740
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::two_sum
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 698
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 698
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::xor_sign
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_types_test.cpp
+  - tests/unit/simd_math_wave1_test.cpp
+  - tests/unit/simd_math_wave23_test.cpp
+  notes: Added during modular header inventory sync.
+  kind: function_template
+  primary_line: 355
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 355
+    ast_kind: FunctionTemplateDecl
   reason: null

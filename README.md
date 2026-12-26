@@ -65,7 +65,10 @@ Start at the **[Wiki Home](docs/Home.md)** or jump straight to a page:
 | **[🟨 `kreduce`](docs/kreduce.md)** | Fast or bit-identical `sum`, `dot`, `dot_conj`, `norm_l2`, `reduce_min`, `reduce_max` |
 | **[🟧 `ktensor`](docs/ktensor.md)** | `matvec*`, 3D `contract_axis*`, batched $N\times N$ solvers, CSR `spmv`/CG/GMRES, `gather`/`scatter_add` |
 | **[🟪 `ksimd`](docs/ksimd.md)** | C++20 concepts and `KEISAN_*` build macros |
+| **[👁️ `views`](docs/views.md)** | Non-owning `MatrixView`, `TensorView3D`, and `std::mdspan` interop |
+| **[🕸️ `sparse`](docs/sparse.md)** | CSR `spmv`, preconditioners, and Krylov solvers |
 | **[Benchmarks](docs/Benchmarks.md)** | `regression_bench` throughput numbers and how to run it |
+| **[Verification](docs/Verification.md)** | Eigen differential suite and formal assurance gates |
 | **[Examples](examples/)** | 5 short runnable programs (`01_fused_expressions` .. `05_repro_openmp`) |
 
 ---
