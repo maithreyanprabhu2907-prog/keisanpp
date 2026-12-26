@@ -456,3 +456,125 @@ TEST(EigenViewsTest, NoAliasMatvecGemmAndContractAxisMatchEigen) {
     expect_vectors_near(out0, exp0, Tolerance::for_type<double>(), "contract_axis_batched noalias[0]");
     expect_vectors_near(out1, exp1, Tolerance::for_type<double>(), "contract_axis_batched noalias[1]");
 }
+
+TEST(EigenViewsTest, TensorViewNDSliceTransposeReverseReshapeRoundTrip) {
+    Rng rng(13001);
+    constexpr std::size_t R = 6;
+    constexpr std::size_t C = 8;
+    const auto mat = make_row_major_matrix<double>(rng, R, C, -5.0, 5.0);
+    std::vector<double> buf(mat.data(), mat.data() + R * C);
+
+    keisan::TensorViewND<double, 2> nd(buf.data(), {R, C});
+    ASSERT_TRUE(nd.is_contiguous());
+
+    // 1. Slice round-trip vs Eigen::block
+    auto sliced = nd.slice(0, 1, 5).slice(1, 2, 7);
+    const RowMajorMatrix<double> eig_block = mat.block(1, 2, 4, 5);
+    ASSERT_EQ(sliced.shape(), (std::array<std::size_t, 2>{4, 5}));
+    for (std::size_t r = 0; r < 4; ++r) {
+        for (std::size_t c = 0; c < 5; ++c) {
+            expect_exact_scalars(
+                sliced(r, c),
+                eig_block(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "TensorViewND slice vs Eigen::block"
+            );
+        }
+    }
+
+    // 2. Stepped slice + reverse round-trip vs Eigen::seq + reverse
+    auto stepped_rev = nd.slice(0, 0, R, 2).reverse(0).slice(1, 1, C, 2).reverse(1);
+    ASSERT_EQ(stepped_rev.shape(), (std::array<std::size_t, 2>{3, 4}));
+    for (std::size_t r = 0; r < 3; ++r) {
+        for (std::size_t c = 0; c < 4; ++c) {
+            const Eigen::Index er = static_cast<Eigen::Index>((2 - r) * 2);
+            const Eigen::Index ec = static_cast<Eigen::Index>(1 + (3 - c) * 2);
+            expect_exact_scalars(
+                stepped_rev(r, c),
+                mat(er, ec),
+                "TensorViewND stepped slice + reverse vs Eigen"
+            );
+        }
+    }
+
+    // 3. Transpose round-trip vs Eigen::transpose()
+    auto tr = nd.transpose();
+    const RowMajorMatrix<double> eig_tr = mat.transpose();
+    ASSERT_EQ(tr.shape(), (std::array<std::size_t, 2>{C, R}));
+    for (std::size_t r = 0; r < C; ++r) {
+        for (std::size_t c = 0; c < R; ++c) {
+            expect_exact_scalars(
+                tr(r, c),
+                eig_tr(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "TensorViewND transpose vs Eigen::transpose"
+            );
+        }
+    }
+    // Double transpose returns original
+    auto tr_rt = tr.transpose();
+    for (std::size_t r = 0; r < R; ++r) {
+        for (std::size_t c = 0; c < C; ++c) {
+            expect_exact_scalars(
+                tr_rt(r, c),
+                mat(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "TensorViewND double transpose round-trip"
+            );
+        }
+    }
+
+    // 4. Reshape round-trip vs Eigen::Map<RowMajorMatrix>
+    auto rs = nd.reshape<2>({4, 12});
+    Eigen::Map<const RowMajorMatrix<double>> eig_rs(buf.data(), 4, 12);
+    ASSERT_TRUE(rs.is_contiguous());
+    for (std::size_t r = 0; r < 4; ++r) {
+        for (std::size_t c = 0; c < 12; ++c) {
+            expect_exact_scalars(
+                rs(r, c),
+                eig_rs(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "TensorViewND reshape vs Eigen::Map"
+            );
+        }
+    }
+    // Reshape 2D -> 3D -> 2D round-trip
+    auto rs3 = rs.reshape<3>({2, 4, 6});
+    auto rs_back = rs3.reshape<2>({R, C});
+    for (std::size_t r = 0; r < R; ++r) {
+        for (std::size_t c = 0; c < C; ++c) {
+            expect_exact_scalars(
+                rs_back(r, c),
+                mat(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "TensorViewND reshape 2D->3D->2D round-trip"
+            );
+        }
+    }
+
+    // 5. DynTensorView slice / transpose / reshape differential parity
+    std::array<std::size_t, 2> dsh{R, C};
+    std::array<std::ptrdiff_t, 2> dst{static_cast<std::ptrdiff_t>(C), 1};
+    keisan::DynTensorView<double> dnd(buf.data(), dsh, dst);
+    std::array<std::size_t, 2> s1{}, s2{}, s3{};
+    std::array<std::ptrdiff_t, 2> t1{}, t2{}, t3{};
+    auto dsl = dnd.slice(0, 1, 5, s1, t1).slice(1, 2, 7, s2, t2);
+    auto dtr = dsl.transpose(s3, t3);
+    const RowMajorMatrix<double> eig_blk_tr = eig_block.transpose();
+    for (std::size_t r = 0; r < 5; ++r) {
+        for (std::size_t c = 0; c < 4; ++c) {
+            expect_exact_scalars(
+                dtr(std::array<std::size_t, 2>{r, c}),
+                eig_blk_tr(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "DynTensorView slice+transpose vs Eigen"
+            );
+        }
+    }
+    std::array<std::size_t, 2> rsh{4, 12};
+    std::array<std::ptrdiff_t, 2> rst{};
+    auto drs = dnd.reshape(rsh, rst);
+    for (std::size_t r = 0; r < 4; ++r) {
+        for (std::size_t c = 0; c < 12; ++c) {
+            expect_exact_scalars(
+                drs(std::array<std::size_t, 2>{r, c}),
+                eig_rs(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c)),
+                "DynTensorView reshape vs Eigen::Map"
+            );
+        }
+    }
+}

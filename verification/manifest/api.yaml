@@ -3920,14 +3920,63 @@ symbols:
   evidence:
   - tests/unit/arch_overhaul_test.cpp
   - tests/unit/tensor_view_nd_test.cpp
-  notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp).
+  - tests/differential/eigen/test_views.cpp
+  notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp); strided ops (slice/reverse/permute/transpose/reshape/squeeze/unsqueeze), alias range helpers, and guarded C++23 std::mdspan interop added in #65.
   kind: class_template
-  primary_line: 129
+  primary_line: 504
   declaration_count: 1
   declarations:
   - header: include/keisan/views.hpp
-    line: 129
+    line: 504
     ast_kind: ClassTemplateDecl
+  reason: null
+- symbol: keisan::NDAliasRange
+  headers:
+  - include/keisan/views.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/tensor_view_nd_test.cpp
+  notes: Conservative N-D alias address range (begin, bytes) computed by compute_nd_alias_range_checked (#65).
+  kind: type
+  primary_line: 41
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views.hpp
+    line: 41
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::NDByteSpan
+  headers:
+  - include/keisan/views.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/tensor_view_nd_test.cpp
+  notes: Signed N-D conservative byte span (min_byte_offset, span_bytes) computed by compute_nd_byte_span_checked (#65).
+  kind: type
+  primary_line: 36
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views.hpp
+    line: 36
+    ast_kind: CXXRecordDecl
+  reason: null
+- symbol: keisan::NDOffsetRange
+  headers:
+  - include/keisan/views.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/tensor_view_nd_test.cpp
+  notes: Signed N-D reachable element offset range (min_offset, max_offset) computed by compute_nd_offset_range_checked (#65).
+  kind: type
+  primary_line: 31
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/views.hpp
+    line: 31
+    ast_kind: CXXRecordDecl
   reason: null
 - symbol: keisan::GemmBlockParams
   headers:
@@ -3953,13 +4002,14 @@ symbols:
   evidence:
   - tests/unit/arch_overhaul_test.cpp
   - tests/unit/tensor_view_nd_test.cpp
-  notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp).
+  - tests/differential/eigen/test_views.cpp
+  notes: Promoted from contract_nd.hpp to views/tensor_view_nd.hpp (re-exported via ktensor.hpp); strided ops (slice/reverse/permute/transpose/reshape/squeeze/unsqueeze), alias range helpers, and guarded C++23 std::mdspan interop added in #65.
   kind: class_template
-  primary_line: 30
+  primary_line: 50
   declaration_count: 1
   declarations:
   - header: include/keisan/views.hpp
-    line: 30
+    line: 50
     ast_kind: ClassTemplateDecl
   reason: null
 - symbol: keisan::Transpose
