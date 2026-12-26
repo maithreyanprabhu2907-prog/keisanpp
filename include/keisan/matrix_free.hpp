@@ -1,0 +1,12 @@
+#pragma once
+
+/*
+ * keisan/matrix_free.hpp
+ *
+ * Public umbrella for mesh/element-aware cell-batching, deterministic
+ * conflict-free graph coloring, and parallel face-integral matrix-free scheduling.
+ */
+
+#include "matrix_free/coloring.hpp"
+#include "matrix_free/cell_batch.hpp"
+#include "matrix_free/scheduler.hpp"

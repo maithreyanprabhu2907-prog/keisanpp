@@ -38,4 +38,4 @@ Write normal math like `out = a + 0.5 * b`. It runs in one SIMD loop without hid
 - **[Cheatsheet](Cheatsheet.md)** — 1-page lookup table of every function.
 - **[Examples](Examples.md)** — Curated copy-pasteable recipes (and [runnable programs](../examples/)).
 - **[Benchmarks](Benchmarks.md)** — Speed numbers and how to run `regression_bench`.
-- **[Verification](Verification.md)** — Standalone reference test suite in `tools/` (cross-checked against Eigen 5.0.0).
+- **[Verification](Verification.md)** — GoogleTest differential suite in `tests/differential/eigen/` (cross-checked against Eigen 5.0.0), plus the formal assurance suite in `verification/`.

@@ -104,9 +104,39 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_e2e_test
+    SOURCES e2e/e2e_test.cpp
+    LABELS fast full
+)
+
+keisan_add_gtest(
     keisan_property_contracts_test
     SOURCES unit/property_contracts_test.cpp
     LABELS full
+)
+
+keisan_add_gtest(
+    keisan_arch_overhaul_test
+    SOURCES unit/arch_overhaul_test.cpp
+    LABELS unit
+)
+
+keisan_add_gtest(
+    keisan_simd_types_test
+    SOURCES unit/simd_types_test.cpp
+    LABELS unit
+)
+
+keisan_add_gtest(
+    keisan_simd_math_elementary_test
+    SOURCES unit/simd_math_elementary_test.cpp
+    LABELS unit
+)
+
+keisan_add_gtest(
+    keisan_simd_math_special_test
+    SOURCES unit/simd_math_special_test.cpp
+    LABELS unit
 )
 
 if(KEISAN_BUILD_EIGEN_TESTS)
@@ -152,6 +182,20 @@ if(KEISAN_BUILD_MPFR_TESTS)
     keisan_add_gtest(
         keisan_mpfr_oracle_gtest
         SOURCES differential/mpfr/mpfr_oracle_test.cpp
+        LINK_LIBS ${MPFR_LIBRARY} ${GMP_LIBRARY}
+        INCLUDE_DIRS ${MPFR_INCLUDE_DIR}
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_elementary_math_oracle_test
+        SOURCES differential/mpfr/elementary_math_oracle_test.cpp
+        LINK_LIBS ${MPFR_LIBRARY} ${GMP_LIBRARY}
+        INCLUDE_DIRS ${MPFR_INCLUDE_DIR}
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_special_math_oracle_test
+        SOURCES differential/mpfr/special_math_oracle_test.cpp
         LINK_LIBS ${MPFR_LIBRARY} ${GMP_LIBRARY}
         INCLUDE_DIRS ${MPFR_INCLUDE_DIR}
         LABELS full

@@ -1,4 +1,4 @@
-> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · **Examples** · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [Benchmarks](Benchmarks.md)
+> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · **Examples** · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
 
 # Curated Examples
 
@@ -175,20 +175,21 @@ int main() {
 
 ---
 
-## 8. Compile-Time (`constexpr`) Math
-`assign_into`, `sum`, `dot`, and `norm_l2_squared` work inside `constexpr` functions and `static_assert`.
+## 8. Compile-Time (`constexpr`) Expressions
+Expression construction for core arithmetic (`+`, `-`, `*`, `/`) and `fma`, `clamp`, `min`, `max`, `abs`, `conj`; element indexing; and reductions (`sum`, `dot`, `norm_l2_squared`) work inside `constexpr` functions and `static_assert`. `<cmath>`-style helpers (`sqrt`, `sin`, etc.) and runtime sinks (`assign_into`, `assign`, `<<=`) are not `constexpr`.
 
 ```cpp
 #include <keisan/keisan.hpp>
 #include <array>
 
+inline constexpr std::array<double, 4> a{1.0, 2.0, 3.0, 4.0};
+inline constexpr std::array<double, 4> b{2.0, 2.0, 2.0, 2.0};
+
 consteval double check_math() {
     using namespace keisan::ops;
-    std::array<double, 4> a{1.0, 2.0, 3.0, 4.0};
-    std::array<double, 4> b{2.0, 2.0, 2.0, 2.0};
-    std::array<double, 4> out{};
-    keisan::assign_into(out.data(), 4, a * b + 1.0);
-    return keisan::sum(out); // (3 + 5 + 7 + 9) = 24
+    constexpr auto expr = a * b + 1.0;
+    static_assert(expr[0] == 3.0 && expr[3] == 9.0);
+    return keisan::sum(expr); // (3 + 5 + 7 + 9) = 24
 }
 
 static_assert(check_math() == 24.0);

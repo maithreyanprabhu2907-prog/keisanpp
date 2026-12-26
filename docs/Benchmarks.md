@@ -11,45 +11,63 @@
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_BENCHMARKS=ON -DCMAKE_CXX_FLAGS="-O3 -mavx2 -mfma"
 cmake --build build --target regression_bench -j
-./build/regression_bench --quick
+./build/regression_bench --quick --threads 12
 ```
+
+`--threads N` fixes the OpenMP thread count (`omp_set_dynamic(0)`); without it the benchmark uses the process default and prints it as `THREADS=...`. The run also prints `OPENMP=1` or `OPENMP=0` so build configuration is recorded with the numbers.
 
 Every run checks:
 - **`MUTATION=OK`** — Output buffers were actually written (compiler didn't optimize the loop away).
 - **`IMPOSSIBLE_COUNT=0`** — Numbers stay within the CPU's physical hardware limits.
+- **`FLOOR_FAIL_COUNT=0`** — Compute-bound kernels do not fall below their sanity floor; matvec sizes `Np >= 20` must reach at least 50% of the measured `PEAK_GFLOPS`.
+- **`UNSTABLE_FAIL_COUNT=0`** — In quick mode, outer-quartile timing spread stays below the noise limit.
 - **Accuracy** — Results match a plain scalar reference before timing starts.
+
+### Run History & Dashboard
+
+Every run appends timestamped rows to `benchmarks/results/benchmark_history.csv`. Columns are `timestamp,mode,threads,openmp,metric,value,unit,spread,status`; `timestamp` is UTC ISO-8601 with milliseconds. Use `--csv PATH` to write elsewhere, or `--no-csv` to skip logging.
+
+Generate the self-contained comparison dashboard from that history:
+
+```bash
+python3 benchmarks/benchmark_dashboard.py
+```
+
+The script parses the CSV and writes `benchmark-report.html`. It compares each mode's latest run against the previous run of the same mode, showing absolute values, percent change, spread/status, and a trend sparkline. Both the CSV directory and generated HTML are ignored by Git.
 
 ---
 
-## Measured Numbers (GCC 16.2.1, `-O3 -mavx2 -mfma`, Ryzen 5 5500)
+## Measured Numbers (GCC 16.2.1, `-O3 -mavx2 -mfma`, Ryzen 5 5500, 12 threads)
 
-- **Full run (`n = 1 << 22`)**: Arrays exceed the 16 MB L3 cache, so speed is limited by RAM bandwidth.
-- **Quick run (`--quick`, `n = 1 << 20`)**: Arrays fit in L3 cache.
+- **Full run (`n = 1 << 22`)**: Arrays are 32 MiB each, so memory traffic is RAM-bound.
+- **Quick run (`--quick`, `n = 1 << 20`)**: Arrays are 8 MiB each. Dot/copy pairs sit at the 16 MiB L3 edge; three-array STREAM uses 24 MiB and spills L3. Numbers are cache-assisted, not purely in-cache.
+- **Thread count matters**: `DOT_PAR` and `solve_batched_soa` report aggregate throughput across OpenMP threads. Always compare runs with the same `THREADS=` and `OPENMP=` header.
 
 ### Full Run (RAM-bound)
 
 | Benchmark | Speed | Notes |
 |---|---:|---|
-| `PEAK_GFLOPS` (hardware ceiling) | **54.14 GFLOPS** | 8×4 AVX2 FMA lanes |
-| `PEAK_COPY_GBPS` (STREAM copy) | **11.38 GB/s** | RAM-bound (spread 1.13) |
-| `STREAM_AXPY` | **26.18 GB/s** | 2 reads + 1 write (spread 1.22) |
-| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **26.74 GB/s** | Skips cache on huge writes (spread 1.06) |
-| `DOT_PAR` (12 threads, OpenMP) | **11.96 GB/s** | 1-thread `DOT_GBPS` = 25.96 GB/s |
-| `DOT_REPRO` | **15.26 GB/s** | Bit-identical order (spread 1.10) |
-| `MATVEC_NP64` | **0.017 GFLOPS** | Runtime size (UNSTABLE, spread 1.89) |
-| `MATVEC_FIXED_NP20` | **1.71 GFLOPS** | Compile-time size (spread 1.03) |
-| `SOLVE3_MELEM_S` (`solve_batched_soa<3>`) | **40.01 MElem/s** | Batched 3×3 solves (spread 1.15) |
-| `SOLVE4_MELEM_S` (`solve_batched_soa<4>`) | **35.29 MElem/s** | Batched 4×4 solves (spread 1.35) |
-| `SOLVE6_MELEM_S` (`solve_batched_soa<6>`) | **24.96 MElem/s** | Batched 6×6 solves (spread 1.22) |
+| `PEAK_GFLOPS` (hardware ceiling) | **54.19 GFLOPS** | 8×4 AVX2 FMA lanes |
+| `PEAK_COPY_GBPS` (STREAM copy) | **23.51 GB/s** | RAM-bound (spread 1.03) |
+| `STREAM_AXPY` | **38.72 GB/s** | 2 reads + 1 write (spread 1.02) |
+| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **36.81 GB/s** | Skips cache on huge writes (spread 1.03) |
+| `DOT_PAR` (12 threads, OpenMP) | **41.78 GB/s** | 1-thread `DOT_GBPS` = 39.74 GB/s |
+| `DOT_REPRO` | **12.66 GB/s** | Bit-identical order (spread 1.02) |
+| `MATVEC_NP64` | **48.29 GFLOPS** | Runtime size, 89% of peak (spread 1.00) |
+| `MATVEC_FIXED_NP20` | **33.36 GFLOPS** | Compile-time size, 62% of peak (spread 1.01) |
+| `SOLVE3_MELEM_S` (`solve_batched_soa<3>`) | **481.67 MElem/s** | Batched 3×3 solves across OpenMP threads (spread 1.11) |
+| `SOLVE4_MELEM_S` (`solve_batched_soa<4>`) | **191.51 MElem/s** | Batched 4×4 solves across OpenMP threads (spread 1.11) |
+| `SOLVE6_MELEM_S` (`solve_batched_soa<6>`) | **61.65 MElem/s** | Batched 6×6 solves across OpenMP threads (spread 1.06) |
 
-### Quick Run (L3-cache-bound)
+### Quick Run (cache-assisted)
 
 | Benchmark | Speed | Notes |
 |---|---:|---|
-| `PEAK_GFLOPS` (hardware ceiling) | **54.23 GFLOPS** | 8×4 AVX2 FMA lanes |
-| `STREAM_AXPY` | **40.04 GB/s** | Fits in L3 cache (spread 1.24) |
-| `DOT_PAR` (12 threads, OpenMP) | **3.00 GB/s** | 1-thread `DOT_GBPS` = 34.97 GB/s |
-| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **2.67 GB/s** | Don't use `assign_stream` for small arrays |
+| `PEAK_GFLOPS` (hardware ceiling) | **54.31 GFLOPS** | 8×4 AVX2 FMA lanes |
+| `STREAM_AXPY` | **86.05 GB/s** | Cache-assisted (spread 1.24) |
+| `DOT_PAR` (12 threads, OpenMP) | **350.50 GB/s** | 1-thread `DOT_GBPS` = 48.66 GB/s |
+| `MATVEC_NP64` | **47.82 GFLOPS** | Runtime size, 88% of peak (spread 1.01) |
+| `STREAM_NON_TEMPORAL_GBPS` (`assign_stream`) | **2.74 GB/s** | Don't use `assign_stream` for small arrays |
 
 ---
 

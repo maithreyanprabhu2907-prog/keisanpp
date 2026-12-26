@@ -1,4 +1,6 @@
----
+> **Wiki:** [Home](Home.md) · **Setup** · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
+
+# Setup & CMake
 
 ## Integration
 
@@ -54,8 +56,11 @@ target_link_libraries(my_app PRIVATE OpenMP::OpenMP_CXX)
 
 | Option / Macro | Default | Purpose |
 |---|---|---|
-| `KEISAN_ENABLE_AVX2` | `OFF` | Enables `-mavx2 -mfma` on x86_64 test, example, and benchmark targets |
-| `KEISAN_ENABLE_AVX512` | `OFF` | Enables `-mavx512f -mfma` on x86_64 test, example, and benchmark targets |
+| `KEISAN_NATIVE_ISA` | `ON` for top-level builds | Auto-detects and verifies the highest supported x86_64 ISA (AVX-512F/FMA, then AVX2/FMA, else baseline) with a compile-and-run probe; disabled when cross-compiling or `KEISAN_NO_INTRINSICS` is set |
+| `KEISAN_ENABLE_AVX2` | `OFF` | Enables `-mavx2 -mfma` on x86_64 test, example, and benchmark targets; overrides native detection |
+| `KEISAN_ENABLE_AVX512` | `OFF` | Enables `-mavx512f -mfma` on x86_64 test, example, and benchmark targets; overrides native detection |
 | `KEISAN_BUILD_MACRO_MATRIX_TESTS` | `OFF` | Builds all `KEISAN_STRICT_ZERO_MALLOC`, `KEISAN_NO_CHECKS`, `KEISAN_NO_INTRINSICS`, and `KEISAN_NO_EXCEPTIONS` targets |
+| `KEISAN_BUILD_EIGEN_TESTS` | `OFF` | Builds the Eigen 5.0.0 differential suite (`tests/differential/eigen/`, described in [Verification.md](Verification.md)) |
+| `KEISAN_BUILD_MPFR_TESTS` | `OFF` | Builds the 256-bit MPFR differential oracle test (`tests/differential/mpfr/`) |
 | `KEISAN_BUILD_SYCL_TESTS` | `OFF` | Builds optional SYCL kernel test (`tests/sycl_test.cpp`) when a SYCL compiler is present |
 | `KEISAN_NO_STD_SIMD` | unset | Disables C++26 `std::simd` while keeping native intrinsics or scalar fallback |

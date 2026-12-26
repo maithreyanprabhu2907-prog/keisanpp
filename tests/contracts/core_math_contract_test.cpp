@@ -957,6 +957,8 @@ TEST(CoreMathContract, ExpressionDeletedOverloads) {
     using Arr = std::array<double, 2>;
     using ArrL = Arr&;
     using ArrR = Arr&&;
+    using ConstArrL = const Arr&;
+    using ConstArrR = const Arr&&;
 
     static_assert(requires {
         std::declval<ArrL>() + std::declval<ArrL>();
@@ -987,6 +989,10 @@ TEST(CoreMathContract, ExpressionDeletedOverloads) {
     static_assert(![]<typename L, typename R>() { return requires { std::declval<L>() / std::declval<R>(); }; }.template operator()<ArrR, ArrL>());
     static_assert(![]<typename T>() { return requires { -std::declval<T>(); }; }.template operator()<ArrR>());
     static_assert(![]<typename T>() { return requires { +std::declval<T>(); }; }.template operator()<ArrR>());
+    static_assert(requires { -std::declval<ConstArrL>(); });
+    static_assert(requires { +std::declval<ConstArrL>(); });
+    static_assert(![]<typename T>() { return requires { -std::declval<T>(); }; }.template operator()<ConstArrR>());
+    static_assert(![]<typename T>() { return requires { +std::declval<T>(); }; }.template operator()<ConstArrR>());
     static_assert(![]<typename L, typename R>() { return requires { std::declval<L>() + std::declval<R>(); }; }.template operator()<double, ArrR>());
     static_assert(![]<typename L, typename R>() { return requires { std::declval<L>() * std::declval<R>(); }; }.template operator()<ArrR, double>());
 
@@ -1741,6 +1747,85 @@ TEST(CoreMathContract, OpsCompoundAssignment) {
     static_assert(noexcept(
         std::declval<std::array<double, 2>&>() += 1.0
     ));
+}
+
+TEST(CoreMathContract, OpsCompoundScalarMixedTypeSemantics) {
+    KEISAN_CONTRACT("core.ops.compound_assignment");
+
+    {
+        std::vector<int> v(17, 3);
+        {
+            ZeroMallocGuard guard("compound_scalar_mixed_mul");
+            v *= 1.5;
+        }
+        for (int x : v) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        std::vector<int> v(17, 3);
+        v -= 0.9;
+        for (int x : v) {
+            EXPECT_EQ(x, 2);
+        }
+    }
+    {
+        std::vector<int> v(17, 10);
+        v /= 2.5;
+        for (int x : v) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        std::vector<int> v(17, 3);
+        v /= 0.9;
+        for (int x : v) {
+            EXPECT_EQ(x, 3);
+        }
+    }
+    {
+        std::array<int, 13> arr{};
+        arr.fill(5);
+        arr *= 0.9;
+        for (int x : arr) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        std::array<int, 17> buf{};
+        buf.fill(3);
+        std::span<int> sp(buf.data(), buf.size());
+        sp *= 1.5;
+        for (int x : buf) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        std::array<int, 8> buf{};
+        buf[0] = 3;
+        buf[2] = 3;
+        buf[4] = 3;
+        buf[6] = 3;
+        StridedSpan<int> strided(buf.data(), 4, 2);
+        strided *= 1.5;
+        for (std::size_t i = 0; i < buf.size(); ++i) {
+            EXPECT_EQ(buf[i], (i % 2 == 0) ? 4 : 0);
+        }
+    }
+    {
+        std::vector<float> v(17);
+        std::vector<float> expected(17);
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            v[i] = expected[i] = static_cast<float>(i + 1) * 0.3f;
+        }
+        v *= 0.1;
+        for (float& x : expected) {
+            x = static_cast<float>(static_cast<double>(x) * 0.1);
+        }
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            EXPECT_FLOAT_EQ(v[i], expected[i]);
+        }
+    }
 }
 
 TEST(CoreMathContract, OpsScalarLhs) {

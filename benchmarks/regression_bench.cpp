@@ -1,5 +1,5 @@
 // benchmarks/regression_bench.cpp — Standardized anti-hoisted benchmark & regression suite
-// Usage: regression_bench [--quick]
+// Usage: regression_bench [--quick] [--threads N] [--csv PATH] [--no-csv]
 
 #include <keisan/keisan.hpp>
 
@@ -7,6 +7,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iomanip>
 #include <string>
 #include <vector>
 
@@ -25,13 +30,110 @@ using namespace keisan;
 namespace {
 
 bool g_quick = false;
+int g_threads = 1;
 int g_impossible = 0;
 int g_unstable_fail = 0;
 int g_floor_fail = 0;
+int g_openmp = 0;
 double g_peak_gflops = 0.0;
 double g_peak_copy_gbps = 0.0;
 constexpr double kUnstablePrintSpread = 1.5;
 constexpr double kQuickMaxSpread = 4.0;
+
+std::string g_csv_path = "benchmarks/results/benchmark_history.csv";
+std::string g_run_timestamp;
+
+struct CsvRow {
+    std::string metric;
+    double value;
+    std::string unit;
+    double spread;
+    std::string status;
+};
+
+std::vector<CsvRow> g_csv_rows;
+
+std::string utc_timestamp() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now.time_since_epoch()) % 1000;
+    const std::tm* tmv = std::gmtime(&tt);
+    if (tmv == nullptr) {
+        return {};
+    }
+    const std::tm tm = *tmv;
+    char base[32];
+    std::strftime(base, sizeof(base), "%Y-%m-%dT%H:%M:%S", &tm);
+    char out[40];
+    std::snprintf(out, sizeof(out), "%s.%03dZ", base, static_cast<int>(ms.count()));
+    return out;
+}
+
+std::string join_status(std::initializer_list<const char*> flags) {
+    std::string status;
+    for (const char* flag : flags) {
+        if (flag == nullptr) {
+            continue;
+        }
+        if (!status.empty()) {
+            status += ';';
+        }
+        status += flag;
+    }
+    return status.empty() ? std::string("OK") : status;
+}
+
+std::string spread_status(double spread) {
+    return spread > kUnstablePrintSpread ? std::string("UNSTABLE") : std::string("OK");
+}
+
+void record_metric(const char* key, double value, const char* unit, double spread,
+                   const std::string& status) {
+    g_csv_rows.push_back({key, value, unit, spread, status});
+}
+
+bool write_csv_history() {
+    if (g_csv_path.empty()) {
+        return true;
+    }
+    std::error_code ec;
+    const std::filesystem::path path(g_csv_path);
+    if (path.has_parent_path()) {
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (ec) {
+            std::fprintf(stderr, "warning: cannot create CSV directory '%s': %s\n",
+                         path.parent_path().string().c_str(), ec.message().c_str());
+            return false;
+        }
+    }
+    const bool exists = std::filesystem::exists(path, ec);
+    if (ec) {
+        std::fprintf(stderr, "warning: cannot inspect CSV file '%s': %s\n",
+                     g_csv_path.c_str(), ec.message().c_str());
+        return false;
+    }
+    std::ofstream out(path, std::ios::app);
+    if (!out) {
+        std::fprintf(stderr, "warning: cannot append CSV file '%s'\n", g_csv_path.c_str());
+        return false;
+    }
+    if (!exists) {
+        out << "timestamp,mode,threads,openmp,metric,value,unit,spread,status\n";
+    }
+    const char* mode = g_quick ? "quick" : "full";
+    out << std::setprecision(12);
+    for (const CsvRow& row : g_csv_rows) {
+        out << g_run_timestamp << ',' << mode << ',' << g_threads << ',' << g_openmp << ','
+            << row.metric << ',' << row.value << ',' << row.unit << ',' << row.spread << ','
+            << row.status << '\n';
+    }
+    if (!out.good()) {
+        std::fprintf(stderr, "warning: failed while writing CSV file '%s'\n", g_csv_path.c_str());
+        return false;
+    }
+    return true;
+}
 
 inline void escape_memory(void* p) {
     asm volatile("" : : "r"(p) : "memory");
@@ -50,14 +152,16 @@ bool mutation_is_effective(double* p) {
 struct Timing {
     double min_ms;
     double max_ms;
+    double spread;
 };
 
 template <typename F>
-Timing time_kernel(F&& f, int reps, int trials = 5) {
+Timing time_kernel(F&& f, int reps, int trials = 9) {
     for (int i = 0; i < 2; ++i) {
         f();
     }
-    Timing t{1e300, 0.0};
+    std::vector<double> samples;
+    samples.reserve(static_cast<std::size_t>(trials));
     for (int k = 0; k < trials; ++k) {
         const auto t0 = std::chrono::steady_clock::now();
         for (int r = 0; r < reps; ++r) {
@@ -65,15 +169,23 @@ Timing time_kernel(F&& f, int reps, int trials = 5) {
         }
         const auto t1 = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / reps;
-        t.min_ms = std::min(t.min_ms, ms);
-        t.max_ms = std::max(t.max_ms, ms);
+        samples.push_back(ms);
     }
+    std::vector<double> sorted = samples;
+    std::sort(sorted.begin(), sorted.end());
+    Timing t{sorted.front(), sorted.back(), 0.0};
+    // Ignore the outer quartiles when judging stability so a couple of OS
+    // preemption outliers do not turn a throughput check into a scheduler test.
+    const std::size_t trim = sorted.size() / 4;
+    const double low = sorted[trim];
+    const double high = sorted[sorted.size() - 1 - trim];
+    t.spread = (low > 0.0) ? (high / low) : 0.0;
     return t;
 }
 
 void report(const char* key, double value, const Timing& t, const char* note, const char* unit,
             double ceiling = 0.0, double sanity_floor = 0.0) {
-    const double spread = (t.min_ms > 0.0) ? (t.max_ms / t.min_ms) : 0.0;
+    const double spread = (t.min_ms > 0.0) ? t.spread : 0.0;
     const bool impossible = (ceiling > 0.0 && value > ceiling * 10.0);
     const bool below_floor = (sanity_floor > 0.0 && value < sanity_floor);
     const bool unstable_print = (spread > kUnstablePrintSpread);
@@ -93,6 +205,11 @@ void report(const char* key, double value, const Timing& t, const char* note, co
     std::printf("%s_SPREAD=%.2f%s%s\n", key, spread,
                 unstable_print ? "  UNSTABLE" : "",
                 unstable_fail ? "  FAIL" : "");
+    record_metric(key, value, unit, spread,
+                  join_status({impossible ? "IMPOSSIBLE" : nullptr,
+                               below_floor ? "BELOW_FLOOR" : nullptr,
+                               unstable_fail ? "FAIL_UNSTABLE"
+                                             : (unstable_print ? "UNSTABLE" : nullptr)}));
 }
 
 // -----------------------------------------------------------------------------
@@ -267,6 +384,8 @@ void section_peaks(std::size_t n) {
     g_peak_gflops = flops / (tf.min_ms * 1e6);
     std::printf("PEAK_GFLOPS=%.2f  (scalar FMA)\n", g_peak_gflops);
 #endif
+    record_metric("PEAK_GFLOPS", g_peak_gflops, "GFLOPS", tf.spread,
+                  spread_status(tf.spread));
 
     std::vector<double> a(n), b(n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -276,7 +395,9 @@ void section_peaks(std::size_t n) {
     g_peak_copy_gbps =
         (2.0 * static_cast<double>(n) * sizeof(double)) / 1e9 / (tc.min_ms * 1e-3);
     std::printf("PEAK_COPY_GBPS=%.2f  (STREAM copy, spread %.2f)\n", g_peak_copy_gbps,
-                tc.max_ms / tc.min_ms);
+                tc.spread);
+    record_metric("PEAK_COPY_GBPS", g_peak_copy_gbps, "GB/s", tc.spread,
+                  spread_status(tc.spread));
 }
 
 void section_stream(std::size_t n) {
@@ -313,8 +434,12 @@ void section_dot(std::size_t n) {
     report("DOT_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "1 thread", "GB/s", g_peak_copy_gbps, 0.05);
 
 #if defined(_OPENMP)
-    t = time_kernel([&] { sink = sink + k_dot_par(a.data(), b.data(), n); }, 3);
-    report("DOT_PAR_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "omp", "GB/s", g_peak_copy_gbps, 0.05);
+    // Short parallel reductions are dominated by fork-join jitter; average enough
+    // repetitions per trial that the spread reflects throughput, not wake-up latency.
+    const int par_reps = g_quick ? 64 : 8;
+    t = time_kernel([&] { sink = sink + k_dot_par(a.data(), b.data(), n); }, par_reps);
+    report("DOT_PAR_GBPS", bytes / 1e9 / (t.min_ms * 1e-3), t, "omp", "GB/s",
+           g_peak_copy_gbps * static_cast<double>(g_threads), 0.05);
 #else
     std::printf("DOT_PAR_GBPS=SKIPPED  (not built with OpenMP)\n");
 #endif
@@ -368,13 +493,16 @@ void section_matvec_one() {
     const int reps = g_quick ? 1 : 3;
     char key[64];
 
+    // Matvec is a compute-bound kernel; sizes that fit in L1/registers must reach
+    // at least half of the measured FMA peak, or the SIMD path regressed.
+    const double matvec_floor = (Np >= 20) ? (0.5 * g_peak_gflops) : 0.005;
     Timing t = time_kernel([&] { k_matvec_rt(A.data(), x.data(), y.data(), Np, E); }, reps);
     std::snprintf(key, sizeof(key), "MATVEC_NP%zu_GFLOPS", Np);
-    report(key, flops / (t.min_ms * 1e6), t, "runtime cols", "GFLOPS", g_peak_gflops, 0.005);
+    report(key, flops / (t.min_ms * 1e6), t, "runtime cols", "GFLOPS", g_peak_gflops, matvec_floor);
 
     t = time_kernel([&] { k_matvec_fixed<Np>(A.data(), x.data(), y.data(), E); }, reps);
     std::snprintf(key, sizeof(key), "MATVEC_FIXED_NP%zu_GFLOPS", Np);
-    report(key, flops / (t.min_ms * 1e6), t, "compile-time cols", "GFLOPS", g_peak_gflops, 0.005);
+    report(key, flops / (t.min_ms * 1e6), t, "compile-time cols", "GFLOPS", g_peak_gflops, matvec_floor);
 }
 
 template <std::size_t N>
@@ -396,7 +524,10 @@ void section_contract_one(std::size_t E) {
     report(key, sf_flops / (ts.min_ms * 1e6), ts, "sum-factorized", "GFLOPS", g_peak_gflops, 0.05);
     std::snprintf(key, sizeof(key), "SF_N%zu_DENSE_GFLOPS", N);
     report(key, dense_flops / (td.min_ms * 1e6), td, "dense matvec", "GFLOPS", g_peak_gflops, 0.05);
-    std::printf("SF_N%zu_SPEEDUP=%.3f  (dense / sum-factorized)\n", N, td.min_ms / ts.min_ms);
+    const double speedup = td.min_ms / ts.min_ms;
+    std::printf("SF_N%zu_SPEEDUP=%.3f  (dense / sum-factorized)\n", N, speedup);
+    std::snprintf(key, sizeof(key), "SF_N%zu_SPEEDUP", N);
+    record_metric(key, speedup, "x", 0.0, "OK");
 }
 
 void section_solve4() {
@@ -422,11 +553,13 @@ void section_solve4() {
         xp[i] = x.data() + i * E;
     }
 
-    const Timing t = time_kernel([&] { k_solve4(Ap.data(), bp.data(), xp.data(), E); }, 3);
+    const int reps = g_quick ? 16 : 3;
+    const Timing t = time_kernel([&] { k_solve4(Ap.data(), bp.data(), xp.data(), E); }, reps);
     report("SOLVE4_MELEM_S", static_cast<double>(E) / (t.min_ms * 1e3), t,
            "batched 4x4", "MElem/s", 0.0, 0.05);
-    std::printf("SOLVE4_GFLOPS=%.2f  (%.3g systems)\n",
-                (30.0 * static_cast<double>(E)) / (t.min_ms * 1e6), static_cast<double>(E));
+    const double gflops = (30.0 * static_cast<double>(E)) / (t.min_ms * 1e6);
+    std::printf("SOLVE4_GFLOPS=%.2f  (%.3g systems)\n", gflops, static_cast<double>(E));
+    record_metric("SOLVE4_GFLOPS", gflops, "GFLOPS", t.spread, spread_status(t.spread));
 }
 
 template <std::size_t N>
@@ -453,7 +586,8 @@ void section_solve_nxn() {
         xp[i] = x.data() + i * E;
     }
 
-    const Timing t = time_kernel([&] { k_solve_nxn<N>(Ap.data(), bp.data(), xp.data(), E); }, 3);
+    const int reps = g_quick ? 16 : 3;
+    const Timing t = time_kernel([&] { k_solve_nxn<N>(Ap.data(), bp.data(), xp.data(), E); }, reps);
     char key[64];
     std::snprintf(key, sizeof(key), "SOLVE%zu_MELEM_S", N);
     report(key, static_cast<double>(E) / (t.min_ms * 1e3), t,
@@ -463,21 +597,61 @@ void section_solve_nxn() {
 } // namespace
 
 int main(int argc, char** argv) {
-    g_quick = (argc > 1 && std::string(argv[1]) == "--quick");
+    bool threads_requested = false;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--quick") {
+            g_quick = true;
+        } else if (arg == "--threads" && i + 1 < argc) {
+            g_threads = std::stoi(argv[++i]);
+            threads_requested = true;
+        } else if (arg == "--csv" && i + 1 < argc) {
+            g_csv_path = argv[++i];
+        } else if (arg == "--no-csv") {
+            g_csv_path.clear();
+        } else {
+            std::fprintf(stderr,
+                         "usage: %s [--quick] [--threads N] [--csv PATH] [--no-csv]\n", argv[0]);
+            return 2;
+        }
+    }
+#if defined(_OPENMP)
+    omp_set_dynamic(0);
+    if (threads_requested) {
+        omp_set_num_threads(g_threads);
+    }
+    g_threads = omp_get_max_threads();
+    g_openmp = 1;
+#else
+    if (threads_requested && g_threads != 1) {
+        std::fprintf(stderr, "warning: --threads ignored (built without OpenMP)\n");
+    }
+    g_threads = 1;
+    g_openmp = 0;
+#endif
+    if (g_threads < 1) {
+        std::fprintf(stderr, "error: --threads must be >= 1\n");
+        return 2;
+    }
+    g_run_timestamp = utc_timestamp();
 
     std::printf("# keisan regression benchmark%s\n", g_quick ? " (quick)" : "");
+    std::printf("TIMESTAMP=%s\n", g_run_timestamp.c_str());
+    std::printf("THREADS=%d\n", g_threads);
 #if defined(_OPENMP)
-    std::printf("THREADS=%d\n", omp_get_max_threads());
+    std::printf("OPENMP=1\n");
 #else
-    std::printf("THREADS=1\n");
+    std::printf("OPENMP=0\n");
 #endif
 
+    bool mutation_ok = true;
     {
         double probe_vals[3] = {1.0001, 1.0, 12345.678};
         bool ok = true;
         for (double& v : probe_vals) {
             ok = ok && mutation_is_effective(&v);
         }
+        mutation_ok = ok;
         std::printf("MUTATION=%s\n", ok ? "OK" : "NOOP");
         if (!ok) {
             return 2;
@@ -503,9 +677,21 @@ int main(int argc, char** argv) {
     std::printf("IMPOSSIBLE_COUNT=%d\n", g_impossible);
     std::printf("UNSTABLE_FAIL_COUNT=%d\n", g_unstable_fail);
     std::printf("FLOOR_FAIL_COUNT=%d\n", g_floor_fail);
-    std::printf("# done\n");
-    if (g_quick) {
-        return (g_impossible == 0 && g_unstable_fail == 0 && g_floor_fail == 0) ? 0 : 1;
+    record_metric("MUTATION_OK", mutation_ok ? 1.0 : 0.0, "bool", 0.0,
+                  mutation_ok ? "OK" : "FAIL");
+    record_metric("IMPOSSIBLE_COUNT", static_cast<double>(g_impossible), "count", 0.0,
+                  g_impossible == 0 ? "OK" : "FAIL");
+    record_metric("UNSTABLE_FAIL_COUNT", static_cast<double>(g_unstable_fail), "count", 0.0,
+                  g_unstable_fail == 0 ? "OK" : "FAIL");
+    record_metric("FLOOR_FAIL_COUNT", static_cast<double>(g_floor_fail), "count", 0.0,
+                  g_floor_fail == 0 ? "OK" : "FAIL");
+    if (g_csv_path.empty()) {
+        std::printf("CSV=DISABLED\n");
+    } else if (write_csv_history()) {
+        std::printf("CSV=%s\n", g_csv_path.c_str());
+    } else {
+        std::printf("CSV=WRITE_FAILED\n");
     }
-    return g_impossible == 0 ? 0 : 1;
+    std::printf("# done\n");
+    return (g_impossible == 0 && g_unstable_fail == 0 && g_floor_fail == 0) ? 0 : 1;
 }
