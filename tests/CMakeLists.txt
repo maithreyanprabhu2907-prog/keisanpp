@@ -164,6 +164,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_roadmap_32_e2e_test
+    SOURCES unit/roadmap_32_e2e_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_simd_types_test
     SOURCES unit/simd_types_test.cpp
     LABELS unit

@@ -243,6 +243,17 @@ public_macros:
   - macro matrix
   - tests/vector_math_test.cpp
   - tests/edge_cases_test.cpp
+- name: KEISAN_ASSERT_ND_NO_ALIAS
+  header: include/keisan/kcore.hpp
+  lines:
+  - 310
+  - 319
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/views_noalias_test.cpp
+  - tests/death/deterministic_abort_death_test.cpp
+  - tests/unit/roadmap_32_e2e_test.cpp
 - name: KEISAN_CHECK_SIZE_EQ
   header: include/keisan/ksimd.hpp
   lines:
@@ -441,6 +452,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2937
   declaration_count: 2
   declarations:
@@ -463,6 +475,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 273
   declaration_count: 2
   declarations:
@@ -519,6 +532,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 364
   declaration_count: 2
   declarations:
@@ -537,6 +551,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 266
   declaration_count: 2
   declarations:
@@ -555,6 +570,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2520
   declaration_count: 7
   declarations:
@@ -692,6 +708,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 280
   declaration_count: 2
   declarations:
@@ -710,6 +727,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3081
   declaration_count: 2
   declarations:
@@ -1008,6 +1026,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2973
   declaration_count: 2
   declarations:
@@ -1030,6 +1049,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2944
   declaration_count: 2
   declarations:
@@ -1165,6 +1185,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3093
   declaration_count: 2
   declarations:
@@ -1187,6 +1208,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3046
   declaration_count: 2
   declarations:
@@ -1209,6 +1231,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 294
   declaration_count: 2
   declarations:
@@ -1396,6 +1419,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 322
   declaration_count: 2
   declarations:
@@ -1414,6 +1438,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 329
   declaration_count: 2
   declarations:
@@ -1432,6 +1457,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3025
   declaration_count: 2
   declarations:
@@ -1454,6 +1480,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 109
   declaration_count: 2
   declarations:
@@ -1473,6 +1500,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3067
   declaration_count: 2
   declarations:
@@ -1495,6 +1523,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2951
   declaration_count: 2
   declarations:
@@ -1659,6 +1688,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 357
   declaration_count: 2
   declarations:
@@ -1750,6 +1780,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 336
   declaration_count: 2
   declarations:
@@ -1768,6 +1799,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3032
   declaration_count: 2
   declarations:
@@ -1790,6 +1822,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3074
   declaration_count: 2
   declarations:
@@ -1812,6 +1845,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 123
   declaration_count: 2
   declarations:
@@ -1887,6 +1921,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 373
   declaration_count: 2
   declarations:
@@ -2052,6 +2087,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3006
   declaration_count: 2
   declarations:
@@ -2074,6 +2110,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2994
   declaration_count: 2
   declarations:
@@ -2267,6 +2304,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2171
   declaration_count: 14
   declarations:
@@ -2353,6 +2391,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2121
   declaration_count: 17
   declarations:
@@ -2448,6 +2487,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2118
   declaration_count: 17
   declarations:
@@ -2543,6 +2583,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2191
   declaration_count: 14
   declarations:
@@ -2629,6 +2670,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 2005
   declaration_count: 2
   declarations:
@@ -2670,6 +2712,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3105
   declaration_count: 2
   declarations:
@@ -2710,6 +2753,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 350
   declaration_count: 2
   declarations:
@@ -3392,6 +3436,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3039
   declaration_count: 2
   declarations:
@@ -3433,6 +3478,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 287
   declaration_count: 2
   declarations:
@@ -3535,6 +3581,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3018
   declaration_count: 2
   declarations:
@@ -3690,6 +3737,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3053
   declaration_count: 2
   declarations:
@@ -3712,6 +3760,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 3060
   declaration_count: 2
   declarations:
@@ -3751,6 +3800,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/kcore.hpp
+  - include/keisan/views.hpp
   primary_line: 343
   declaration_count: 2
   declarations:
@@ -6106,6 +6156,60 @@ symbols:
     line: 355
     ast_kind: FunctionTemplateDecl
   reason: null
+- symbol: keisan::simd::copysign_pos
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_elementary_test.cpp
+  - tests/unit/simd_math_special_test.cpp
+  notes: Pre-existing SIMD math helper in include/keisan/simd/math/common.hpp (introduced in be1ccad); registered in #71.
+  kind: function_template
+  primary_line: 622
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/simd/math/common.hpp
+    line: 622
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::df_add_ordered
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_elementary_test.cpp
+  - tests/unit/simd_math_special_test.cpp
+  notes: Pre-existing SIMD double-float helper in include/keisan/simd/math/common.hpp (introduced in be1ccad); registered in #71.
+  kind: function_template
+  primary_line: 1171
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/simd/math/common.hpp
+    line: 1171
+    ast_kind: FunctionTemplateDecl
+  - header: include/keisan/simd/math/common.hpp
+    line: 1179
+    ast_kind: FunctionTemplateDecl
+  reason: null
+- symbol: keisan::simd::ldexp_normal
+  headers:
+  - include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/simd_math_elementary_test.cpp
+  - tests/unit/simd_math_special_test.cpp
+  notes: Pre-existing SIMD math helper in include/keisan/simd/math/common.hpp (introduced in be1ccad); registered in #71.
+  kind: function_template
+  primary_line: 935
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/simd/math/common.hpp
+    line: 935
+    ast_kind: FunctionTemplateDecl
+  reason: null
 - symbol: keisan::evaluator_traits
   kind: class_template
   headers:
@@ -6190,6 +6294,7 @@ symbols:
   kind: struct
   headers:
   - include/keisan/views/self_adjoint_view.hpp
+  - include/keisan/views.hpp
   primary_line: 33
   declaration_count: 1
   declarations:
@@ -6206,6 +6311,7 @@ symbols:
   kind: class_template
   headers:
   - include/keisan/views/self_adjoint_view.hpp
+  - include/keisan/views.hpp
   primary_line: 116
   declaration_count: 1
   declarations:
@@ -6225,6 +6331,7 @@ symbols:
   kind: enum
   headers:
   - include/keisan/views/self_adjoint_view.hpp
+  - include/keisan/views.hpp
   primary_line: 28
   declaration_count: 1
   declarations:
@@ -6244,6 +6351,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/self_adjoint_view.hpp
+  - include/keisan/views.hpp
   primary_line: 825
   declaration_count: 6
   declarations:
@@ -6276,6 +6384,7 @@ symbols:
   kind: enum
   headers:
   - include/keisan/views/structured_status.hpp
+  - include/keisan/views.hpp
   primary_line: 14
   declaration_count: 1
   declarations:
@@ -6293,6 +6402,7 @@ symbols:
   kind: class_template
   headers:
   - include/keisan/views/diagonal_view.hpp
+  - include/keisan/views.hpp
   primary_line: 94
   declaration_count: 1
   declarations:
@@ -6312,6 +6422,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/diagonal_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1229
   declaration_count: 3
   declarations:
@@ -6336,6 +6447,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/diagonal_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1273
   declaration_count: 3
   declarations:
@@ -6360,6 +6472,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/diagonal_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1311
   declaration_count: 3
   declarations:
@@ -6386,6 +6499,7 @@ symbols:
   - include/keisan/views/diagonal_view.hpp
   - include/keisan/views/self_adjoint_view.hpp
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 779
   declaration_count: 9
   declarations:
@@ -6429,6 +6543,7 @@ symbols:
   kind: enum
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 26
   declaration_count: 1
   declarations:
@@ -6447,6 +6562,7 @@ symbols:
   kind: enum
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 33
   declaration_count: 1
   declarations:
@@ -6464,6 +6580,7 @@ symbols:
   kind: struct
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 39
   declaration_count: 1
   declarations:
@@ -6480,6 +6597,7 @@ symbols:
   kind: class_template
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 305
   declaration_count: 1
   declarations:
@@ -6499,6 +6617,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1408
   declaration_count: 3
   declarations:
@@ -6524,6 +6643,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1504
   declaration_count: 3
   declarations:
@@ -6545,6 +6665,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1558
   declaration_count: 4
   declarations:
@@ -6569,6 +6690,7 @@ symbols:
   kind: function_template
   headers:
   - include/keisan/views/triangular_view.hpp
+  - include/keisan/views.hpp
   primary_line: 1627
   declaration_count: 6
   declarations:

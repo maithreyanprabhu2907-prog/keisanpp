@@ -381,7 +381,7 @@ TEST(EigenViewsTest, ContractAxisBatchedAllAxesAndCrossAlias) {
 }
 
 TEST(EigenViewsTest, NoAliasMatvecGemmAndContractAxisMatchEigen) {
-    KEISAN_CONTRACT("views.matrix.matvec", "views.tensor3d.contract", "core.expression.aliasing");
+    KEISAN_CONTRACT("views.noalias.proxy", "views.tensor3d.contract", "core.expression.aliasing");
     Rng rng(13001);
 
     // 1. MatrixView matvec & matvec_transposed (strided, noalias)
@@ -458,6 +458,7 @@ TEST(EigenViewsTest, NoAliasMatvecGemmAndContractAxisMatchEigen) {
 }
 
 TEST(EigenViewsTest, TensorViewNDSliceTransposeReverseReshapeRoundTrip) {
+    KEISAN_CONTRACT("views.nd.strided_ops");
     Rng rng(13001);
     constexpr std::size_t R = 6;
     constexpr std::size_t C = 8;
@@ -864,6 +865,7 @@ TEST(EigenViewsDifferential, SelfAdjointViewComplexHermitianLowerAndUpper) {
 }
 
 TEST(EigenViewsDifferential, DiagonalViewFloatDoubleComplex) {
+    KEISAN_CONTRACT("views.diagonal", "views.diagonal.solve");
     test_diagonal_view_vs_eigen_impl<float>(0xD1A601ULL);
     test_diagonal_view_vs_eigen_impl<double>(0xD1A602ULL);
 
@@ -1198,6 +1200,7 @@ TEST(EigenViewsDifferential, TriangularViewAllModesComplex) {
 }
 
 TEST(EigenViewsTest, TensorViewNDBroadcastElementwiseAndNoAlias) {
+    KEISAN_CONTRACT("views.nd.broadcast_expr", "views.noalias.proxy");
     using namespace keisan::ops;
     Rng rng(13002);
     constexpr std::size_t R = 7;

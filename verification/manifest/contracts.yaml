@@ -3418,3 +3418,270 @@ contracts:
   - tests/edge_cases_test.cpp::test_issue_41_and_45_regressions
   status: active
   known_gap: null
+- id: views.nd.strided_ops
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TensorViewND
+  - keisan::DynTensorView
+  validation_semantics: N-D slice, negative-stride reverse, permute, transpose, reshape, squeeze, unsqueeze, and explicit
+    view_as_nd conversions reject invalid axes, bounds, steps, permutations, non-contiguous reshapes, and overflow without
+    heap allocation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.nd.strided_ops") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+  status: active
+  known_gap: null
+- id: views.nd.broadcast_expr
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TensorViewND
+  - keisan::broadcast_to
+  - keisan::NDExpression
+  - keisan::NDOperand
+  validation_semantics: Compile-time-rank lazy N-D expressions and NumPy-style broadcasting preserve trivially-copyable
+    zero-alloc evaluation and match checked scalar reference across arbitrary strides and overlap modes.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.nd.broadcast_expr") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+  status: active
+  known_gap: null
+- id: views.noalias.proxy
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::noalias
+  - keisan::NoAliasProxy
+  - keisan::evaluator_traits
+  validation_semantics: Explicit keisan::noalias(dst) skips runtime overlap classification, preserves shape/capacity checks,
+    and asserts disjointness via KEISAN_ASSERT_NO_ALIAS / KEISAN_ASSERT_ND_NO_ALIAS in checked builds.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.noalias.proxy") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+  status: active
+  known_gap: null
+- id: tensor.contract_nd.reference
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::contract_nd
+  - keisan::contract_nd_scratch_size
+  - keisan::DynTensorView
+  validation_semantics: Arbitrary-rank tensor contraction matches dense scalar reference and supports explicit noalias
+    destination targeting and zero-malloc execution with stack/arena scratch.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("tensor.contract_nd.reference") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+  status: active
+  known_gap: null
+- id: views.diagonal
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::DiagonalView
+  - keisan::diagonal_left_scale
+  - keisan::diagonal_right_scale
+  - keisan::to_dense
+  validation_semantics: Non-owning DiagonalView supports matvec, left/right matrix scaling, and to_dense round-trip with
+    zero heap allocation and exact match to dense diagonal reference.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.diagonal") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.diagonal.solve
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::DiagonalView
+  - keisan::StructuredSolveStatus
+  - keisan::diagonal_solve
+  validation_semantics: diagonal_solve returns ok/singular/non_finite (with non_finite taking precedence over singular)
+    and leaves output untouched whenever status != ok.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.diagonal.solve") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.self_adjoint
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::SelfAdjointView
+  - keisan::UpLo
+  - keisan::SelfAdjointIndex
+  - keisan::self_adjoint_product
+  - keisan::to_dense
+  validation_semantics: SelfAdjointView reads only the selected triangle (ignoring poisoned opposite entries), projects
+    Hermitian diagonals to real, and matches dense symmetric/Hermitian matvec, product, and to_dense reference.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.self_adjoint") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.triangular
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TriangularView
+  - keisan::TriangularMode
+  - keisan::TriangularOp
+  - keisan::TriangularAccess
+  - keisan::triangular_copy
+  - keisan::triangular_scale
+  validation_semantics: TriangularView ignores entries outside the selected triangle (and diagonal for unit modes) and
+    validates square dimensions without heap allocation.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.triangular") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.triangular.matvec
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TriangularView
+  - keisan::TriangularOp
+  validation_semantics: TriangularView matvec supports None/Trans/ConjTrans without reading forbidden entries.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.triangular.matvec") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.triangular.solve
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TriangularView
+  - keisan::StructuredSolveStatus
+  - keisan::triangular_solve
+  validation_semantics: triangular_solve returns ok/singular/non_finite (with non_finite taking precedence over singular)
+    and leaves output untouched whenever status != ok.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.triangular.solve") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.triangular.to_dense
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TriangularView
+  - keisan::to_dense
+  validation_semantics: TriangularView to_dense writes exact zero outside the selected triangle and 1 on unit diagonals
+    without reading poisoned entries.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.triangular.to_dense") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: views.triangular.product
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TriangularView
+  - keisan::triangular_product
+  validation_semantics: TriangularView left/right dense products match dense reference without reading forbidden entries.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.triangular.product") in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null
+- id: roadmap32.e2e.composed
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::TensorViewND
+  - keisan::DynTensorView
+  - keisan::noalias
+  - keisan::DiagonalView
+  - keisan::TriangularView
+  - keisan::SelfAdjointView
+  - keisan::StructuredSolveStatus
+  validation_semantics: Cross-feature §3.2 pipelines (strided/broadcast N-D lazy expr into noalias/contract_nd;
+    DiagonalView/TriangularView/SelfAdjointView composition and complex Hermitian solve) execute with zero heap allocations.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: Executed by keisan_roadmap_32_e2e_test in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+  - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  status: active
+  known_gap: null

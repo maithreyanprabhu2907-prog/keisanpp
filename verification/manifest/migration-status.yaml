@@ -723,3 +723,18 @@ legacy_files:
     ported_to: keisan_eigen_sparse_test::EigenSparseTest.AllSolverOverloadsAndEdges
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [sparse.solver.overloads, sparse.solver.aliasing, sparse.validation.aliasing]
+- path: tests/unit/roadmap_32_e2e_test.cpp
+  cmake_target: keisan_roadmap_32_e2e_test
+  priority: 2
+  notes: Native GoogleTest end-to-end coverage for §3.2 roadmap contracts (issues #63-#71).
+  cases:
+  - id: tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+    status: ported
+    ported_to: keisan_roadmap_32_e2e_test::Roadmap32E2ETest.StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.nd.strided_ops, views.nd.broadcast_expr, views.noalias.proxy, tensor.contract_nd.reference, roadmap32.e2e.composed]
+  - id: tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+    status: ported
+    ported_to: keisan_roadmap_32_e2e_test::Roadmap32E2ETest.StructuredViewsRealComposedPipelineAndStatuses
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.diagonal, views.diagonal.solve, views.self_adjoint, views.triangular, views.triangular.matvec, views.triangular.solve, views.triangular.to_dense, views.triangular.product, roadmap32.e2e.composed]

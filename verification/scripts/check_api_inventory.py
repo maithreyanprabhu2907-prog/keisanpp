@@ -69,6 +69,8 @@ def declaration_name(content: str) -> str | None:
             continue
         if token.startswith(("'", "[", "<")):
             return None
+        if not token.startswith("operator") and "<" in token:
+            token = token.split("<", 1)[0]
         return token
     return None
 

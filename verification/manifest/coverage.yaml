@@ -22,6 +22,42 @@ modules:
       evidence:
         - "verification/seahorn/seahorn_views_bv.cpp (sea bpf)"
         - "verification/lean/KeisanProofs/OverflowAndCsr.lean"
+    - symbol: "keisan::TensorViewND / DynTensorView N-D bounds, offsets, strided ops, broadcast, and noalias byte-span checks (bounded-safety BMC, NOT unbounded CHC Proved)"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_views_nd.cpp (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "verification/seahorn/seahorn_views_nd_offset.cpp (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "verification/seahorn/seahorn_views_nd_ops.cpp (sea bpf --inline --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "verification/seahorn/seahorn_nd_broadcast.cpp (sea bpf --inline --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "verification/seahorn/seahorn_views_noalias.cpp (6 cases, sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "tests/unit/tensor_view_nd_test.cpp"
+        - "tests/unit/nd_expr_test.cpp"
+        - "tests/unit/views_noalias_test.cpp"
+        - "tests/unit/roadmap_32_e2e_test.cpp"
+    - symbol: "Contiguous/strided N-D linear-offset, broadcast offset, and checked-vs-noalias view kernels"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/nd_offset_equiv.cpp"
+        - "verification/alive2/nd_strided_offset_equiv.cpp"
+        - "verification/alive2/nd_broadcast_equiv.cpp"
+        - "verification/alive2/views_noalias_equiv.cpp"
+    - symbol: "DiagonalView / TriangularView / SelfAdjointView leaf checks and structured solve status contracts (bounded-safety BMC, NOT unbounded CHC Proved)"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_diagonal_view.cpp (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "verification/seahorn/seahorn_triangular_view.cpp (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "verification/seahorn/seahorn_self_adjoint_view.cpp (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "tests/unit/diagonal_view_test.cpp"
+        - "tests/unit/triangular_view_test.cpp"
+        - "tests/unit/self_adjoint_view_test.cpp"
+        - "tests/unit/roadmap_32_e2e_test.cpp"
+        - "tests/differential/eigen/test_views.cpp"
+    - symbol: "DiagonalView / TriangularView / SelfAdjointView scalar-vs-SIMD kernel equivalence"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/diagonal_view_equiv.cpp"
+        - "verification/alive2/triangular_view_equiv.cpp"
+        - "verification/alive2/self_adjoint_view_equiv.cpp"
   kcore:
     - symbol: "keisan::detail::addr_ranges_overlap / checked_tensor_elements"
       tier: "Proved"
@@ -33,6 +69,16 @@ modules:
       evidence:
         - "verification/seahorn/seahorn_kcore_overlap.cpp (sea pf)"
         - "verification/lean/KeisanProofs/KCoreAst.lean"
+    - symbol: "keisan::noalias / NoAliasProxy / evaluator_traits 1D disjointness check (bounded-safety BMC, NOT unbounded CHC Proved)"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_noalias.cpp (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6)"
+        - "tests/unit/evaluator_traits_noalias_test.cpp"
+        - "tests/unit/roadmap_32_e2e_test.cpp"
+    - symbol: "Checked vs noalias 1D assign/compound SIMD loops"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/noalias_assign_equiv.cpp"
     - symbol: "keisan::fma (OpFma)"
       tier: "Round-Off Bounded"
       evidence:

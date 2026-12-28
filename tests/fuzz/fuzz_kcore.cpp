@@ -30,7 +30,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, std::size_t size) {
     keisan::WorkspaceArena arena(16384);
 
     try {
-        const int mode = fdp.ConsumeIntegralInRange<int>(0, 5);
+        const int mode = fdp.ConsumeIntegralInRange<int>(0, 7);
         switch (mode) {
             case 0:
                 keisan::assign(dst, s1 + 2.0 * s2);
@@ -57,6 +57,39 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, std::size_t size) {
                 keisan::StridedSpan<double> sd(dst.empty() ? nullptr : dst.data(), strided_n, stride);
                 std::span<const double> s_sub(s1.data(), strided_n);
                 keisan::assign(sd, s_sub + 1.0, arena);
+                break;
+            }
+            case 6: {
+                // Explicit keisan::noalias(dst) on disjoint contiguous destination
+                keisan::aligned_vector<double> out_na(n, 0.0);
+                keisan::aligned_vector<double> out_ck(n, 0.0);
+                std::span<double> dst_na(out_na.data(), n);
+                std::span<double> dst_ck(out_ck.data(), n);
+                keisan::noalias(dst_na) <<= s1 + 2.0 * s2;
+                keisan::assign(dst_ck, s1 + 2.0 * s2);
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (out_na[i] != out_ck[i]) {
+                        fuzz_fail("noalias 1D assign diverged from checked assign");
+                    }
+                }
+                break;
+            }
+            case 7: {
+                // Explicit keisan::noalias on disjoint StridedSpan destination
+                const std::size_t stride = fdp.ConsumeIntegralInRange<std::size_t>(1, 3);
+                const std::size_t strided_n = n / stride;
+                keisan::aligned_vector<double> out_na(n, 0.0);
+                keisan::aligned_vector<double> out_ck(n, 0.0);
+                keisan::StridedSpan<double> sd_na(strided_n == 0 ? nullptr : out_na.data(), strided_n, stride);
+                keisan::StridedSpan<double> sd_ck(strided_n == 0 ? nullptr : out_ck.data(), strided_n, stride);
+                std::span<const double> s_sub(s1.data(), strided_n);
+                keisan::noalias(sd_na) <<= s_sub * 0.5 - 1.0;
+                keisan::assign(sd_ck, s_sub * 0.5 - 1.0);
+                for (std::size_t i = 0; i < strided_n; ++i) {
+                    if (out_na[i * stride] != out_ck[i * stride]) {
+                        fuzz_fail("noalias StridedSpan assign diverged from checked assign");
+                    }
+                }
                 break;
             }
         }
