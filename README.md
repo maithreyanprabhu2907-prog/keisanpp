@@ -64,7 +64,9 @@ Start at the **[Wiki Home](docs/Home.md)** or jump straight to a page:
 | **[🟩 `kmem`](docs/kmem.md)** | `aligned_vector`, `StridedSpan`, `MatrixView`, `TensorView3D`, and `WorkspaceArena` |
 | **[🟨 `kreduce`](docs/kreduce.md)** | Fast or bit-identical `sum`, `dot`, `dot_conj`, `norm_l2`, `reduce_min`, `reduce_max` |
 | **[🟧 `ktensor`](docs/ktensor.md)** | `matvec*`, 3D `contract_axis*`, `contract_nd`, batched $N\times N$ solvers, `gather`/`scatter_add` |
-| **[🟪 `ksimd`](docs/ksimd.md)** | C++20 concepts and `KEISAN_*` build macros |
+| **[🧱 `gemm`](docs/gemm.md)** | Cache-blocked Level-3 BLAS GEMM and L1/L2/L3 cache-panel packing micro-kernels |
+| **[🕸️ `matrix_free`](docs/matrix_free.md)** | Cell-batching, exact deterministic graph coloring, and interior/boundary face-integral scheduler |
+| **[🟪 `ksimd`](docs/ksimd.md)** | C++20/26 backends (AVX-512/AVX2/SSE2/NEON/`std::simd`), SIMD integers, `float16_t`/`bfloat16_t`, complex helpers, and batch SIMD math |
 | **[👁️ `views`](docs/views.md)** | `MatrixView`, `TensorView3D`, `TensorViewND`/`DynTensorView`, lazy N-D broadcasting, structured views (`Diagonal`/`Triangular`/`SelfAdjoint`), `noalias`, and `std::mdspan` interop |
 | **[🕸️ `sparse`](docs/sparse.md)** | CSR `spmv`, preconditioners, and Krylov solvers |
 | **[Benchmarks](docs/Benchmarks.md)** | `regression_bench` throughput numbers and how to run it |
@@ -77,18 +79,19 @@ Start at the **[Wiki Home](docs/Home.md)** or jump straight to a page:
 
 ```text
 include/keisan/keisan.hpp          Umbrella header-only C++20 library (includes all modules below)
-include/keisan/kcore.hpp           Expression templates, AST nodes, evaluator_traits, noalias, assign*, elementwise math
-include/keisan/kmem.hpp            aligned_vector, WorkspaceArena, StridedSpan
-include/keisan/ksimd.hpp           Portable SIMD backend traits (C++20 AVX2/NEON + C++26 std::simd)
-include/keisan/kreduce.hpp         ReductionPolicy (FAST / REPRODUCIBLE), sum/dot/norm_*/reduce_*
-include/keisan/gemm.hpp            Cache-blocked dense GEMM micro-kernels
-include/keisan/ktensor.hpp         matvec*, contract_axis*, contract_nd, batched NxN solvers, gather/scatter_add
-include/keisan/views.hpp           MatrixView, TensorView3D, TensorViewND/DynTensorView, lazy N-D exprs, structured views, std::mdspan interop
-include/keisan/matrix_free.hpp     Matrix-free operator helpers
-include/keisan/sparse.hpp          CSR matrices, spmv, Jacobi/BlockJacobi/ILU(0) preconditioners, cg/gmres/bicgstab solvers
+include/keisan/kcore.hpp           Expression templates, AST nodes, evaluator_traits, noalias, assign*, elementwise math (core/)
+include/keisan/kmem.hpp            aligned_vector, WorkspaceArena, StridedSpan (mem/)
+include/keisan/ksimd.hpp           Portable SIMD backends (AVX-512/AVX2/SSE2/NEON/std::simd), integers, half, complex, batch math (simd/, config/)
+include/keisan/kreduce.hpp         ReductionPolicy (FAST / REPRODUCIBLE), sum/dot/norm_*/reduce_* (reduce/)
+include/keisan/gemm.hpp            Cache-blocked Level-3 BLAS GEMM & L1/L2/L3 packing micro-kernels (gemm/)
+include/keisan/ktensor.hpp         matvec*, contract_axis*, contract_nd, batched NxN solvers, gather/scatter_add (tensor/)
+include/keisan/views.hpp           MatrixView, TensorView3D, TensorViewND/DynTensorView, lazy N-D exprs, structured views, std::mdspan interop (views/)
+include/keisan/matrix_free.hpp     Cell-batching, exact coloring & face-integral matrix-free scheduler (matrix_free/)
+include/keisan/sparse.hpp          CSR matrices, spmv, Jacobi/BlockJacobi/ILU(0) preconditioners, cg/gmres/bicgstab solvers (sparse/)
 examples/                          Runnable micro-examples (01..05)
-tests/                             GoogleTest suites (contracts, unit, differential, death, fuzz, package_consumer)
-benchmarks/                        regression_bench, benchmark, opt_compare
+tests/                             GoogleTest suites (contracts, unit, differential, death, fuzz, e2e, package_consumer)
+benchmarks/                        regression_bench, bench_*, simd_math_bench (optional xsimd/SLEEF 4-way), HTML dashboards
+scripts/                           verify_math_coefficients.py (256-bit MPFR coefficient check)
 docs/                              In-repo Git Wiki (Home, Setup, Cheatsheet, kcore..ksimd, Benchmarks)
 CMakeLists.txt                     C++20 build, CTest targets, and install/export rules
 ```

@@ -49,7 +49,9 @@ gate always requires migrated GoogleTest coverage.
 - **Direct header consumption:** Tests include the public headers via the `keisan::keisan` interface target.
 - **Eigen 5.0.0 discovery:** `cmake/Eigen.cmake` locates Eigen 5.0 or fetches Eigen 5.0.0; `-DKEISAN_BUILD_EIGEN_TESTS=ON` enables the `support_eigen` target and the five `keisan_eigen_*_test` targets.
 - **Optional OpenMP:** Linked when `find_package(OpenMP)` succeeds, exercising parallel paths above the OpenMP thresholds.
-- **MPFR oracle:** `tests/differential/mpfr/mpfr_oracle_test.cpp` (target `keisan_mpfr_oracle_gtest`, `-DKEISAN_BUILD_MPFR_TESTS=ON`) cross-checks 256-bit rounded results against `double`/`float`.
+- **MPFR oracles:** `tests/differential/mpfr/` provides `keisan_mpfr_oracle_gtest` (`mpfr_oracle_test.cpp`) plus `keisan_elementary_math_oracle_test` (`elementary_math_oracle_test.cpp`) and `keisan_special_math_oracle_test` (`special_math_oracle_test.cpp`) under `-DKEISAN_BUILD_MPFR_TESTS=ON`, cross-checking 256-bit rounded results, algebraic identities, seam sweeps, and cross-path fallback parity against `double`/`float`.
+- **Coefficient verification:** [`scripts/verify_math_coefficients.py`](../scripts/verify_math_coefficients.py) verifies polynomial and rational coefficient arrays in `include/keisan/simd/math/*.hpp` directly against 256-bit `libmpfr.so` via `ctypes`.
+- **Architecture & SIMD math unit/E2E suites:** `keisan_arch_overhaul_test` (`gemm`, `contract_nd`, `matrix_free`), `keisan_simd_types_test` (integer lanes, `float16_t`/`bfloat16_t`, complex SIMD, interleaved paths), `keisan_simd_math_elementary_test`, `keisan_simd_math_special_test`, and `keisan_e2e_test`.
 - **Test support:** `tests/support/` provides shared RNG, tolerance, Eigen conversion, contract, death-test, and zero-allocation helpers.
 
 ---
@@ -205,7 +207,7 @@ Sparse categories are instantiated for both `double` (with `std::size_t` or both
 
 ## Formal Assurance Suite (`verification/`)
 
-In addition to the Eigen 5.0.0 differential suite in `tests/differential/eigen/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([Formal-Proof-Plan.md](Formal-Proof-Plan.md), [ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
+In addition to the Eigen 5.0.0 differential suite in `tests/differential/eigen/`, `verification/` implements the 5-wave Seam-Aligned Hybrid Assurance suite ([ADR 0001](adr/0001-seam-aligned-hybrid-assurance.md), [coverage.yaml](../verification/manifest/coverage.yaml)):
 
 ```bash
 bash verification/scripts/run_all.sh
@@ -213,7 +215,7 @@ bash verification/scripts/test_proof_mutants.sh   # negative/mutation sanity che
 ```
 
 - **SeaHorn (LLVM IR, Podman/Docker, pinned `@sha256:c5c595f8...`; override with `KEISAN_SEAHORN_IMAGE`):** 23 suites — 4 unbounded CHC `sea pf` suites (`kmem`, `views`, `kcore`, `kcore_overlap`; `Proved`) and 19 bounded-safety BMC `sea bpf` suites (`views_bv`, `views_nd`, `views_nd_offset`, `views_nd_ops`, `nd_broadcast`, `views_noalias_{2d,3d,nd,disjoint,signed,reversed}`, `self_adjoint_view`, `diagonal_view`, `triangular_view`, `sparse`, `noalias`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`; `Tested` bounded-safety BMC per [GLOSSARY.md](../GLOSSARY.md)). All 23 report `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`).
-- **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 model-level theorems, zero `sorry`/`admit`/`axiom` declarations in source (`Proved` for the stated Lean models — see [Lean Model Scope](#lean-model-scope)).
+- **Lean 4 (`verification/lean/`):** 8 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`, `SimdMathInvariants`), 46 model-level theorems (including 16 in `SimdMathInvariants.lean`), zero `sorry`/`admit`/`axiom` declarations in source (`Proved` for the stated Lean models — see [Lean Model Scope](#lean-model-scope)).
 - **Alive2 (`verification/alive2/`, `Equivalence-Checked`):** 10 harnesses run by `run_all.sh` (`ksimd_equiv`, `soa_chunk_equiv`, `nd_offset_equiv`, `nd_strided_offset_equiv`, `nd_broadcast_equiv`, `noalias_assign_equiv`, `views_noalias_equiv`, `self_adjoint_view_equiv`, `diagonal_view_equiv`, `triangular_view_equiv`) — all passing with `0 incorrect`, `0 failed-to-prove`, and `0 Alive2 errors`.
 - **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/differential/mpfr/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
 - **CTest Macro Matrix, E2E & Fuzz Replay (`Tested`):** Full 18-target macro matrix, `keisan_roadmap_32_e2e_test`, 22+ debug-abort death tests, and extended `fuzz_views` / `fuzz_kcore` deterministic corpus replay (covering N-D ops, negative strides, broadcasting, `noalias`, all 4 `TriangularMode` values, and real/Hermitian `SelfAdjointView`).

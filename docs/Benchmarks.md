@@ -88,3 +88,21 @@ cmake --build build --target bench_core_reduce bench_tensor_views bench_sparse -
 | **`bench_core_reduce`** | [`benchmarks/bench_core_reduce.cpp`](../benchmarks/bench_core_reduce.cpp) | `WorkspaceArena` vs `std::vector`/`aligned_vector` scratch allocation and partial-overlap `assign`; `StridedSpan` (`stride=3`) vs contiguous `std::span` (`assign`, `sum`, `dot`); `sum`, `dot`/`dot_conj`, `norm_l1`, `norm_inf`, `reduce_min`, `reduce_max` across `FAST`, `REPRODUCIBLE`, `COMPENSATED`, and `*_parallel(FAST)` (`float`, `double`, `std::complex<double>`). |
 | **`bench_tensor_views`** | [`benchmarks/bench_tensor_views.cpp`](../benchmarks/bench_tensor_views.cpp) | `matvec`, `matvec_static<16,16>`, `matvec_transposed`, and `MatrixView` (contiguous vs strided subview); `contract_axis_batched` along `Axis::X`/`Y`/`Z` (`N=4,6,8`, `float`/`double`) and `TensorView3D` overloads; `solve_batched_soa` vs amortized `lu_factor_batched_soa` + `lu_solve_batched_soa` (`N=4,8,16`); `transpose_aos_to_soa`/`transpose_soa_to_aos`, `gather`, and `scatter_add`. |
 | **`bench_sparse`** | [`benchmarks/bench_sparse.cpp`](../benchmarks/bench_sparse.cpp) | `spmv` across 2D (`128×128`, `256×256`) and 3D (`32×32×32`) Laplacians (`float`/`double`, `uint32_t`/`size_t`); `JacobiPreconditioner`, `BlockJacobiPreconditioner(bs=4)`, and `Ilu0Preconditioner` setup/factorize/apply; `cg_solve` (2D SPD Laplacian) and `gmres_solve(30)` / `bicgstab_solve` (nonsymmetric 2D convection-diffusion) comparing unpreconditioned, Jacobi, BlockJacobi, and ILU(0) (ms/solve and iterations). |
+
+---
+
+## SIMD Math 4-Way Benchmark (`simd_math_bench`)
+
+[`benchmarks/simd_math_bench.cpp`](../benchmarks/simd_math_bench.cpp) benchmarks lane-wise batch SIMD math (`exp`, `exp2`, `expm1`, `log`, `log2`, `log1p`, `pow`, `sin`, `cos`, `tan`, `sincos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `erf`, `erfc`, `lgamma`, `tgamma`) for `float` and `double` against `std::*`, with optional `xsimd` (`cmake/Xsimd.cmake`) and `SLEEF` (`cmake/Sleef.cmake`) 3-way / 4-way comparison:
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+    -DKEISAN_BUILD_BENCHMARKS=ON \
+    -DKEISAN_BUILD_XSIMD_BENCH=ON \
+    -DKEISAN_BUILD_SLEEF_BENCH=ON
+cmake --build build --target simd_math_bench -j
+./build/simd_math_bench --csv benchmarks/results/simd_math_4way.csv
+python3 benchmarks/simd_math_dashboard.py benchmarks/results/simd_math_4way.csv -o simd-math-benchmark.html
+```
+
+Without `KEISAN_BUILD_XSIMD_BENCH` / `KEISAN_BUILD_SLEEF_BENCH`, `simd_math_bench` builds cleanly as a 2-way `keisan++` vs `std::*` benchmark. Generated CSVs and HTML dashboards are ignored by Git.

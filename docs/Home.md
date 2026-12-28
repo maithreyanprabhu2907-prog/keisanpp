@@ -1,4 +1,4 @@
-> **Wiki:** **Home** · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
+> **Wiki:** **Home** · [Setup](Setup.md) · [Cheatsheet](Cheatsheet.md) · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🧱 gemm](gemm.md) · [🧩 matrix_free](matrix_free.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
 
 # `keisan++` (`keisan`) Wiki
 
@@ -18,7 +18,9 @@ Write normal math like `out = a + 0.5 * b`. It runs in one SIMD loop without hid
 | 🟩 **`kmem`** | 64-byte aligned vectors, `StridedSpan`, and scoped `WorkspaceArena` | [kmem.md](kmem.md) |
 | 🟨 **`kreduce`** | Fast, bit-identical, or compensated `sum`, `dot`, `dot_conj`, `norm_*`, `reduce_min`/`reduce_max` | [kreduce.md](kreduce.md) |
 | 🟧 **`ktensor`** | Small matrix-vector, 3D/N-D tensor contractions, `SoaBatchView`/`SoaLuWorkspace`, batched $N\times N$ solvers | [ktensor.md](ktensor.md) |
-| 🟪 **`ksimd`** | C++20/26 SIMD traits (AVX-512, AVX2, SSE2, NEON, `std::simd`), concepts, and `KEISAN_*` macros | [ksimd.md](ksimd.md) |
+| 🧱 **`gemm`** | Cache-blocked Level-3 BLAS GEMM and L1/L2/L3 cache-panel packing micro-kernels | [gemm.md](gemm.md) |
+| 🧩 **`matrix_free`** | Cell-batching, exact deterministic graph coloring, and interior/boundary face-integral scheduler | [matrix_free.md](matrix_free.md) |
+| 🟪 **`ksimd`** | AVX-512/AVX2/SSE2/NEON/`std::simd` backends, SIMD integers, `float16_t`/`bfloat16_t`, complex helpers, and batch SIMD math | [ksimd.md](ksimd.md) |
 | 👁️ **`views`** | `MatrixView`, `TensorView3D`, `TensorViewND`/`DynTensorView`, lazy N-D broadcasting, structured views, `noalias`, and `std::mdspan` interop | [views.md](views.md) |
 | 🕸️ **`sparse`** | CSR `spmv`, `Jacobi`/`BlockJacobi`/`ILU(0)` preconditioners, `cg_solve`, `gmres_solve`, `bicgstab_solve` | [sparse.md](sparse.md) |
 

@@ -1,4 +1,4 @@
-> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · **Cheatsheet** · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
+> **Wiki:** [Home](Home.md) · [Setup](Setup.md) · **Cheatsheet** · [Examples](Examples.md) · [🟦 kcore](kcore.md) · [🟩 kmem](kmem.md) · [🟨 kreduce](kreduce.md) · [🟧 ktensor](ktensor.md) · [🧱 gemm](gemm.md) · [🧩 matrix_free](matrix_free.md) · [🟪 ksimd](ksimd.md) · [👁️ views](views.md) · [🕸️ sparse](sparse.md) · [Benchmarks](Benchmarks.md) · [Verification](Verification.md)
 
 # `keisan++` Cheatsheet
 
@@ -87,10 +87,35 @@
 
 ---
 
-## 🟪 [`ksimd`](ksimd.md) — Concepts & Macros
+## 🧱 [`gemm`](gemm.md) — Cache-Blocked Level-3 BLAS GEMM
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`gemm`](gemm.md#api) | `gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc [, scratch \| arena, params])` | Cache-blocked GEBP GEMM with L1/L2/L3 panel packing and SIMD micro-kernels |
+| [`GemmBlockParams` / `Transpose`](gemm.md#api) | `default_gemm_block_params<T>()` | Block geometry (`mr`, `nr`, `mc`, `kc`, `nc`) and `Transpose::{NoTrans, Trans}` |
+| [`gemm_scratch_size`](gemm.md#api) | `gemm_scratch_size<T>(m, n, k, params)` | Computes exact packed-panel scratch elements needed for zero-alloc GEMM |
+
+---
+
+## 🧩 [`matrix_free`](matrix_free.md) — Mesh Cell/Face Scheduler
+
+| Name | Usage | What it does |
+|---|---|---|
+| [`MeshCellConnectivity` / `InteriorFaceInfo` / `BoundaryFaceInfo`](matrix_free.md#types) | `mesh.dofs_of(cell)` | Cell-to-DoF and face connectivity descriptors |
+| [`ColorPartition` / `ColorPartitionView`](matrix_free.md#coloring) | `build_cell_coloring(mesh, num_dofs)` | Exact conflict-free deterministic greedy coloring (`build_interior_face_coloring`, `build_boundary_face_coloring`, `color_entities_exact`) |
+| [`EntityBatchView` / `gather_*_batch` / `scatter_add_*_batch`](matrix_free.md#cell--face-batching) | `gather_cell_batch(...)` | SoA cell and face-side batch gather / scatter-add helpers |
+| [`cell_loop` / `interior_face_loop` / `boundary_face_loop` / `matrix_free_loop`](matrix_free.md#loops) | `matrix_free_loop(...)` | Conflict-free parallel cell and face-integral execution over color partitions |
+
+---
+
+## 🟪 [`ksimd`](ksimd.md) — Concepts, Types, Batch Math & Macros
 
 | Name | Kind | What it does |
 |---|---|---|
+| [`SimdVec` integer lanes](ksimd.md#simd-integers-half-precision--complex) | Types | `int32_t`, `uint32_t`, `int64_t`, `uint64_t` (`simd/integers.hpp`) |
+| [`float16_t` / `bfloat16_t`](ksimd.md#simd-integers-half-precision--complex) | Types / Functions | Storage types and `f32_to_f16`, `f16_to_f32`, `f32_to_bf16`, `bf16_to_f32` (`simd/half.hpp`) |
+| [`SimdVec<std::complex<T>>`](ksimd.md#simd-integers-half-precision--complex) | Type / Helpers | `real`, `imag`, `conj`, `conj_mul`, `mag2`, `norm`, `abs`, `arg`, `fma`, `reduce_add` (`simd/complex.hpp`) |
+| [Batch SIMD math](ksimd.md#batch-simd-math) | Functions | `exp`, `exp2`, `expm1`, `log`, `log2`, `log1p`, `pow`, `sin`, `cos`, `tan`, `sincos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `erf`, `erfc`, `lgamma`, `tgamma` |
 | [`Scalar`](ksimd.md#concepts) | Concept | `float`, `double`, integers, or `std::complex` |
 | [`NumericVector`](ksimd.md#concepts) | Concept | `vector`, `aligned_vector`, `span`, `array`, or `StridedSpan` |
 | [`VectorExpression` / `VectorOperand`](ksimd.md#concepts) | Concepts | Math expressions and valid vector inputs |

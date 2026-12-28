@@ -61,6 +61,8 @@ target_link_libraries(my_app PRIVATE OpenMP::OpenMP_CXX)
 | `KEISAN_ENABLE_AVX512` | `OFF` | Enables `-mavx512f -mfma` on x86_64 test, example, and benchmark targets; overrides native detection |
 | `KEISAN_BUILD_MACRO_MATRIX_TESTS` | `OFF` | Builds all `KEISAN_STRICT_ZERO_MALLOC`, `KEISAN_NO_CHECKS`, `KEISAN_NO_INTRINSICS`, and `KEISAN_NO_EXCEPTIONS` targets |
 | `KEISAN_BUILD_EIGEN_TESTS` | `OFF` | Builds the Eigen 5.0.0 differential suite (`tests/differential/eigen/`, described in [Verification.md](Verification.md)) |
-| `KEISAN_BUILD_MPFR_TESTS` | `OFF` | Builds the 256-bit MPFR differential oracle test (`tests/differential/mpfr/`) |
+| `KEISAN_BUILD_MPFR_TESTS` | `OFF` | Builds the 256-bit MPFR differential oracle tests (`keisan_mpfr_oracle_gtest`, `keisan_elementary_math_oracle_test`, `keisan_special_math_oracle_test`) |
+| `KEISAN_BUILD_XSIMD_BENCH` | `OFF` | Enables optional `xsimd` comparison inside `simd_math_bench` (`cmake/Xsimd.cmake`) |
+| `KEISAN_BUILD_SLEEF_BENCH` | `OFF` | Enables optional `SLEEF` 4-way comparison inside `simd_math_bench` (`cmake/Sleef.cmake`) |
 | `KEISAN_BUILD_SYCL_TESTS` | `OFF` | Builds optional SYCL kernel test (`tests/sycl_test.cpp`) when a SYCL compiler is present |
 | `KEISAN_NO_STD_SIMD` | unset | Disables C++26 `std::simd` while keeping native intrinsics or scalar fallback |

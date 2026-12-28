@@ -33,3 +33,24 @@ All notable changes to `keisan++` are documented here. The project follows seman
 - Add Krylov overload conformance, preconditioner state-transition, and no-checks Debug regression tests.
 - Scan Lean sources for `sorry`/`admit`/`axiom` in the assurance script and qualify Lean proofs as model-level only.
 - Add installed-package `find_package(keisan)` consumer smoke test and nightly fuzzing workflow.
+
+### Added (Header Modularization, GEMM, Matrix-Free, `contract_nd` & ADR-0002 SIMD Expansion)
+
+- Reorganize headers under dedicated module directories in `include/keisan/` (`config/`, `core/`, `gemm/`, `matrix_free/`, `mem/`, `reduce/`, `simd/`, `sparse/`, `tensor/`, `views/`) while preserving the umbrella `keisan.hpp` and top-level module headers (`be1ccad`).
+- Add general Level-3 BLAS cache-blocked `gemm` with L1/L2/L3 cache-panel packing micro-kernels (`include/keisan/gemm.hpp`, `gemm/{pack,micro_kernel,gemm}.hpp`): `Transpose`, `GemmBlockParams`, `default_gemm_block_params`, `gemm_scratch_size`, and scratch / `WorkspaceArena` / convenience overloads with overflow-checked packing buffers and `KEISAN_STRICT_ZERO_MALLOC` fallback.
+- Add arbitrary-rank tensor contraction engine `contract_nd` (`include/keisan/tensor/contract_nd.hpp`).
+- Add mesh/element-aware `matrix_free` scheduler (`include/keisan/matrix_free.hpp`, `matrix_free/{cell_batch,coloring,scheduler}.hpp`): `MeshCellConnectivity`, `InteriorFaceInfo`, `BoundaryFaceInfo`, `EntityBatchView`, `gather_cell_batch` / `scatter_add_cell_batch`, `gather_face_side_batch` / `scatter_add_face_side_batch`, exact deterministic CSR greedy coloring (`ColorPartition`, `ColorPartitionView`, `color_entities_exact`, `build_cell_coloring`, `build_interior_face_coloring`, `build_boundary_face_coloring`), and conflict-free `cell_loop` / `interior_face_loop` / `boundary_face_loop` / `matrix_free_loop`.
+- Record [ADR 0002](docs/adr/0002-simd-scope-expansion.md) and expand `include/keisan/simd/`:
+  - Split backends across `backends/{avx512,avx,sse2,neon,std_simd,scalar}.hpp` plus cross-backend helpers in `simd/ops.hpp`.
+  - Add SIMD integer support (`int32_t`, `uint32_t`, `int64_t`, `uint64_t`) in `simd/integers.hpp`.
+  - Add reduced-precision `float16_t` and `bfloat16_t` storage types, bit-exact conversion helpers, and bulk `f32_to_f16` / `f16_to_f32` / `f32_to_bf16` / `bf16_to_f32` conversions (raw pointer and `std::span`) in `simd/half.hpp`.
+  - Expand `SimdVec<std::complex<T>>` in `simd/complex.hpp` with `real`, `imag`, `conj`, `conj_mul`, `mag2`, `norm`, `abs`, `arg`, `fma`, `reduce_add`, and NEON `vld2q`/`vst2q` interleaved loads/stores (with `vld2q`–`vld4q`/`vst2q`–`vst4q` used in `tensor/transpose.hpp` and `reduce/public_api.hpp`).
+  - Add lane-wise `<cmath>`-style batch SIMD math (`include/keisan/simd/math/{common,exp_log,hyp,pow,special,trig,trig_reduce}.hpp`): `exp`, `exp2`, `expm1`, `log`, `log2`, `log1p`, `pow`, `sin`, `cos`, `tan`, `sincos`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `erf`, `erfc`, `lgamma`, and `tgamma`, including native AVX-512F and ARM64 NEON fast paths (e.g., `erfcx_f32`, `lgamma_f32`, `all_of`).
+- Add 4-way SIMD math benchmark (`benchmarks/simd_math_bench.cpp`) comparing `keisan++` against `xsimd`, `SLEEF`, and `std::*`, with optional CMake integration (`cmake/Xsimd.cmake`, `cmake/Sleef.cmake`, `KEISAN_BUILD_XSIMD_BENCH`, `KEISAN_BUILD_SLEEF_BENCH`) and HTML dashboards (`benchmarks/simd_math_dashboard.py`, `benchmarks/benchmark_dashboard.py`).
+
+### Fixed & Verified (SIMD Math, GCC 16 & Proofs)
+
+- Fix GCC 16 `-Werror=restrict` in `include/keisan/core/assign.hpp` by routing same-type, trivially-copyable `VecRef` copies through `std::memmove` on host (keeping the non-unrolled SIMD loop for expressions and avoiding overlap scratch/warnings).
+- Fix GCC 16 `-Werror=dangling-reference` in `tests/unit/arch_overhaul_test.cpp` by binding `ColorPartitionView` locals before range-for iteration.
+- Fix `lgamma` `+0.0` root guards (`x == 1`, `x == 2`), `erf_f64` double-double tail compensation, AVX-512F-without-DQ `_kand_mask8` compile issue, and `__AVX2__ && !__AVX512F__` guards.
+- Add unit, E2E, and differential verification targets: `keisan_arch_overhaul_test`, `keisan_simd_types_test`, `keisan_simd_math_elementary_test`, `keisan_simd_math_special_test`, `keisan_e2e_test`, 256-bit MPFR math oracles (`keisan_elementary_math_oracle_test`, `keisan_special_math_oracle_test`), coefficient checker `scripts/verify_math_coefficients.py`, and Lean 4 module `verification/lean/KeisanProofs/SimdMathInvariants.lean` (expanding `verification/lean/KeisanProofs/` to 8 modules and 46 theorems).
