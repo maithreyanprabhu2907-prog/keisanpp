@@ -307,8 +307,12 @@ TEST(Roadmap32E2ETest, StructuredViewsRealComposedPipelineAndStatuses) {
                 EXPECT_DOUBLE_EQ(d_dense_buf[idx], d_raw[r]);
             } else {
                 EXPECT_DOUBLE_EQ(d_dense_buf[idx], 0.0);
-                if (r > c) EXPECT_DOUBLE_EQ(u_dense_buf[idx], 0.0);
-                if (r < c) EXPECT_DOUBLE_EQ(l_dense_buf[idx], 0.0);
+                if (r > c) {
+                    EXPECT_DOUBLE_EQ(u_dense_buf[idx], 0.0);
+                }
+                if (r < c) {
+                    EXPECT_DOUBLE_EQ(l_dense_buf[idx], 0.0);
+                }
             }
             double ls_ref = 0.0;
             for (std::size_t k = 0; k < N; ++k) {

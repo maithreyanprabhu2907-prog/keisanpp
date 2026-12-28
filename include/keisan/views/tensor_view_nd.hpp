@@ -21,7 +21,7 @@ namespace keisan {
         struct UncheckedViewTag {};
 
 #if !defined(KEISAN_NO_CHECKS)
-        constexpr void report_nd_view_error(ViewCheckStatus st, const char* msg) {
+        inline void report_nd_view_error(ViewCheckStatus st, const char* msg) {
             if (st == ViewCheckStatus::overflow) {
                 KEISAN_THROW_OR_ABORT(std::length_error, msg);
             } else if (st == ViewCheckStatus::out_of_range) {
