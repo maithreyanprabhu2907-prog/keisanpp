@@ -1094,7 +1094,7 @@ namespace keisan {
         }
 
         template<bool RestrictDst, typename T, std::size_t Rank, typename StorageT>
-        KEISAN_HOST_DEVICE_INLINE void assign_nd_inner_simd_loop(
+        KEISAN_HOST_DEVICE inline void assign_nd_inner_simd_loop(
             std::conditional_t<RestrictDst, T* KEISAN_RESTRICT, T*> dst_row,
             std::size_t inner_len,
             const std::array<std::size_t, Rank>& outer_idx,

@@ -610,6 +610,16 @@ namespace keisan {
                 requires Scalar<T> || requires(const T& y) { simd::tgamma(y); }
             [[nodiscard]] KEISAN_HOST_DEVICE_INLINE auto operator()(const T &x) const noexcept {
                 if constexpr (Scalar<T>) {
+#if !defined(__SYCL_DEVICE_ONLY__)
+                    using ValT = std::remove_cvref_t<T>;
+                    if constexpr ((std::is_same_v<ValT, float> || std::is_same_v<ValT, double>) &&
+                                  simd::is_supported_v<ValT>) {
+                        using V = simd::SimdVec<ValT>;
+                        alignas(64) ValT lanes[V::width]{};
+                        simd::tgamma(V(x)).storeu(lanes);
+                        return lanes[0];
+                    }
+#endif
                     using std::tgamma;
                     return tgamma(x);
                 } else {

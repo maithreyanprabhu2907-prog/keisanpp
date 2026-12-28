@@ -743,3 +743,58 @@ legacy_files:
     ported_to: keisan_roadmap_32_e2e_test::Roadmap32E2ETest.ComplexHermitianStructuredPipelineZeroMalloc
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.self_adjoint, views.triangular.solve, views.diagonal.solve, roadmap32.e2e.composed]
+- path: tests/unit/roadmap_33_checks_test.cpp
+  cmake_target: keisan_roadmap_33_checks_test
+  priority: 2
+  notes: Native GoogleTest coverage for §3.3 pure GEMM and matrix-free leaf checks (issue #73).
+  cases:
+  - id: tests/unit/roadmap_33_checks_test.cpp::RoundUpAndDownMultiplesAndOverflow
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::GemmChecksTest.RoundUpAndDownMultiplesAndOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [gemm.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::PanelLayoutNormalizesZeroesAndComputesExactSizes
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::GemmChecksTest.PanelLayoutNormalizesZeroesAndComputesExactSizes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [gemm.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::PanelLayoutDetectsOverflow
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::GemmChecksTest.PanelLayoutDetectsOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [gemm.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::MatrixArgsAndScratchCapacity
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::GemmChecksTest.MatrixArgsAndScratchCapacity
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [gemm.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::PackedPanelOffsetsMatchLayoutAndCheckOverflow
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::GemmChecksTest.PackedPanelOffsetsMatchLayoutAndCheckOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [gemm.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::PublicGemmScratchSizeAndMultiplyAgree
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::GemmChecksTest.PublicGemmScratchSizeAndMultiplyAgree
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [gemm.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::ColoringBoundsAndScratchOverflow
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::MatrixFreeChecksTest.ColoringBoundsAndScratchOverflow
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [matrix_free.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::IncidenceAndIndexBounds
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::MatrixFreeChecksTest.IncidenceAndIndexBounds
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [matrix_free.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::LoopScratchOverflowAndCapacity
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::MatrixFreeChecksTest.LoopScratchOverflowAndCapacity
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [matrix_free.checks]
+  - id: tests/unit/roadmap_33_checks_test.cpp::CentrosymmetrySymmetricAndSkewModes
+    status: ported
+    ported_to: keisan_roadmap_33_checks_test::MatrixFreeChecksTest.CentrosymmetrySymmetricAndSkewModes
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [matrix_free.checks]

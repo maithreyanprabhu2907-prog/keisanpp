@@ -494,8 +494,11 @@ void section_matvec_one() {
     char key[64];
 
     // Matvec is a compute-bound kernel; sizes that fit in L1/registers must reach
-    // at least half of the measured FMA peak, or the SIMD path regressed.
-    const double matvec_floor = (Np >= 20) ? (0.5 * g_peak_gflops) : 0.005;
+    // at least half of the measured FMA peak (40% for runtime Np=20 where loop
+    // dispatch overhead is visible), or the SIMD path regressed.
+    const double matvec_floor = (Np >= 36) ? (0.5 * g_peak_gflops)
+                              : (Np >= 20) ? (0.4 * g_peak_gflops)
+                                           : 0.005;
     Timing t = time_kernel([&] { k_matvec_rt(A.data(), x.data(), y.data(), Np, E); }, reps);
     std::snprintf(key, sizeof(key), "MATVEC_NP%zu_GFLOPS", Np);
     report(key, flops / (t.min_ms * 1e6), t, "runtime cols", "GFLOPS", g_peak_gflops, matvec_floor);

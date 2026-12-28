@@ -3689,3 +3689,51 @@ contracts:
   - tests/unit/roadmap_32_e2e_test.cpp::ComplexHermitianStructuredPipelineZeroMalloc
   status: active
   known_gap: null
+- id: gemm.checks
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::GemmBlockParams
+  - keisan::gemm
+  - keisan::gemm_scratch_size
+  validation_semantics: Pure GEMM leaf checks validate matrix arguments, overflow-checked panel layout,
+    packed panel offsets, and scratch capacity consistently with public gemm and gemm_scratch_size.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: Executed by keisan_roadmap_33_checks_test in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_33_checks_test.cpp::RoundUpAndDownMultiplesAndOverflow
+  - tests/unit/roadmap_33_checks_test.cpp::PanelLayoutNormalizesZeroesAndComputesExactSizes
+  - tests/unit/roadmap_33_checks_test.cpp::PanelLayoutDetectsOverflow
+  - tests/unit/roadmap_33_checks_test.cpp::MatrixArgsAndScratchCapacity
+  - tests/unit/roadmap_33_checks_test.cpp::PackedPanelOffsetsMatchLayoutAndCheckOverflow
+  - tests/unit/roadmap_33_checks_test.cpp::PublicGemmScratchSizeAndMultiplyAgree
+  status: active
+  known_gap: null
+- id: matrix_free.checks
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::matrix_free::build_cell_coloring
+  - keisan::matrix_free::cell_loop_scratch_size
+  - keisan::matrix_free::face_loop_scratch_size
+  validation_semantics: Pure matrix-free leaf checks validate coloring bounds, incidence/index bounds,
+    loop scratch overflow and capacity, and symmetric/skew 1D centrosymmetry checks.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: Executed by keisan_roadmap_33_checks_test in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_33_checks_test.cpp::ColoringBoundsAndScratchOverflow
+  - tests/unit/roadmap_33_checks_test.cpp::IncidenceAndIndexBounds
+  - tests/unit/roadmap_33_checks_test.cpp::LoopScratchOverflowAndCapacity
+  - tests/unit/roadmap_33_checks_test.cpp::CentrosymmetrySymmetricAndSkewModes
+  status: active
+  known_gap: null

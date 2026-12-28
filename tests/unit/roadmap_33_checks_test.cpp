@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "support/contract.hpp"
 
 #include <keisan/gemm/checks.hpp>
 #include <keisan/matrix_free/checks.hpp>
@@ -46,6 +47,7 @@ using keisan::matrix_free::detail::compute_loop_scratch_elems_checked;
 // ---------------------------------------------------------------------------
 
 TEST(GemmChecksTest, RoundUpAndDownMultiplesAndOverflow) {
+    KEISAN_CONTRACT("gemm.checks");
     constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
     std::size_t out = 0;
 
@@ -74,6 +76,7 @@ TEST(GemmChecksTest, RoundUpAndDownMultiplesAndOverflow) {
 }
 
 TEST(GemmChecksTest, PanelLayoutNormalizesZeroesAndComputesExactSizes) {
+    KEISAN_CONTRACT("gemm.checks");
     GemmPanelLayout layout{};
     // m=10, n=13, k=7, mr=4, nr=8, mc=96, kc=256, nc=1024 -> mc=10 (pad 12), nc=13 (pad 16), kc=7
     // pack_a = 12 * 7 = 84, pack_b = 7 * 16 = 112, total = 196
@@ -113,6 +116,7 @@ TEST(GemmChecksTest, PanelLayoutNormalizesZeroesAndComputesExactSizes) {
 }
 
 TEST(GemmChecksTest, PanelLayoutDetectsOverflow) {
+    KEISAN_CONTRACT("gemm.checks");
     constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
     GemmPanelLayout layout{};
 
@@ -132,6 +136,7 @@ TEST(GemmChecksTest, PanelLayoutDetectsOverflow) {
 }
 
 TEST(GemmChecksTest, MatrixArgsAndScratchCapacity) {
+    KEISAN_CONTRACT("gemm.checks");
     const double dummy = 1.0;
     EXPECT_EQ(check_gemm_matrix_args(false, false, 0, 5, 3, nullptr, 0, nullptr, 0, nullptr, 0),
               GemmCheckStatus::ok);
@@ -157,6 +162,7 @@ TEST(GemmChecksTest, MatrixArgsAndScratchCapacity) {
 }
 
 TEST(GemmChecksTest, PackedPanelOffsetsMatchLayoutAndCheckOverflow) {
+    KEISAN_CONTRACT("gemm.checks");
     // panel_i = 4, kc = 7, k = 3, r = 2, mr = 4 -> 4*7 + 3*4 + 2 = 28 + 12 + 2 = 42
     EXPECT_EQ(packed_panel_offset_a(4, 7, 3, 2, 4), 42u);
     std::size_t off = 0;
@@ -183,6 +189,7 @@ TEST(GemmChecksTest, PackedPanelOffsetsMatchLayoutAndCheckOverflow) {
 }
 
 TEST(GemmChecksTest, PublicGemmScratchSizeAndMultiplyAgree) {
+    KEISAN_CONTRACT("gemm.checks");
     const std::size_t sz = keisan::gemm_scratch_size<double>(10, 13, 7);
     GemmPanelLayout layout{};
     const auto p = keisan::default_gemm_block_params<double>();
@@ -208,6 +215,7 @@ TEST(GemmChecksTest, PublicGemmScratchSizeAndMultiplyAgree) {
 // ---------------------------------------------------------------------------
 
 TEST(MatrixFreeChecksTest, ColoringBoundsAndScratchOverflow) {
+    KEISAN_CONTRACT("matrix_free.checks");
     constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
     EXPECT_EQ(check_coloring_output_bounds(0, 0, 0), MatrixFreeCheckStatus::ok);
     EXPECT_EQ(check_coloring_output_bounds(4, 4, 5), MatrixFreeCheckStatus::ok);
@@ -231,6 +239,7 @@ TEST(MatrixFreeChecksTest, ColoringBoundsAndScratchOverflow) {
 }
 
 TEST(MatrixFreeChecksTest, IncidenceAndIndexBounds) {
+    KEISAN_CONTRACT("matrix_free.checks");
     constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
     std::size_t inc = 0;
     EXPECT_EQ(compute_cell_incidence_checked(10, 8, inc), MatrixFreeCheckStatus::ok);
@@ -261,6 +270,7 @@ TEST(MatrixFreeChecksTest, IncidenceAndIndexBounds) {
 }
 
 TEST(MatrixFreeChecksTest, LoopScratchOverflowAndCapacity) {
+    KEISAN_CONTRACT("matrix_free.checks");
     constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
     std::size_t elems = 0;
     EXPECT_EQ(compute_loop_scratch_elems_checked(2, 8, 4, 3, elems), MatrixFreeCheckStatus::ok);
@@ -281,6 +291,7 @@ TEST(MatrixFreeChecksTest, LoopScratchOverflowAndCapacity) {
 }
 
 TEST(MatrixFreeChecksTest, CentrosymmetrySymmetricAndSkewModes) {
+    KEISAN_CONTRACT("matrix_free.checks");
     // 3x3 symmetric centrosymmetric mass/interp matrix: D[i,j] == D[2-i, 2-j]
     const std::array<double, 9> sym3{
         1.0, 2.0, 3.0,

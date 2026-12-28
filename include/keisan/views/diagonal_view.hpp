@@ -336,7 +336,12 @@ namespace keisan {
 
         // SIMD fast-path kernel for disjoint contiguous same-type diagonal matvec.
         template<typename T>
-        KEISAN_HOST_DEVICE_INLINE void diagonal_matvec_simd_noalias_kernel(
+#if defined(__GNUC__) && !defined(__clang__) && !defined(__SYCL_DEVICE_ONLY__)
+        // Keep out-of-line on GCC so std::simd store paths are not cloned into small
+        // fixed-size std::array callers under -O3 -Werror=array-bounds.
+        KEISAN_NOINLINE
+#endif
+        KEISAN_HOST_DEVICE inline void diagonal_matvec_simd_noalias_kernel(
             const T* KEISAN_RESTRICT d,
             const T* KEISAN_RESTRICT x,
             T* KEISAN_RESTRICT y,
