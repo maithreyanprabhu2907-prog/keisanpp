@@ -58,8 +58,10 @@ Thumbs.db
 # Generated benchmark output
 benchmark_results.md
 benchmarks/results/
-benchmark-report.html
-simd-math-benchmark.html
+*.html
+
+# Local research notes
+docs/research/
 
 # Python bytecode
 __pycache__/
