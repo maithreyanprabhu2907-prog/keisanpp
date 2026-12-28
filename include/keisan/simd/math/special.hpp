@@ -329,6 +329,48 @@ struct SpecialConstants<double> {
         0x1.822745baf5877p-40,
     };
 
+    // Exact df Taylor terms for (sin(pi * r) / r - pi) / r^2 on r in [0, 0.5]:
+    // (-1)^(k+1) * pi^(2k+3) / (2k+3)! for k = 0..15 (full 106-bit accuracy in DoubleFloat<double>).
+    static constexpr double sinpi_t_hi[16] = {
+        -0x1.4abbce625be53p+2, 0x1.466bc6775aae2p+1,
+        -0x1.32d2cce62bd86p-1, 0x1.50783487ee782p-4,
+        -0x1.e3074fde8871fp-8, 0x1.e8f434d018d63p-12,
+        -0x1.6fadb9f155744p-16, 0x1.aaec32af93359p-21,
+        -0x1.8a404211f9547p-26, 0x1.2877020d52cf0p-31,
+        -0x1.7215f879e1ac9p-37, 0x1.859c594ba4573p-43,
+        -0x1.5e91aac4928dbp-49, 0x1.10b5242e256ccp-55,
+        -0x1.7271f9271ad31p-62, 0x1.bb2b5ea2cae7fp-69,
+    };
+    static constexpr double sinpi_t_lo[16] = {
+        0x1.05511c68476a8p-52, -0x1.6dc0cbddb0fc3p-54,
+        0x1.066847a026e69p-55, -0x1.1be14e6e8854ap-58,
+        -0x1.88ef203b0a336p-62, 0x1.94682b2571263p-67,
+        0x1.bab97c50b4cd0p-70, 0x1.4fe55050e576ap-76,
+        -0x1.6d424c0620248p-84, -0x1.c9db31d99b9a3p-85,
+        0x1.a2cc59fc2e3e8p-91, 0x1.46446588874ecp-98,
+        0x1.36e8311afce96p-103, -0x1.163d6ee411febp-112,
+        -0x1.548bf9784d77bp-119, 0x1.d9c3a11fbc5ecp-123,
+    };
+
+    // Exact df Bernoulli Stirling coefficients B_{2m} / (2m * (2m-1)) for m = 1..12
+    // (reaches < 2^-106 for w >= 32, eliminating double lgamma reflection cancellation).
+    static constexpr double stirling_b_hi[12] = {
+        0x1.5555555555555p-4, -0x1.6c16c16c16c17p-9,
+        0x1.a01a01a01a01ap-11, -0x1.3813813813814p-11,
+        0x1.b951e2b18ff23p-11, -0x1.f6ab0d9993c7dp-10,
+        0x1.a41a41a41a41ap-8, -0x1.e4286cb0f5398p-6,
+        0x1.6fe96381e0680p-3, -0x1.6476701181f3ap+0,
+        0x1.ace44322ce006p+3, -0x1.39b2525cccc1bp+7,
+    };
+    static constexpr double stirling_b_lo[12] = {
+        0x1.5555555555555p-58, 0x1.f49f49f49f49fp-64,
+        0x1.a01a01a01a01ap-71, 0x1.fb1fb1fb1fb20p-65,
+        0x1.5c3a9ce01b952p-65, 0x1.f82553c999b0ep-64,
+        0x1.0690690690690p-62, 0x1.1efcdab896745p-61,
+        -0x1.79e2405a71f88p-61, 0x1.24246319da678p-56,
+        -0x1.62c2b1bbcdd32p-51, 0x1.52604768a30fcp-47,
+    };
+
     // (sin(pi * r) / r - pi) / r^2 on t = r^2 in [0, 0.25], deg=8
     // 512-bit MPFR Remez: abs_exact=1.532e-20, abs_rounded=2.267e-16
     static constexpr double sinpi_q[9] = {
@@ -675,8 +717,11 @@ template<typename T>
             q_df = df_add(df_mul(q_df, t_df), ci);
         }
     } else {
-        q_df = df_horner(t_df, C::sinpi_q);
-        q_df = df_add(q_df, V(C::sinpi_q0_lo));
+        q_df = DoubleFloat<double>{V(C::sinpi_t_hi[15]), V(C::sinpi_t_lo[15])};
+        for (std::size_t i = 15; i > 0; --i) {
+            const DoubleFloat<double> ci{V(C::sinpi_t_hi[i - 1]), V(C::sinpi_t_lo[i - 1])};
+            q_df = df_add(df_mul(q_df, t_df), ci);
+        }
     }
     return df_mul(df_add(pi_df, df_mul(t_df, q_df)), r_df);
 }
@@ -935,6 +980,20 @@ template<typename T>
 }
 #endif
 
+// Compensated bottom-1 Horner evaluation of lgamma(1 + t) / t using (neg_euler_hi, neg_euler_lo).
+template<typename T>
+[[nodiscard]] KEISAN_FORCE_INLINE DoubleFloat<T> lgamma1_eval_df(const SimdVec<T>& t) noexcept {
+    using V = SimdVec<T>;
+    using C = SpecialConstants<T>;
+    constexpr std::size_t N = sizeof(C::lgamma1_p) / sizeof(C::lgamma1_p[0]);
+    V acc(C::lgamma1_p[N - 1]);
+    for (std::size_t i = N - 1; i > 1; --i) {
+        acc = fma_op(acc, t, V(C::lgamma1_p[i - 1]));
+    }
+    const DoubleFloat<T> c0{V(C::neg_euler_hi), V(C::neg_euler_lo)};
+    return df_add(c0, df_mul(DoubleFloat<T>{acc, V(T{0})}, t));
+}
+
 // Fast normal-range exp(-z_hi - z_lo) * (g_hi + g_lo) sharing precomputed z = two_sqr(ax).
 template<typename T>
 [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> exp_neg_z_mul_normal(
@@ -1045,12 +1104,12 @@ template<typename T>
     const __m512d lo512 = _mm512_castps_pd(_mm512_castps256_ps512(r_lo));
     SimdVec<float> res(_mm512_castpd_ps(_mm512_insertf64x4(lo512, _mm256_castps_pd(r_hi), 1)));
 
-    const auto near1 = (x >= SimdVec<float>(0.99f)) && (x <= SimdVec<float>(1.01f));
-    const auto near2 = (x >= SimdVec<float>(1.99f)) && (x <= SimdVec<float>(2.01f));
+    const auto near1 = (x >= SimdVec<float>(0.90f)) && (x <= SimdVec<float>(1.10f));
+    const auto near2 = (x >= SimdVec<float>(1.90f)) && (x <= SimdVec<float>(2.10f));
     if (any_of(near1 || near2)) {
         const SimdVec<float> zero(0.0f);
         const SimdVec<float> t1 = select(near1, x - SimdVec<float>(1.0f), zero);
-        const SimdVec<float> r1 = estrin(t1, C32::lgamma1_p) * t1;
+        const SimdVec<float> r1 = df_to_vec(df_mul(lgamma1_eval_df(t1), t1));
         const SimdVec<float> t2 = select(near2, x - SimdVec<float>(2.0f), zero);
         const SimdVec<float> q2 = estrin(t2, C32::lgamma2_q);
         const DoubleFloat<float> c0{SimdVec<float>(C32::one_minus_euler_hi), SimdVec<float>(C32::one_minus_euler_lo)};
@@ -1134,13 +1193,13 @@ template<typename T>
     const __m128 r_hi = _mm256_cvtpd_ps(eval_half(x_hi));
     SimdVec<float> res(_mm256_insertf128_ps(_mm256_castps128_ps256(r_lo), r_hi, 1));
 
-    // Tiny root guard only within +-0.01 of 1 and 2 (~0.6% of benchmark vectors).
-    const auto near1 = (x >= SimdVec<float>(0.99f)) && (x <= SimdVec<float>(1.01f));
-    const auto near2 = (x >= SimdVec<float>(1.99f)) && (x <= SimdVec<float>(2.01f));
+    // Unified root guard [0.90, 1.10] u [1.90, 2.10], matching portable lgamma<T>.
+    const auto near1 = (x >= SimdVec<float>(0.90f)) && (x <= SimdVec<float>(1.10f));
+    const auto near2 = (x >= SimdVec<float>(1.90f)) && (x <= SimdVec<float>(2.10f));
     if (any_of(near1 || near2)) {
         const SimdVec<float> zero(0.0f);
         const SimdVec<float> t1 = select(near1, x - SimdVec<float>(1.0f), zero);
-        const SimdVec<float> r1 = estrin(t1, C32::lgamma1_p) * t1;
+        const SimdVec<float> r1 = df_to_vec(df_mul(lgamma1_eval_df(t1), t1));
         const SimdVec<float> t2 = select(near2, x - SimdVec<float>(2.0f), zero);
         const SimdVec<float> q2 = estrin(t2, C32::lgamma2_q);
         const DoubleFloat<float> c0{SimdVec<float>(C32::one_minus_euler_hi), SimdVec<float>(C32::one_minus_euler_lo)};
@@ -1214,12 +1273,12 @@ template<typename T>
     const float64x2_t x_hi = vcvt_high_f64_f32(x.v_);
     SimdVec<float> res(vcombine_f32(vcvt_f32_f64(eval_half(x_lo)), vcvt_f32_f64(eval_half(x_hi))));
 
-    const auto near1 = (x >= SimdVec<float>(0.99f)) && (x <= SimdVec<float>(1.01f));
-    const auto near2 = (x >= SimdVec<float>(1.99f)) && (x <= SimdVec<float>(2.01f));
+    const auto near1 = (x >= SimdVec<float>(0.90f)) && (x <= SimdVec<float>(1.10f));
+    const auto near2 = (x >= SimdVec<float>(1.90f)) && (x <= SimdVec<float>(2.10f));
     if (any_of(near1 || near2)) {
         const SimdVec<float> zero(0.0f);
         const SimdVec<float> t1 = select(near1, x - SimdVec<float>(1.0f), zero);
-        const SimdVec<float> r1 = estrin(t1, C32::lgamma1_p) * t1;
+        const SimdVec<float> r1 = df_to_vec(df_mul(lgamma1_eval_df(t1), t1));
         const SimdVec<float> t2 = select(near2, x - SimdVec<float>(2.0f), zero);
         const SimdVec<float> q2 = estrin(t2, C32::lgamma2_q);
         const DoubleFloat<float> c0{SimdVec<float>(C32::one_minus_euler_hi), SimdVec<float>(C32::one_minus_euler_lo)};
@@ -1368,6 +1427,103 @@ template<typename T>
     return mp.hi + (mp.lo + fma_op(e_hi, fma_op(inv_p, st.lo, inv_p_lo), V(T{0})));
 }
 
+// High-precision positive lgamma(x) in full ~104-bit DoubleFloat<double> using exact Bernoulli
+// Stirling series after shifting w = x + K >= 32 (eliminates reflection cancellation at irrational roots).
+// Accepts DoubleFloat<double> so axn + 1 never drops low bits of axn during the shift loop.
+[[nodiscard]] KEISAN_FORCE_INLINE DoubleFloat<double> lgamma_pos_high_df(const DoubleFloat<double>& x) noexcept {
+    using V = SimdVec<double>;
+    using C = SpecialConstants<double>;
+    const V zero(0.0);
+    const V one(1.0);
+    const V half(0.5);
+
+    DoubleFloat<double> w = x;
+    DoubleFloat<double> prod{one, zero};
+    for (int step = 0; step < 32; ++step) {
+        const auto need = w.hi < V(32.0);
+        if (none_of(need)) break;
+        prod = df_select(need, df_mul(prod, w), prod);
+        w = df_select(need, df_add(w, one), w);
+    }
+    const DoubleFloat<double> inv_w = df_recip(w);
+    const DoubleFloat<double> inv_w2 = df_sqr(inv_w);
+    DoubleFloat<double> corr{V(C::stirling_b_hi[11]), V(C::stirling_b_lo[11])};
+    for (std::size_t i = 11; i > 0; --i) {
+        const DoubleFloat<double> ci{V(C::stirling_b_hi[i - 1]), V(C::stirling_b_lo[i - 1])};
+        corr = df_add(df_mul(corr, inv_w2), ci);
+    }
+    corr = df_mul(corr, inv_w);
+    const DoubleFloat<double> lw = df_add(log_df(w.hi), df_div(DoubleFloat<double>{w.lo, zero}, w));
+    const DoubleFloat<double> wm = df_add(w, -half);
+    const DoubleFloat<double> t1 = df_mul(lw, wm);
+    const DoubleFloat<double> t2 = df_sub(t1, w);
+    const DoubleFloat<double> t3 = df_add(t2, DoubleFloat<double>{V(C::half_ln2pi_hi), V(C::half_ln2pi_lo)});
+    const DoubleFloat<double> st = df_add(t3, corr);
+    const DoubleFloat<double> ln_prod = df_add(log_df(prod.hi), df_div(DoubleFloat<double>{prod.lo, zero}, prod));
+    return df_sub(st, ln_prod);
+}
+
+// Pure-scalar IEEE double reflection kernel for lgamma_cold<float> (self-contained, zero libm calls).
+// Provides ~52 bits of precision, crushing float negative irrational-root cancellation (<= 24 bits) to 0-1 ULP.
+[[nodiscard]] KEISAN_NOINLINE inline float lgamma_neg_refl_f32_scalar(float xn) noexcept {
+    using C64 = SpecialConstants<double>;
+    const double axn = -static_cast<double>(xn);
+    auto log_f64 = [](double v) noexcept -> double {
+        const std::uint64_t b = std::bit_cast<std::uint64_t>(v);
+        const int exp_field = static_cast<int>((b >> 52) & 0x7FFULL);
+        int k_int = 0;
+        double m = 0.0;
+        if (exp_field == 0) {
+            const std::uint64_t scaled_b = std::bit_cast<std::uint64_t>(v * 0x1p+64);
+            k_int = static_cast<int>((scaled_b >> 52) & 0x7FFULL) - 1023 - 64;
+            m = std::bit_cast<double>((scaled_b & 0x000FFFFFFFFFFFFFULL) | 0x3FF0000000000000ULL);
+        } else {
+            k_int = exp_field - 1023;
+            m = std::bit_cast<double>((b & 0x000FFFFFFFFFFFFFULL) | 0x3FF0000000000000ULL);
+        }
+        if (m > math_detail::kSqrt2F64) {
+            m *= 0.5;
+            k_int += 1;
+        }
+        const double u = (m - 1.0) / (m + 1.0);
+        const double s = u * u;
+        double p = math_detail::kLogPolyF64[8];
+        for (int i = 7; i >= 0; --i) {
+            p = p * s + math_detail::kLogPolyF64[i];
+        }
+        const double two_u = u + u;
+        const double lnm = two_u + (two_u * s) * p;
+        const double k = static_cast<double>(k_int);
+        return (k * math_detail::kLn2DfF64Hi) + (lnm + k * math_detail::kLn2DfF64Lo);
+    };
+    const double f = axn - std::trunc(axn);
+    const double r = f < (1.0 - f) ? f : (1.0 - f);
+    const double t = r * r;
+    double q = C64::sinpi_t_hi[7];
+    for (int i = 6; i >= 0; --i) {
+        q = q * t + C64::sinpi_t_hi[i];
+    }
+    const double s_val = r * (C64::pi_hi + t * q);
+    const double ln_s = log_f64(s_val);
+    // Compute lgamma(axn + 1) directly via Stirling shift to >= 12.0 (avoids ln(axn) cancellation for tiny axn).
+    double w = axn + 1.0;
+    double prod = 1.0;
+    while (w < 12.0) {
+        prod *= w;
+        w += 1.0;
+    }
+    const double inv_w = 1.0 / w;
+    const double inv_w2 = inv_w * inv_w;
+    double corr = C64::stirling_b_hi[5];
+    for (int i = 4; i >= 0; --i) {
+        corr = corr * inv_w2 + C64::stirling_b_hi[i];
+    }
+    corr *= inv_w;
+    const double lg_w = (w - 0.5) * log_f64(w) - w + C64::half_ln2pi_hi + corr;
+    const double lg_axn1 = lg_w - log_f64(prod);
+    return static_cast<float>((C64::ln_pi_hi - ln_s) - lg_axn1);
+}
+
 // Accurate erf(ax) for ax in [0, 0.75) without full DoubleFloat overhead.
 template<typename T>
 [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> erf_small_eval(const SimdVec<T>& ax) noexcept {
@@ -1485,10 +1641,9 @@ template<typename T>
     const V x_st = select(is_stirling, x, V(C::stirling_cutoff));
     const DoubleFloat<T> st_res = lgamma_stirling_df(x_st);
 
-    // Near 1: x in [0.75, 1.25] -> t = x - 1 (exact), zero-preserving poly.
+    // Near 1: x in [0.75, 1.25] -> t = x - 1 (exact), zero-preserving compensated poly.
     const V t1 = select(is_near1, x - one, zero);
-    const V p1 = estrin(t1, C::lgamma1_p);
-    const DoubleFloat<T> near1_res = df_mul(DoubleFloat<T>{p1, zero}, t1);
+    const DoubleFloat<T> near1_res = df_mul(lgamma1_eval_df(t1), t1);
 
     // Tiny: x in (0, 0.75) -> lgamma(1 + x) - ln(x).
     // For x in (0, 0.25]: lgamma1(x) - log(x).
@@ -1617,19 +1772,41 @@ KEISAN_NOINLINE inline SimdVec<T> lgamma_cold(const SimdVec<T>& x) noexcept {
 
     const auto neg_mask = x_neg && !special;
     if (any_of(neg_mask)) {
-        const V xn = select(neg_mask, x, V(T{-0.5}));
-        const V axn = -xn;
-        const auto sub_neg = axn < V(std::numeric_limits<T>::min());
-        const V axn_safe = select(sub_neg, V(T{0.5}), axn);
-        const DoubleFloat<T> s_df = detail::sinpi_abs_df(axn_safe);
-        const DoubleFloat<T> ln_s = log_df(s_df.hi);
-        const DoubleFloat<T> ln_s_corr = df_add(ln_s, df_div(DoubleFloat<T>{s_df.lo, zero}, s_df));
-        const DoubleFloat<T> ln_axn = log_df(axn);
-        const DoubleFloat<T> ln_pi{V(C::ln_pi_hi), V(C::ln_pi_lo)};
-        const DoubleFloat<T> lg_axn = detail::lgamma_pos_df(axn_safe);
-        const DoubleFloat<T> refl = df_sub(df_sub(df_sub(ln_pi, ln_s_corr), ln_axn), lg_axn);
-        const V refl_res = select(sub_neg, -df_to_vec(ln_axn), df_to_vec(refl));
-        res = select(neg_mask, refl_res, res);
+        if constexpr (std::is_same_v<T, float>) {
+            const V axn_all = select(neg_mask, -x, V(0.5f));
+            const auto sub_neg = axn_all < V(std::numeric_limits<float>::min());
+            const V ln_axn_sub = -df_to_vec(log_df(axn_all));
+            constexpr std::size_t W = SimdVec<float>::width;
+            alignas(64) float x_arr[W], r_arr[W], sub_arr[W];
+            x.storeu(x_arr);
+            res.storeu(r_arr);
+            ln_axn_sub.storeu(sub_arr);
+            for (std::size_t i = 0; i < W; ++i) {
+                const float xi = x_arr[i];
+                if (std::isfinite(xi) && xi < 0.0f && xi >= -C::lgamma_max_x && std::trunc(xi) != xi) {
+                    const float axn = -xi;
+                    r_arr[i] = (axn < std::numeric_limits<float>::min())
+                        ? sub_arr[i]
+                        : detail::lgamma_neg_refl_f32_scalar(xi);
+                }
+            }
+            res = SimdVec<float>::loadu(r_arr);
+            (void)sub_neg;
+        } else {
+            const V xn = select(neg_mask, x, V(-0.5));
+            const V axn = -xn;
+            const auto sub_neg = axn < V(std::numeric_limits<double>::min());
+            const V axn_safe = select(sub_neg, V(0.5), axn);
+            const DoubleFloat<double> s_df = detail::sinpi_abs_df(axn_safe);
+            const DoubleFloat<double> ln_s = log_df(s_df.hi);
+            const DoubleFloat<double> ln_s_corr = df_add(ln_s, df_div(DoubleFloat<double>{s_df.lo, zero}, s_df));
+            const DoubleFloat<double> ln_pi{V(C::ln_pi_hi), V(C::ln_pi_lo)};
+            // Use identity ln(axn) + lgamma(axn) = lgamma(axn + 1) in full ~104-bit precision.
+            const DoubleFloat<double> lg_axn1 = detail::lgamma_pos_high_df(two_sum(axn_safe, one));
+            const DoubleFloat<double> refl = df_sub(df_sub(ln_pi, ln_s_corr), lg_axn1);
+            const V refl_res = select(sub_neg, -df_to_vec(log_df(axn)), df_to_vec(refl));
+            res = select(neg_mask, refl_res, res);
+        }
     }
 
     res = select(x_is_root, zero, res);
@@ -1730,7 +1907,9 @@ template<typename T>
     // Tail region [0.75, erf_sat):
     //   float:  division-free erfcx(ax) deg 12 + exp_fast_normal(-ax^2)
     //   double: plain (ax+3)*erfcx(ax) deg 18 + exp_fast_normal(-z.hi) with z.lo compensation
-    const V ax_tail = select(is_small || is_sat, one, ax);
+    // Guard ax_tail against NaN (both is_small and is_sat are false for NaN) to avoid UB in portable pow2i.
+    const auto in_tail = (ax >= V(T{0.75})) && (ax < V(C::erf_sat));
+    const V ax_tail = select(in_tail, ax, one);
     V e_tail, g_tail;
     if constexpr (std::is_same_v<T, float>) {
         e_tail = math_detail::exp_fast_normal(-(ax_tail * ax_tail));
@@ -1855,15 +2034,14 @@ template<typename T>
         res = df_to_vec(detail::lgamma_stirling_fast_df(w));
     }
 
-    // Tight root guard [0.90, 1.10] u [1.90, 2.10] (cancellation <= 7 bits, well inside 67-bit df!).
+    // Unified root guard [0.90, 1.10] u [1.90, 2.10], matching native lgamma_f32_* paths.
     const auto near1 = (x >= V(T{0.90})) && (x <= V(T{1.10}));
     const auto near2 = (x >= V(T{1.90})) && (x <= V(T{2.10}));
     if (any_of(near1 || near2)) {
         const V one(T{1});
         const V two(T{2});
         const V t1 = select(near1, x - one, zero);
-        const V p1 = estrin(t1, C::lgamma1_p);
-        const V r1 = df_to_vec(df_mul(DoubleFloat<T>{p1, zero}, t1));
+        const V r1 = df_to_vec(df_mul(detail::lgamma1_eval_df(t1), t1));
         const V t2 = select(near2, x - two, zero);
         const V q2 = estrin(t2, C::lgamma2_q);
         const DoubleFloat<T> c0{V(C::one_minus_euler_hi), V(C::one_minus_euler_lo)};

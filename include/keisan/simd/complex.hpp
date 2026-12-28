@@ -3,10 +3,152 @@
 // keisan/simd/complex.hpp - SimdVec<std::complex<T>> specialization
 
 #include "ops.hpp"
+#include "math/trig.hpp"
+#include <algorithm>
+#include <cmath>
 #include <complex>
 #include <limits>
 
 namespace keisan::simd {
+
+    namespace detail {
+
+        template<typename T>
+        KEISAN_NOINLINE SimdVec<std::complex<T>> complex_mul_cold(
+            const SimdVec<std::complex<T>>& lhs,
+            const SimdVec<std::complex<T>>& rhs,
+            const SimdVec<T>& ac, const SimdVec<T>& bd,
+            const SimdVec<T>& ad, const SimdVec<T>& bc,
+            const SimdVec<T>& x_in, const SimdVec<T>& y_in) noexcept {
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) T av[W], bv[W], cv[W], dv[W];
+            alignas(64) T acv[W], bdv[W], adv[W], bcv[W];
+            alignas(64) T xv[W], yv[W];
+            lhs.re_.storeu(av);
+            lhs.im_.storeu(bv);
+            rhs.re_.storeu(cv);
+            rhs.im_.storeu(dv);
+            ac.storeu(acv);
+            bd.storeu(bdv);
+            ad.storeu(adv);
+            bc.storeu(bcv);
+            x_in.storeu(xv);
+            y_in.storeu(yv);
+
+            constexpr T inf = std::numeric_limits<T>::infinity();
+            for (std::size_t i = 0; i < W; ++i) {
+                if (std::isnan(xv[i]) && std::isnan(yv[i])) {
+                    T a = av[i];
+                    T b = bv[i];
+                    T c = cv[i];
+                    T d = dv[i];
+                    bool recalc = false;
+                    if (std::isinf(a) || std::isinf(b)) {
+                        a = std::copysign(std::isinf(a) ? T{1} : T{0}, a);
+                        b = std::copysign(std::isinf(b) ? T{1} : T{0}, b);
+                        if (std::isnan(c)) c = std::copysign(T{0}, c);
+                        if (std::isnan(d)) d = std::copysign(T{0}, d);
+                        recalc = true;
+                    }
+                    if (std::isinf(c) || std::isinf(d)) {
+                        c = std::copysign(std::isinf(c) ? T{1} : T{0}, c);
+                        d = std::copysign(std::isinf(d) ? T{1} : T{0}, d);
+                        if (std::isnan(a)) a = std::copysign(T{0}, a);
+                        if (std::isnan(b)) b = std::copysign(T{0}, b);
+                        recalc = true;
+                    }
+                    if (!recalc && (std::isinf(acv[i]) || std::isinf(bdv[i]) ||
+                                    std::isinf(adv[i]) || std::isinf(bcv[i]))) {
+                        if (std::isnan(a)) a = std::copysign(T{0}, a);
+                        if (std::isnan(b)) b = std::copysign(T{0}, b);
+                        if (std::isnan(c)) c = std::copysign(T{0}, c);
+                        if (std::isnan(d)) d = std::copysign(T{0}, d);
+                        recalc = true;
+                    }
+                    if (recalc) {
+                        xv[i] = inf * (a * c - b * d);
+                        yv[i] = inf * (a * d + b * c);
+                    }
+                }
+            }
+            return SimdVec<std::complex<T>>(SimdVec<T>::loadu(xv), SimdVec<T>::loadu(yv));
+        }
+
+        template<typename T>
+        KEISAN_NOINLINE SimdVec<std::complex<T>> complex_div_cold(
+            const SimdVec<std::complex<T>>& lhs,
+            const SimdVec<std::complex<T>>& rhs) noexcept {
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) T av[W], bv[W], cv[W], dv[W];
+            alignas(64) T xv[W], yv[W];
+            lhs.re_.storeu(av);
+            lhs.im_.storeu(bv);
+            rhs.re_.storeu(cv);
+            rhs.im_.storeu(dv);
+
+            constexpr T inf = std::numeric_limits<T>::infinity();
+            for (std::size_t i = 0; i < W; ++i) {
+                const T a = av[i];
+                const T b = bv[i];
+                const T c = cv[i];
+                const T d = dv[i];
+
+                // Scale finite nonzero operands via ilogb/scalbn to prevent overflow/underflow
+                // in numerator, denominator, and intermediate products.
+                int ilogba = 0;
+                T as = a;
+                T bs = b;
+                if (std::isfinite(a) && std::isfinite(b)) {
+                    const T ma = std::max(std::fabs(a), std::fabs(b));
+                    if (ma != T{0}) {
+                        ilogba = std::ilogb(ma);
+                        as = std::scalbn(a, -ilogba);
+                        bs = std::scalbn(b, -ilogba);
+                    }
+                }
+                int ilogbw = 0;
+                T cs = c;
+                T ds = d;
+                if (std::isfinite(c) && std::isfinite(d)) {
+                    const T mw = std::max(std::fabs(c), std::fabs(d));
+                    if (mw != T{0}) {
+                        ilogbw = std::ilogb(mw);
+                        cs = std::scalbn(c, -ilogbw);
+                        ds = std::scalbn(d, -ilogbw);
+                    }
+                }
+
+                const T denom = cs * cs + ds * ds;
+                const int exp_diff = ilogba - ilogbw;
+                T x = std::scalbn((as * cs + bs * ds) / denom, exp_diff);
+                T y = std::scalbn((bs * cs - as * ds) / denom, exp_diff);
+
+                // C99 Annex G.5.1 zero/infinity recovery
+                if (std::isnan(x) && std::isnan(y)) {
+                    if (denom == T{0} && (!std::isnan(a) || !std::isnan(b))) {
+                        x = std::copysign(inf, c) * a;
+                        y = std::copysign(inf, c) * b;
+                    } else if ((std::isinf(a) || std::isinf(b)) &&
+                               std::isfinite(c) && std::isfinite(d)) {
+                        const T asgn = std::copysign(std::isinf(a) ? T{1} : T{0}, a);
+                        const T bsgn = std::copysign(std::isinf(b) ? T{1} : T{0}, b);
+                        x = inf * (asgn * cs + bsgn * ds);
+                        y = inf * (bsgn * cs - asgn * ds);
+                    } else if ((std::isinf(c) || std::isinf(d)) &&
+                               std::isfinite(a) && std::isfinite(b)) {
+                        const T csgn = std::copysign(std::isinf(c) ? T{1} : T{0}, c);
+                        const T dsgn = std::copysign(std::isinf(d) ? T{1} : T{0}, d);
+                        x = T{0} * (a * csgn + b * dsgn);
+                        y = T{0} * (b * csgn - a * dsgn);
+                    }
+                }
+                xv[i] = x;
+                yv[i] = y;
+            }
+            return SimdVec<std::complex<T>>(SimdVec<T>::loadu(xv), SimdVec<T>::loadu(yv));
+        }
+
+    } // namespace detail
 
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
@@ -199,19 +341,38 @@ namespace keisan::simd {
             return SimdVec(re_ - o.re_, im_ - o.im_);
         }
         [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator*(const SimdVec& o) const noexcept {
-            return SimdVec(
-                re_ * o.re_ - im_ * o.im_,
-                re_ * o.im_ + im_ * o.re_
-            );
+            const real_vec ac = re_ * o.re_;
+            const real_vec bd = im_ * o.im_;
+            const real_vec ad = re_ * o.im_;
+            const real_vec bc = im_ * o.re_;
+            const real_vec x = ac - bd;
+            const real_vec y = ad + bc;
+            if (all_of(!is_nan(x) || !is_nan(y))) [[likely]] {
+                return SimdVec(x, y);
+            }
+            return detail::complex_mul_cold(*this, o, ac, bd, ad, bc, x, y);
         }
         [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator/(const SimdVec& o) const noexcept {
-            // Smith's scaled complex division to prevent denominator overflow/underflow
-            const auto c_ge_d = abs(o.re_) >= abs(o.im_);
-            const real_vec r = select(c_ge_d, o.im_ / o.re_, o.re_ / o.im_);
-            const real_vec denom = select(c_ge_d, o.re_ + o.im_ * r, o.im_ + o.re_ * r);
-            const real_vec num_re = select(c_ge_d, re_ + im_ * r, re_ * r + im_);
-            const real_vec num_im = select(c_ge_d, im_ - re_ * r, im_ * r - re_);
-            return SimdVec(num_re / denom, num_im / denom);
+            // Fast Smith's scaled division for normal finite ranges; cold path handles
+            // extreme magnitudes, subnormal/zero divisors, and C99 Annex G Inf/NaN recovery.
+            const real_vec safe_hi(T{0.25} * std::numeric_limits<T>::max());
+            const real_vec safe_lo(T{4} * std::numeric_limits<T>::min());
+            const real_vec ar = abs(re_);
+            const real_vec ai = abs(im_);
+            const real_vec cr = abs(o.re_);
+            const real_vec ci = abs(o.im_);
+            const auto ok = (ar <= safe_hi) && (ai <= safe_hi) &&
+                            (cr <= safe_hi) && (ci <= safe_hi) &&
+                            (max(cr, ci) >= safe_lo);
+            if (all_of(ok)) [[likely]] {
+                const auto c_ge_d = cr >= ci;
+                const real_vec r = select(c_ge_d, o.im_ / o.re_, o.re_ / o.im_);
+                const real_vec denom = select(c_ge_d, o.re_ + o.im_ * r, o.im_ + o.re_ * r);
+                const real_vec num_re = select(c_ge_d, re_ + im_ * r, re_ * r + im_);
+                const real_vec num_im = select(c_ge_d, im_ - re_ * r, im_ * r - re_);
+                return SimdVec(num_re / denom, num_im / denom);
+            }
+            return detail::complex_div_cold(*this, o);
         }
 
         KEISAN_FORCE_INLINE SimdVec& operator+=(const SimdVec& o) noexcept {
@@ -311,19 +472,7 @@ namespace keisan::simd {
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> arg(const SimdVec<std::complex<T>>& a) noexcept {
-        if constexpr (requires(const SimdVec<T>& y, const SimdVec<T>& x) { atan2(y, x); }) {
-            return atan2(a.im_, a.re_);
-        } else {
-            alignas(64) T re_buf[SimdVec<T>::width];
-            alignas(64) T im_buf[SimdVec<T>::width];
-            alignas(64) T out_buf[SimdVec<T>::width];
-            a.re_.storeu(re_buf);
-            a.im_.storeu(im_buf);
-            for (std::size_t k = 0; k < SimdVec<T>::width; ++k) {
-                out_buf[k] = std::atan2(im_buf[k], re_buf[k]);
-            }
-            return SimdVec<T>::loadu(out_buf);
-        }
+        return atan2(a.im_, a.re_);
     }
 
     template<typename T>

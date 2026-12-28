@@ -292,7 +292,9 @@ namespace keisan::simd {
         [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> atan_pos_fast(const SimdVec<T>& ax) noexcept {
             const SimdVec<T> one(T{1});
             const SimdMask<T> hi = ax > one;
-            const SimdVec<T> t = select(hi, one / ax, ax);
+            // Guard divisor against 0 (e.g. atan_cold masks NaN/Inf to 0) to avoid spurious FE_DIVBYZERO.
+            const SimdVec<T> ax_div = select(hi, ax, one);
+            const SimdVec<T> t = select(hi, one / ax_div, ax);
             const SimdVec<T> s = t * t;
             SimdVec<T> p;
             if constexpr (std::is_same_v<T, float>) {
@@ -300,10 +302,21 @@ namespace keisan::simd {
             } else {
                 p = estrin(s, kAtan01PolyF64);
             }
-            const SimdVec<T> at = fma_op(t * s, p, t);
             constexpr T kPi2Hi = std::is_same_v<T, float> ? kPi2DfF32Hi : kPi2DfF64Hi;
             constexpr T kPi2Lo = std::is_same_v<T, float> ? kPi2DfF32Lo : kPi2DfF64Lo;
-            return select(hi, (SimdVec<T>(kPi2Hi) - at) + SimdVec<T>(kPi2Lo), at);
+            if constexpr (std::is_same_v<T, float>) {
+                if (any_of(hi)) {
+                    const SimdVec<float> t_lo = select(hi, fnma_op(t, ax_div, one) / ax_div, SimdVec<float>(0.0f));
+                    const SimdVec<float> corr = fma_op(t * s, p, t_lo / (one + s));
+                    const DoubleFloat<float> at = quick_two_sum(t, corr);
+                    const SimdVec<float> hi_res = (SimdVec<float>(kPi2Hi) - at.hi) + (SimdVec<float>(kPi2Lo) - at.lo);
+                    return select(hi, hi_res, fma_op(t * s, p, t));
+                }
+                return fma_op(t * s, p, t);
+            } else {
+                const SimdVec<T> at = fma_op(t * s, p, t);
+                return select(hi, (SimdVec<T>(kPi2Hi) - at) + SimdVec<T>(kPi2Lo), at);
+            }
         }
 
         // Exact DoubleFloat atan(|x|) used by atan2 (single division + residual!).
@@ -402,7 +415,7 @@ namespace keisan::simd {
             const SimdMask<T> bad = is_nan(x);
             const SimdVec<T> ax = abs(x);
             const SimdMask<T> huge = is_inf(x) || (!bad && (ax > SimdVec<T>(kHuge)));
-            const SimdVec<T> ax_safe = select(bad || huge, SimdVec<T>(T{0}), ax);
+            const SimdVec<T> ax_safe = select(bad || huge, SimdVec<T>(T{1}), ax);
             SimdVec<T> mag = atan_pos_fast(ax_safe);
             mag = select(huge, pi2_df<T>().hi, mag);
             SimdVec<T> res = copysign(mag, x);
@@ -427,7 +440,9 @@ namespace keisan::simd {
             const SimdMask<T> odd_q = (red.q == SimdVec<T>(T{1})) || (red.q == SimdVec<T>(T{3}));
             if (any_of(odd_q)) {
                 const SimdVec<T> inv = SimdVec<T>(T{-1}) / t.hi;
-                const SimdVec<T> t_neg = fma_op(inv * inv, t.lo, inv);
+                // 1 Newton residual refinement avoids 0.5-ULP rounding loss of inv and inv*inv overflow.
+                const SimdVec<T> err = fma_op(inv, t.lo, fma_op(inv, t.hi, SimdVec<T>(T{1})));
+                const SimdVec<T> t_neg = fma_op(inv, err, inv);
                 return select(odd_q, t_neg, t.hi + t.lo);
             }
             return t.hi + t.lo;
@@ -449,9 +464,24 @@ namespace keisan::simd {
             const SimdMask<T> swap = ay > ax;
             const SimdVec<T> num = select(swap, ax, ay);
             const SimdVec<T> den = select(swap, ay, ax);
+            // Pre-scale (num, den) by a power of 2 so non-FMA two_prod(r_hi, den) never underflows
+            // into subnormal cross-terms (which /den amplifies) or overflows huge denominators.
+            using Tr = IeeeTraits<T>;
+            constexpr T kUpNumLim = std::is_same_v<T, float> ? 0x1p-74f : 0x1p-908;
+            constexpr T kUpDenLim = std::is_same_v<T, float> ? 0x1p+50f : 0x1p+850;
+            constexpr T kScaleUp  = std::is_same_v<T, float> ? 0x1p+76f : 0x1p+164;
+            constexpr T kMinRForLo = std::is_same_v<T, float> ? 0x1p-16f : 0x1p-30;
+            const SimdMask<T> up = (num < SimdVec<T>(kUpNumLim)) && (den < SimdVec<T>(kUpDenLim));
+            const SimdMask<T> dn = den > SimdVec<T>(Tr::max_val * T{0.25});
+            const SimdVec<T> sc = select(up, SimdVec<T>(kScaleUp),
+                                         select(dn, SimdVec<T>(T{0.25}), SimdVec<T>(T{1})));
+            const SimdVec<T> ns = num * sc;
+            const SimdVec<T> ds = den * sc;
             // Direct divide avoids 1/den overflow when den is subnormal (e.g. denorm_min).
-            const SimdVec<T> r_hi = num / den;
-            const SimdVec<T> r_lo = fnma_op(r_hi, den, num) / den;
+            const SimdVec<T> r_hi = ns / ds;
+            // For r_hi < 2^-16 (f32) / 2^-30 (f64), atan(r) == r to full RNE precision, so r_lo == 0.
+            const SimdMask<T> r_lo_ok = (r_hi >= SimdVec<T>(kMinRForLo)) && (ns >= SimdVec<T>(kUpNumLim));
+            const SimdVec<T> r_lo = select(r_lo_ok, fnma_op(r_hi, ds, ns) / ds, SimdVec<T>(T{0}));
 
             const DoubleFloat<T> a0 = atan_pos_df(r_hi, r_lo);
             const DoubleFloat<T> a1 = df_select(swap, df_sub(pi2_df<T>(), a0), a0);

@@ -656,6 +656,157 @@ namespace keisan::simd {
         return res;
     }
 
+    namespace math_detail {
+
+        // Fractional bits of 1/ln(2) = 1.4426950408889634..., 2048-bit MPFR (1280 fractional bits).
+        // Covers exact cancellation of x / ln(2) + s for all finite IEEE-754 float/double inputs.
+        inline constexpr std::uint32_t kLog2eFracU32[40] = {
+            0x71547652u, 0xb82fe177u, 0x7d0ffda0u, 0xd23a7d11u,
+            0xd6aef551u, 0xbad2b4b1u, 0x164a2cd9u, 0xa342648fu,
+            0xbc3887eeu, 0xaa2ed9acu, 0x49b25eebu, 0x82d7c167u,
+            0xd52173ccu, 0x1895213fu, 0x897f5e06u, 0xa7be7366u,
+            0x5fc52926u, 0x4c2fb3abu, 0x643687aau, 0xf3ab440cu,
+            0x16bd777eu, 0x75050a8du, 0x1a39e8afu, 0x56c64a78u,
+            0x33352906u, 0xdeb692ceu, 0x4f199e10u, 0x8cf39281u,
+            0x9cfc406bu, 0x19abb71eu, 0xc25e11f7u, 0x5c6142e6u,
+            0x4ca16da2u, 0x0b1d74a1u, 0x2c719098u, 0xb4040cbeu,
+            0x82351bd8u, 0xbd422427u, 0x231f9ee2u, 0x5bd0c470u,
+        };
+
+        // Exact scalar fallback for exp(x) * 2^s when |x| > kMaxSafeX and x/ln(2) + s cancels.
+        // Computes x * log2(e) + s using fixed-point 32-bit limbs with ~128 fractional bits.
+        [[nodiscard]] KEISAN_NOINLINE inline double exp_scaled_pow2_huge_scalar(double x, double s) noexcept {
+            // Fixed-point accumulator spanning bit positions [2^-128, 2^1088) in 32-bit limbs.
+            // Limb index 0 corresponds to 2^-128, limb index 4 corresponds to 2^0 (LSB of integer part).
+            constexpr int kFracLimbs = 4; // 128 fractional bits
+            constexpr int kIntLimbs = 34; // 1088 integer bits (> DBL_MAX exponent 1024)
+            constexpr int kTotalLimbs = kFracLimbs + kIntLimbs;
+            std::int64_t acc[kTotalLimbs] = {};
+
+            auto add_signed_mag = [&](bool neg, int bit_pos, std::uint64_t mag) noexcept {
+                // Adds (+/-) mag * 2^bit_pos into acc (bit_pos relative to 2^0).
+                const int shifted = bit_pos + kFracLimbs * 32;
+                if (shifted <= -64) return;
+                int limb = shifted >= 0 ? (shifted / 32) : ((shifted - 31) / 32);
+                const int bit_off = shifted - limb * 32;
+                const std::uint64_t lo = mag << bit_off;
+                const std::uint64_t hi = bit_off > 0 ? (mag >> (64 - bit_off)) : 0ULL;
+                const std::int64_t sign = neg ? -1LL : 1LL;
+                const std::uint64_t parts[3] = {
+                    lo & 0xFFFFFFFFULL,
+                    lo >> 32,
+                    hi & 0xFFFFFFFFULL
+                };
+                for (int j = 0; j < 3; ++j) {
+                    const int idx = limb + j;
+                    if (idx >= 0 && idx < kTotalLimbs && parts[j] != 0ULL) {
+                        acc[idx] += sign * static_cast<std::int64_t>(parts[j]);
+                    }
+                }
+            };
+
+            auto decompose_f64 = [](double v, bool& neg, std::uint64_t& m, int& e_lsb) noexcept -> bool {
+                const std::uint64_t b = std::bit_cast<std::uint64_t>(v);
+                neg = (b >> 63) != 0ULL;
+                const int exp_field = static_cast<int>((b >> 52) & 0x7FFULL);
+                const std::uint64_t frac = b & 0x000FFFFFFFFFFFFFULL;
+                if (exp_field == 0) {
+                    if (frac == 0ULL) return false;
+                    m = frac;
+                    e_lsb = -1074;
+                } else {
+                    m = (1ULL << 52) | frac;
+                    e_lsb = exp_field - 1075;
+                }
+                return true;
+            };
+
+            bool x_neg = false;
+            std::uint64_t xm = 0ULL;
+            int xe = 0;
+            if (decompose_f64(x, x_neg, xm, xe)) {
+                // Integer part of log2(e) is 1.
+                add_signed_mag(x_neg, xe, xm);
+                // Fractional words kLog2eFracU32[j] carry weight 2^(-32*(j+1)).
+                for (int j = 0; j < 40; ++j) {
+                    const int wbit = xe - 32 * (j + 1);
+                    if (wbit + 53 + 32 < -kFracLimbs * 32) break;
+                    if (wbit > kIntLimbs * 32) continue;
+                    const std::uint64_t w = kLog2eFracU32[j];
+                    const std::uint64_t p_lo = (xm & 0xFFFFFFFFULL) * w;
+                    const std::uint64_t p_hi = (xm >> 32) * w;
+                    add_signed_mag(x_neg, wbit, p_lo);
+                    add_signed_mag(x_neg, wbit + 32, p_hi);
+                }
+            }
+
+            bool s_neg = false;
+            std::uint64_t sm = 0ULL;
+            int se = 0;
+            if (decompose_f64(s, s_neg, sm, se)) {
+                add_signed_mag(s_neg, se, sm);
+            }
+
+            // Normalize acc into signed base-2^32 limbs (borrow/carry propagation).
+            std::int64_t carry = 0;
+            for (int i = 0; i < kTotalLimbs; ++i) {
+                const std::int64_t cur = acc[i] + carry;
+                const std::int64_t rem = cur & 0xFFFFFFFFLL;
+                acc[i] = rem;
+                carry = (cur - rem) >> 32;
+            }
+            const bool total_neg = carry < 0;
+            if (total_neg) {
+                // Two's complement negate to obtain exact magnitude.
+                std::int64_t borrow = 0;
+                for (int i = 0; i < kTotalLimbs; ++i) {
+                    const std::int64_t cur = (i == 0 ? 0x100000000LL : 0xFFFFFFFFLL) - acc[i] - borrow;
+                    if (cur >= 0x100000000LL) {
+                        acc[i] = cur - 0x100000000LL;
+                        borrow = -1;
+                    } else if (cur < 0) {
+                        acc[i] = cur + 0x100000000LL;
+                        borrow = 1;
+                    } else {
+                        acc[i] = cur;
+                        borrow = 0;
+                    }
+                }
+            }
+
+            // Check if |total| >= 2^32 (well beyond overflow/underflow range).
+            for (int i = kFracLimbs + 1; i < kTotalLimbs; ++i) {
+                if (acc[i] != 0) {
+                    return total_neg ? 0.0 : std::numeric_limits<double>::infinity();
+                }
+            }
+            const std::int64_t int_mag = acc[kFracLimbs];
+            if (int_mag > 1080) {
+                return total_neg ? 0.0 : std::numeric_limits<double>::infinity();
+            }
+            // Extract top fractional bits as (r_hi, r_lo) in double.
+            const double f0 = static_cast<double>(acc[kFracLimbs - 1]) * 0x1p-32;
+            const double f1 = static_cast<double>(acc[kFracLimbs - 2]) * 0x1p-64;
+            const double f2 = static_cast<double>(acc[kFracLimbs - 3]) * 0x1p-96;
+            const double frac = (f0 + f1) + f2;
+            const double signed_total = total_neg ? -(static_cast<double>(int_mag) + frac)
+                                                  : (static_cast<double>(int_mag) + frac);
+            const double k = std::rint(signed_total);
+            const double r_hi = (total_neg ? -static_cast<double>(int_mag) - k : static_cast<double>(int_mag) - k) +
+                                (total_neg ? -f0 : f0);
+            const double r_lo = total_neg ? -(f1 + f2) : (f1 + f2);
+            if (k > 1025.0) return std::numeric_limits<double>::infinity();
+            if (k < -1077.0) return 0.0;
+            // Compute 2^(k + r_hi + r_lo) using exp2_df (exact zero-libm reproducibility!).
+            const DoubleFloat<double> arg = two_sum(SimdVec<double>(k), SimdVec<double>(r_hi));
+            const SimdVec<double> res_v = exp2_df(DoubleFloat<double>{arg.hi, arg.lo + SimdVec<double>(r_lo)});
+            alignas(64) double out[SimdVec<double>::width];
+            res_v.storeu(out);
+            return out[0];
+        }
+
+    } // namespace math_detail
+
     // Computes exp(x) * 2^s without intermediate overflow or underflow.
     // Essential for sinh/cosh in the (ln(MAX), ln(2*MAX)] window where s = -1.
     // Uses EFT two_prod reduction with 3-part ln(2) so non-FMA targets preserve full accuracy
@@ -711,9 +862,24 @@ namespace keisan::simd {
         // Apply exact overflow/underflow/Inf/NaN results.
         res = select(est_un || x_ninf || s_ninf, SimdVec<T>(T{0}), res);
         res = select(est_ov || x_pinf || s_pinf, SimdVec<T>(Tr::inf), res);
-        // If |x| > kMaxSafeX and log2_est was finite (extreme cancelling huge inputs), fall back to sign.
-        res = select(huge_x && !est_ov && !est_un && !is_nan(log2_est),
-                     select(x > SimdVec<T>(T{0}), SimdVec<T>(Tr::inf), SimdVec<T>(T{0})), res);
+        // Exact multi-word reduction for huge cancelling inputs (|x| > kMaxSafeX with finite log2_est).
+        const SimdMask<T> huge_cancel = huge_x && !x_pinf && !x_ninf && !s_pinf && !s_ninf && !est_ov && !est_un;
+        if (any_of(huge_cancel)) [[unlikely]] {
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) T x_arr[W], s_arr[W], r_arr[W];
+            x.storeu(x_arr);
+            s.storeu(s_arr);
+            res.storeu(r_arr);
+            for (std::size_t i = 0; i < W; ++i) {
+                if (std::isfinite(x_arr[i]) && std::isfinite(s_arr[i]) &&
+                    std::abs(x_arr[i]) > kMaxSafeX) {
+                    const double val = math_detail::exp_scaled_pow2_huge_scalar(
+                        static_cast<double>(x_arr[i]), static_cast<double>(s_arr[i]));
+                    r_arr[i] = static_cast<T>(val);
+                }
+            }
+            res = SimdVec<T>::loadu(r_arr);
+        }
         res = select(indet, SimdVec<T>(Tr::qnan), res);
         res = select(bad, x + s, res);
         return res;
@@ -923,12 +1089,15 @@ namespace keisan::simd {
 #endif
             const SimdVec<float> p = estrin(r, math_detail::kExpm1PolyF32);
             const SimdVec<float> e = fma_op(r * r, fma_op(r, p, SimdVec<float>(0.5f)), r);
+            // For k <= -24, 1 - 2^-k loses bits of 1 and e; compute 2^k * (1 + e) - 1 directly.
             const SimdVec<float> two2mk = select(
                 k >= SimdVec<float>(25.0f),
                 SimdVec<float>(0.0f),
-                pow2i(max(-k, SimdVec<float>(-25.0f))));
+                pow2i(max(-k, SimdVec<float>(-24.0f))));
             const SimdVec<float> m = (SimdVec<float>(1.0f) - two2mk) + e;
-            const SimdVec<float> res = ldexp_normal(m, k);
+            const SimdVec<float> res_mid = ldexp_normal(m, k);
+            const SimdVec<float> res_neg_big = ldexp_normal(SimdVec<float>(1.0f) + e, k) - SimdVec<float>(1.0f);
+            const SimdVec<float> res = select(k <= SimdVec<float>(-24.0f), res_neg_big, res_mid);
             return select(is_zero(x), x, res);
         } else {
             const SimdMask<double> small = abs(x) <= SimdVec<double>(kSmall);
@@ -945,9 +1114,8 @@ namespace keisan::simd {
             const SimdVec<double> tail = fma_op(r.hi * r.hi, fma_op(r.hi, p, SimdVec<double>(0.5)), fma_op(r.hi, r.lo, r.lo));
             const DoubleFloat<double> em = quick_two_sum(r.hi, tail);
             const DoubleFloat<double> one_em = quick_two_sum(SimdVec<double>(1.0), em.hi);
-            const SimdVec<double> p2 = pow2i(k);
-            const SimdVec<double> hi_s = one_em.hi * p2;
-            const SimdVec<double> lo_s = (one_em.lo + em.lo) * p2;
+            const SimdVec<double> hi_s = ldexp_split(one_em.hi, k);
+            const SimdVec<double> lo_s = ldexp_split(one_em.lo + em.lo, k);
             const DoubleFloat<double> sub = two_sum(hi_s, SimdVec<double>(-1.0));
             const SimdVec<double> res_gen = sub.hi + (sub.lo + lo_s);
             if (!any_of(small)) [[likely]] {
@@ -969,6 +1137,7 @@ namespace keisan::simd {
             const SimdMask<T> lt_m1 = !bad && (x < SimdVec<T>(T{-1}));
             const SimdMask<T> pinf = is_inf(x) && !is_neg_sign(x);
             const SimdMask<T> small = abs(x) <= SimdVec<T>(static_cast<T>(0.3));
+            const SimdMask<T> tiny = abs(x) < SimdVec<T>(std::is_same_v<T, float> ? 0x1p-25f : 0x1p-54);
             const SimdVec<T> xs = select(bad || eq_m1 || lt_m1 || pinf, SimdVec<T>(T{0}), x);
 
             SimdVec<T> res_small(T{0});
@@ -1003,6 +1172,7 @@ namespace keisan::simd {
             }
 
             SimdVec<T> res = select(small, res_small, res_gen);
+            res = select(tiny, x, res);
             res = select(eq_m1, SimdVec<T>(-Tr::inf), res);
             res = select(lt_m1, SimdVec<T>(Tr::qnan), res);
             res = select(pinf, SimdVec<T>(Tr::inf), res);
@@ -1032,12 +1202,13 @@ namespace keisan::simd {
             const SimdVec<float> f = m - SimdVec<float>(1.0f);
             const SimdVec<float> f2 = f * f;
             const SimdVec<float> p = estrin(f, math_detail::kLogFastPolyF32);
-            const SimdVec<float> r_hi = fma_op(f2, SimdVec<float>(-0.5f), f);
-            const SimdVec<float> r_lo = (f2 * f) * p;
+            // |f| <= sqrt(2)-1 < 2, so |f| > |0.5*f^2| strictly; quick_two_sum preserves -0.5*f^2 tail.
+            const DoubleFloat<float> r_lead = quick_two_sum(f, f2 * SimdVec<float>(-0.5f));
+            const SimdVec<float> r_lo = fma_op(f2 * f, p, r_lead.lo);
             const SimdVec<float> c = u.lo / u.hi;
             const SimdVec<float> res = fma_op(
                 k, SimdVec<float>(math_detail::kLn2DfF32Hi),
-                r_hi + (r_lo + fma_op(k, SimdVec<float>(math_detail::kLn2DfF32Lo), c)));
+                r_lead.hi + (r_lo + fma_op(k, SimdVec<float>(math_detail::kLn2DfF32Lo), c)));
             return select(is_zero(x), x, res);
         } else {
             const SimdMask<double> small = abs(x) <= SimdVec<double>(0.3);

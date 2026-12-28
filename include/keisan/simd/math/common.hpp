@@ -19,7 +19,7 @@
 // Compile-time detection of guaranteed single-rounding hardware FMA via intrinsics.
 // Note: sse2.hpp and avx.hpp fall back to (a * b + c) in simd::fma when __FMA__ is absent,
 // so two_prod MUST check this macro (never assume simd::fma is fused on non-FMA builds).
-#if !defined(KEISAN_NO_INTRINSICS) && !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_HAS_STD_SIMD) && \
+#if !defined(KEISAN_NO_INTRINSICS) && !defined(__SYCL_DEVICE_ONLY__) && \
     (defined(__AVX512F__) || defined(__FMA__) || (defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_X86_INTRIN)))
 #define KEISAN_MATH_HAS_FMA 1
 #else
@@ -555,6 +555,106 @@ namespace keisan::simd {
 #endif
         }
 
+        // Rounding-mode-independent IEEE-754 bitwise RNE (rint) and RTZ (trunc).
+        // Preserves -0.0, +/-Inf, and NaN payloads; raises zero FP exceptions.
+        template<typename T>
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> bitwise_rint(const SimdVec<T>& x) noexcept {
+            using Tr = IeeeTraits<T>;
+            using U = typename Tr::uint_t;
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) U bits[W];
+            vec_to_uints(x, bits);
+            for (std::size_t i = 0; i < W; ++i) {
+                const U u = bits[i];
+                const U sign = u & Tr::sign_mask;
+                const U mag = u & Tr::abs_mask;
+                const int exp = static_cast<int>(mag >> Tr::mant_bits) - Tr::exp_bias;
+                if (exp >= Tr::mant_bits) {
+                    continue;
+                }
+                if (exp < -1) {
+                    bits[i] = sign;
+                } else if (exp == -1) {
+                    constexpr U half_bits = static_cast<U>(Tr::exp_bias - 1) << Tr::mant_bits;
+                    bits[i] = (mag > half_bits) ? (sign | Tr::one_bits) : sign;
+                } else {
+                    const int frac_bits = Tr::mant_bits - exp;
+                    const U half = U{1} << (frac_bits - 1);
+                    const U inc = U{1} << frac_bits;
+                    const U frac_mask = inc - U{1};
+                    const U frac = u & frac_mask;
+                    const U trunc_u = u & ~frac_mask;
+                    const bool round_up = (frac > half) || ((frac == half) && ((trunc_u & inc) != U{0}));
+                    bits[i] = round_up ? (trunc_u + inc) : trunc_u;
+                }
+            }
+            return uints_to_vec<T>(bits);
+        }
+
+        template<typename T>
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> bitwise_trunc(const SimdVec<T>& x) noexcept {
+            using Tr = IeeeTraits<T>;
+            using U = typename Tr::uint_t;
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) U bits[W];
+            vec_to_uints(x, bits);
+            for (std::size_t i = 0; i < W; ++i) {
+                const U u = bits[i];
+                const U mag = u & Tr::abs_mask;
+                const int exp = static_cast<int>(mag >> Tr::mant_bits) - Tr::exp_bias;
+                if (exp >= Tr::mant_bits) {
+                    continue;
+                }
+                if (exp < 0) {
+                    bits[i] = u & Tr::sign_mask;
+                } else {
+                    const int frac_bits = Tr::mant_bits - exp;
+                    const U frac_mask = (U{1} << frac_bits) - U{1};
+                    bits[i] = u & ~frac_mask;
+                }
+            }
+            return uints_to_vec<T>(bits);
+        }
+
+        // Round-to-odd helper for Boldo-Melquiond exact 3-term sum:
+        // Given (hi, lo) with |lo| <= 0.5 ulp(hi), returns hi adjusted by 1 ulp toward lo
+        // when lo != 0, hi != 0, and hi has an even significand LSB.
+        template<typename T>
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> round_to_odd(
+            const SimdVec<T>& hi, const SimdVec<T>& lo
+        ) noexcept {
+            using Tr = IeeeTraits<T>;
+            using U = typename Tr::uint_t;
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) U hb[W], lb[W];
+            vec_to_uints(hi, hb);
+            vec_to_uints(lo, lb);
+            for (std::size_t i = 0; i < W; ++i) {
+                const U lmag = lb[i] & Tr::abs_mask;
+                const U hmag = hb[i] & Tr::abs_mask;
+                if (lmag != U{0} && hmag != U{0} && ((hb[i] & U{1}) == U{0})) {
+                    const bool same_sign = ((hb[i] ^ lb[i]) & Tr::sign_mask) == U{0};
+                    hb[i] = same_sign ? (hb[i] + U{1}) : (hb[i] - U{1});
+                }
+            }
+            return uints_to_vec<T>(hb);
+        }
+
+        template<typename T>
+        [[nodiscard]] KEISAN_NOINLINE SimdVec<T> fma_scalar_exact(
+            const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c
+        ) noexcept {
+            constexpr std::size_t W = SimdVec<T>::width;
+            alignas(64) T ba[W], bb[W], bc[W], bo[W];
+            a.storeu(ba);
+            b.storeu(bb);
+            c.storeu(bc);
+            for (std::size_t i = 0; i < W; ++i) {
+                bo[i] = std::fma(ba[i], bb[i], bc[i]);
+            }
+            return SimdVec<T>::loadu(bo);
+        }
+
     } // namespace math_detail
 
     // =========================================================================
@@ -688,40 +788,6 @@ namespace keisan::simd {
     }
 
     // =========================================================================
-    // Explicit FMA / FNMA / FMS wrappers (respect -ffp-contract=off)
-    // =========================================================================
-
-    template<typename T>
-        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
-    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fma_op(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
-#if KEISAN_MATH_HAS_FMA
-        return fma(a, b, c);
-#else
-        return a * b + c;
-#endif
-    }
-
-    template<typename T>
-        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
-    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fnma_op(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
-#if KEISAN_MATH_HAS_FMA
-        return fnma(a, b, c);
-#else
-        return c - a * b;
-#endif
-    }
-
-    template<typename T>
-        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
-    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fms_op(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
-#if KEISAN_MATH_HAS_FMA
-        return fms(a, b, c);
-#else
-        return a * b - c;
-#endif
-    }
-
-    // =========================================================================
     // Rounding helpers (rint: round-to-nearest-even, trunc, floor)
     // =========================================================================
 
@@ -738,12 +804,7 @@ namespace keisan::simd {
 #elif !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_NEON)
             return SimdVec<float>(vrndnq_f32(x.v_));
 #else
-            using Tr = IeeeTraits<float>;
-            const SimdVec<float> ax = abs(x);
-            const SimdVec<float> s = copysign(SimdVec<float>(Tr::magic_rint), x);
-            const SimdVec<float> r = copysign((x + s) - s, x);
-            const SimdMask<float> big = is_nan(x) || is_inf(x) || !(ax < SimdVec<float>(Tr::max_rint));
-            return select(big, x, r);
+            return math_detail::bitwise_rint(x);
 #endif
         } else {
 #if !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
@@ -755,12 +816,7 @@ namespace keisan::simd {
 #elif !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_NEON)
             return SimdVec<double>(vrndnq_f64(x.v_));
 #else
-            using Tr = IeeeTraits<double>;
-            const SimdVec<double> ax = abs(x);
-            const SimdVec<double> s = copysign(SimdVec<double>(Tr::magic_rint), x);
-            const SimdVec<double> r = copysign((x + s) - s, x);
-            const SimdMask<double> big = is_nan(x) || is_inf(x) || !(ax < SimdVec<double>(Tr::max_rint));
-            return select(big, x, r);
+            return math_detail::bitwise_rint(x);
 #endif
         }
     }
@@ -778,9 +834,7 @@ namespace keisan::simd {
 #elif !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_NEON)
             return SimdVec<float>(vrndq_f32(x.v_));
 #else
-            const SimdVec<float> r = rint(x);
-            const SimdMask<float> adj = is_finite(x) && (abs(r) > abs(x));
-            return select(adj, r - copysign(SimdVec<float>(1.0f), x), r);
+            return math_detail::bitwise_trunc(x);
 #endif
         } else {
 #if !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
@@ -792,9 +846,7 @@ namespace keisan::simd {
 #elif !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_NEON)
             return SimdVec<double>(vrndq_f64(x.v_));
 #else
-            const SimdVec<double> r = rint(x);
-            const SimdMask<double> adj = is_finite(x) && (abs(r) > abs(x));
-            return select(adj, r - copysign(SimdVec<double>(1.0), x), r);
+            return math_detail::bitwise_trunc(x);
 #endif
         }
     }
@@ -812,7 +864,7 @@ namespace keisan::simd {
 #elif !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_NEON)
             return SimdVec<float>(vrndmq_f32(x.v_));
 #else
-            const SimdVec<float> r = rint(x);
+            const SimdVec<float> r = math_detail::bitwise_trunc(x);
             const SimdMask<float> adj = is_finite(x) && (r > x);
             return select(adj, r - SimdVec<float>(1.0f), r);
 #endif
@@ -826,7 +878,7 @@ namespace keisan::simd {
 #elif !defined(KEISAN_HAS_STD_SIMD) && defined(KEISAN_HAS_NEON)
             return SimdVec<double>(vrndmq_f64(x.v_));
 #else
-            const SimdVec<double> r = rint(x);
+            const SimdVec<double> r = math_detail::bitwise_trunc(x);
             const SimdMask<double> adj = is_finite(x) && (r > x);
             return select(adj, r - SimdVec<double>(1.0), r);
 #endif
@@ -888,8 +940,13 @@ namespace keisan::simd {
             n.storeu(nv);
             alignas(64) std::uint32_t bits[W];
             for (std::size_t i = 0; i < W; ++i) {
-                const std::int32_t k = static_cast<std::int32_t>(nv[i]);
-                bits[i] = static_cast<std::uint32_t>(k + Tr::exp_bias) << Tr::mant_bits;
+                const float x = nv[i];
+                if (x >= static_cast<float>(Tr::min_normal_exp) && x <= static_cast<float>(Tr::max_normal_exp)) {
+                    const std::int32_t k = static_cast<std::int32_t>(x);
+                    bits[i] = static_cast<std::uint32_t>(k + Tr::exp_bias) << Tr::mant_bits;
+                } else {
+                    bits[i] = 0u;
+                }
             }
             return math_detail::uints_to_vec<float>(bits);
 #endif
@@ -920,8 +977,13 @@ namespace keisan::simd {
             n.storeu(nv);
             alignas(64) std::uint64_t bits[W];
             for (std::size_t i = 0; i < W; ++i) {
-                const std::int64_t k = static_cast<std::int64_t>(nv[i]);
-                bits[i] = static_cast<std::uint64_t>(k + Tr::exp_bias) << Tr::mant_bits;
+                const double x = nv[i];
+                if (x >= static_cast<double>(Tr::min_normal_exp) && x <= static_cast<double>(Tr::max_normal_exp)) {
+                    const std::int64_t k = static_cast<std::int64_t>(x);
+                    bits[i] = static_cast<std::uint64_t>(k + Tr::exp_bias) << Tr::mant_bits;
+                } else {
+                    bits[i] = 0ULL;
+                }
             }
             return math_detail::uints_to_vec<double>(bits);
 #endif
@@ -1080,6 +1142,73 @@ namespace keisan::simd {
         return DoubleFloat<T>{s, e};
     }
 
+#if !KEISAN_MATH_HAS_FMA
+    namespace math_detail {
+        // Out-of-line cold paths: normalize finite nonzero operands to [1, 2) so Veltkamp
+        // never overflows or underflows on extreme finite inputs (MAX, DENORM_MIN, huge*tiny),
+        // without causing recursive force-inline code bloat across callers.
+        template<typename T>
+        [[nodiscard]] KEISAN_NOINLINE DoubleFloat<T> two_prod_cold(
+            const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& p
+        ) noexcept {
+            const SimdVec<T> split(IeeeTraits<T>::veltkamp_split);
+            const SimdVec<T> zero(T{0});
+            const SimdVec<T> one(T{1});
+            const SimdMask<T> both_fin = is_finite(a) && is_finite(b);
+            const SimdMask<T> fin_nz = both_fin && !is_zero(a) && !is_zero(b);
+            const FrexpResult<T> fa = frexp_pos(select(fin_nz, abs(a), one));
+            const FrexpResult<T> fb = frexp_pos(select(fin_nz, abs(b), one));
+            const SimdVec<T> am = copysign_pos(fa.m, a);
+            const SimdVec<T> bm = copysign_pos(fb.m, b);
+            const SimdVec<T> ca = split * am;
+            const SimdVec<T> a_hi = ca - (ca - am);
+            const SimdVec<T> a_lo = am - a_hi;
+            const SimdVec<T> cb = split * bm;
+            const SimdVec<T> b_hi = cb - (cb - bm);
+            const SimdVec<T> b_lo = bm - b_hi;
+            const SimdVec<T> pm = am * bm;
+            const SimdVec<T> em = ((a_hi * b_hi - pm) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo;
+            const SimdVec<T> etot = select(fin_nz, fa.k + fb.k, zero);
+            const SimdMask<T> p_fin_nz = fin_nz && is_finite(p) && !is_zero(p);
+            const SimdVec<T> p_m = ldexp_split(select(p_fin_nz, p, one), select(p_fin_nz, -etot, zero));
+            const SimdVec<T> e_norm = ldexp_split((pm - p_m) + em, select(p_fin_nz, etot, zero));
+            const SimdMask<T> exact_zero_err = both_fin && (is_zero(a) || is_zero(b) || is_zero(p));
+            const SimdMask<T> fin_overflow = fin_nz && !is_finite(p);
+            const SimdVec<T> e_fallback = select(exact_zero_err, zero,
+                                                 select(fin_overflow, -p, a * b - p));
+            return DoubleFloat<T>{p, select(p_fin_nz, e_norm, e_fallback)};
+        }
+
+        template<typename T>
+        [[nodiscard]] KEISAN_NOINLINE DoubleFloat<T> two_sqr_cold(
+            const SimdVec<T>& a, const SimdVec<T>& p
+        ) noexcept {
+            const SimdVec<T> split(IeeeTraits<T>::veltkamp_split);
+            const SimdVec<T> zero(T{0});
+            const SimdVec<T> one(T{1});
+            const SimdMask<T> fin = is_finite(a);
+            const SimdMask<T> fin_nz = fin && !is_zero(a);
+            const FrexpResult<T> fa = frexp_pos(select(fin_nz, abs(a), one));
+            const SimdVec<T> am = copysign_pos(fa.m, a);
+            const SimdVec<T> ca = split * am;
+            const SimdVec<T> a_hi = ca - (ca - am);
+            const SimdVec<T> a_lo = am - a_hi;
+            const SimdVec<T> pm = am * am;
+            const SimdVec<T> cross = a_hi * a_lo;
+            const SimdVec<T> em = ((a_hi * a_hi - pm) + (cross + cross)) + a_lo * a_lo;
+            const SimdVec<T> etot = select(fin_nz, fa.k + fa.k, zero);
+            const SimdMask<T> p_fin_nz = fin_nz && is_finite(p) && !is_zero(p);
+            const SimdVec<T> p_m = ldexp_split(select(p_fin_nz, p, one), select(p_fin_nz, -etot, zero));
+            const SimdVec<T> e_norm = ldexp_split((pm - p_m) + em, select(p_fin_nz, etot, zero));
+            const SimdMask<T> exact_zero_err = fin && (is_zero(a) || is_zero(p));
+            const SimdMask<T> fin_overflow = fin_nz && !is_finite(p);
+            const SimdVec<T> e_fallback = select(exact_zero_err, zero,
+                                                 select(fin_overflow, -p, a * a - p));
+            return DoubleFloat<T>{p, select(p_fin_nz, e_norm, e_fallback)};
+        }
+    } // namespace math_detail
+#endif
+
     // Exact product a * b = p + e. Uses hardware FMA when guaranteed, Veltkamp split otherwise.
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
@@ -1091,14 +1220,25 @@ namespace keisan::simd {
 #else
         const SimdVec<T> split(IeeeTraits<T>::veltkamp_split);
         const SimdVec<T> p = a * b;
-        const SimdVec<T> ca = split * a;
-        const SimdVec<T> a_hi = ca - (ca - a);
-        const SimdVec<T> a_lo = a - a_hi;
-        const SimdVec<T> cb = split * b;
-        const SimdVec<T> b_hi = cb - (cb - b);
-        const SimdVec<T> b_lo = b - b_hi;
-        const SimdVec<T> e = ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo;
-        return DoubleFloat<T>{p, e};
+        constexpr T kSafeLo = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p-36f) : static_cast<T>(0x1p-450);
+        constexpr T kSafeHi = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p+48f) : static_cast<T>(0x1p+450);
+        const SimdVec<T> aa = abs(a);
+        const SimdVec<T> ab = abs(b);
+        const SimdMask<T> safe = (aa >= SimdVec<T>(kSafeLo)) && (aa <= SimdVec<T>(kSafeHi)) &&
+                                 (ab >= SimdVec<T>(kSafeLo)) && (ab <= SimdVec<T>(kSafeHi));
+        if (all_of(safe)) [[likely]] {
+            const SimdVec<T> ca = split * a;
+            const SimdVec<T> a_hi = ca - (ca - a);
+            const SimdVec<T> a_lo = a - a_hi;
+            const SimdVec<T> cb = split * b;
+            const SimdVec<T> b_hi = cb - (cb - b);
+            const SimdVec<T> b_lo = b - b_hi;
+            const SimdVec<T> e = ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo;
+            return DoubleFloat<T>{p, e};
+        }
+        return math_detail::two_prod_cold(a, b, p);
 #endif
     }
 
@@ -1113,12 +1253,77 @@ namespace keisan::simd {
 #else
         const SimdVec<T> split(IeeeTraits<T>::veltkamp_split);
         const SimdVec<T> p = a * a;
-        const SimdVec<T> ca = split * a;
-        const SimdVec<T> a_hi = ca - (ca - a);
-        const SimdVec<T> a_lo = a - a_hi;
-        const SimdVec<T> cross = a_hi * a_lo;
-        const SimdVec<T> e = ((a_hi * a_hi - p) + (cross + cross)) + a_lo * a_lo;
-        return DoubleFloat<T>{p, e};
+        constexpr T kSafeLo = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p-36f) : static_cast<T>(0x1p-450);
+        constexpr T kSafeHi = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p+48f) : static_cast<T>(0x1p+450);
+        const SimdVec<T> aa = abs(a);
+        const SimdMask<T> safe = (aa >= SimdVec<T>(kSafeLo)) && (aa <= SimdVec<T>(kSafeHi));
+        if (all_of(safe)) [[likely]] {
+            const SimdVec<T> ca = split * a;
+            const SimdVec<T> a_hi = ca - (ca - a);
+            const SimdVec<T> a_lo = a - a_hi;
+            const SimdVec<T> cross = a_hi * a_lo;
+            const SimdVec<T> e = ((a_hi * a_hi - p) + (cross + cross)) + a_lo * a_lo;
+            return DoubleFloat<T>{p, e};
+        }
+        return math_detail::two_sqr_cold(a, p);
+#endif
+    }
+
+    // =========================================================================
+    // Explicit FMA / FNMA / FMS wrappers (respect -ffp-contract=off).
+    // Non-FMA targets emulate single-rounding FMA with EFT + round-to-odd on the
+    // fast normal path and per-lane std::fma on extreme/non-finite lanes (no
+    // cross-lane contamination, no false overflow, no double rounding).
+    // =========================================================================
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fma_op(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+#if KEISAN_MATH_HAS_FMA
+        return fma(a, b, c);
+#else
+        constexpr T kMinSafe = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p-36f) : static_cast<T>(0x1p-450);
+        constexpr T kMaxSafe = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p+48f) : static_cast<T>(0x1p+450);
+        constexpr T kMaxSafeC = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p+120f) : static_cast<T>(0x1p+1000);
+        const SimdVec<T> aa = abs(a);
+        const SimdVec<T> ab = abs(b);
+        const SimdVec<T> ac = abs(c);
+        const SimdMask<T> safe =
+            (aa >= SimdVec<T>(kMinSafe)) && (aa <= SimdVec<T>(kMaxSafe)) &&
+            (ab >= SimdVec<T>(kMinSafe)) && (ab <= SimdVec<T>(kMaxSafe)) &&
+            (ac <= SimdVec<T>(kMaxSafeC));
+        if (all_of(safe)) [[likely]] {
+            const DoubleFloat<T> pr = two_prod(a, b);
+            const DoubleFloat<T> s = two_sum(pr.hi, c);
+            const DoubleFloat<T> t = two_sum(s.lo, pr.lo);
+            return s.hi + math_detail::round_to_odd(t.hi, t.lo);
+        }
+        return math_detail::fma_scalar_exact(a, b, c);
+#endif
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fnma_op(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+#if KEISAN_MATH_HAS_FMA
+        return fnma(a, b, c);
+#else
+        return fma_op(-a, b, c);
+#endif
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fms_op(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+#if KEISAN_MATH_HAS_FMA
+        return fms(a, b, c);
+#else
+        return fma_op(a, b, -c);
 #endif
     }
 
@@ -1211,47 +1416,117 @@ namespace keisan::simd {
         return quick_two_sum(p.hi, fma_op(a.hi, two_al, p.lo));
     }
 
+    namespace math_detail {
+        template<typename T>
+        [[nodiscard]] KEISAN_FORCE_INLINE DoubleFloat<T> df_div_normal(
+            const DoubleFloat<T>& a, const DoubleFloat<T>& b
+        ) noexcept {
+#if KEISAN_MATH_HAS_FMA
+            const SimdVec<T> inv_b = SimdVec<T>(T{1}) / b.hi;
+            const SimdVec<T> q1 = a.hi * inv_b;
+            const SimdVec<T> r = fnma_op(q1, b.hi, a.hi) + fnma_op(q1, b.lo, a.lo);
+            const SimdVec<T> q2 = r * inv_b;
+            return quick_two_sum(q1, q2);
+#else
+            const SimdVec<T> q1 = a.hi / b.hi;
+            const DoubleFloat<T> r1 = df_sub(a, df_mul(b, q1));
+            const SimdVec<T> q2 = r1.hi / b.hi;
+            const DoubleFloat<T> r2 = df_sub(r1, df_mul(b, q2));
+            const SimdVec<T> q3 = r2.hi / b.hi;
+            const DoubleFloat<T> s = quick_two_sum(q1, q2);
+            return df_add(s, q3);
+#endif
+        }
+
+        template<typename T>
+        [[nodiscard]] KEISAN_NOINLINE DoubleFloat<T> df_div_cold(
+            const DoubleFloat<T>& a_in, const DoubleFloat<T>& b_in
+        ) noexcept {
+            const SimdVec<T> zero(T{0});
+            const SimdVec<T> one(T{1});
+            const SimdMask<T> a_unnorm = is_zero(a_in.hi) && !is_zero(a_in.lo);
+            const SimdMask<T> b_unnorm = is_zero(b_in.hi) && !is_zero(b_in.lo);
+            const DoubleFloat<T> a{select(a_unnorm, a_in.lo, a_in.hi), select(a_unnorm, zero, a_in.lo)};
+            const DoubleFloat<T> b{select(b_unnorm, b_in.lo, b_in.hi), select(b_unnorm, zero, b_in.lo)};
+            const SimdMask<T> a_ok = is_finite(a.hi) && !is_zero(a.hi);
+            const SimdMask<T> b_ok = is_finite(b.hi) && !is_zero(b.hi);
+            const SimdMask<T> both_ok = a_ok && b_ok;
+            const FrexpResult<T> fa = frexp_pos(select(a_ok, abs(a.hi), one));
+            const FrexpResult<T> fb = frexp_pos(select(b_ok, abs(b.hi), one));
+            const SimdVec<T> sa_neg = select(a_ok, -fa.k, zero);
+            const SimdVec<T> sb_neg = select(b_ok, -fb.k, zero);
+            const DoubleFloat<T> a_s{
+                select(both_ok, copysign_pos(fa.m, a.hi), one),
+                select(both_ok, ldexp_split(a.lo, sa_neg), zero)
+            };
+            const DoubleFloat<T> b_s{
+                select(both_ok, copysign_pos(fb.m, b.hi), one),
+                select(both_ok, ldexp_split(b.lo, sb_neg), zero)
+            };
+            const DoubleFloat<T> q_s = df_div_normal(a_s, b_s);
+            const SimdVec<T> etot = select(both_ok, fa.k - fb.k, zero);
+            const SimdVec<T> q_hi_raw = ldexp_split(q_s.hi, etot);
+            const SimdVec<T> q_lo_raw = ldexp_split(q_s.lo, etot);
+            const SimdMask<T> q_fin = is_finite(q_hi_raw);
+            const DoubleFloat<T> q_norm = quick_two_sum(
+                select(q_fin, q_hi_raw, zero),
+                select(q_fin, q_lo_raw, zero));
+            const DoubleFloat<T> q_scaled = df_select(q_fin, q_norm, DoubleFloat<T>{q_hi_raw, zero});
+            const DoubleFloat<T> q_fallback{a.hi / b.hi, zero};
+            return df_select(both_ok, q_scaled, q_fallback);
+        }
+    } // namespace math_detail
+
     // Accurate double-double division (a / b):
     // - When KEISAN_MATH_HAS_FMA is enabled, uses 1 vector division + FMA residual refinement.
     // - Otherwise retains the exact 3-division refinement fallback.
+    // - Extreme/subnormal/non-finite inputs fall back to exponent-normalized scaling so
+    //   1/DENORM_MIN yields +Inf and MAX/MAX yields 1.0 instead of NaN.
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE DoubleFloat<T> df_div(const DoubleFloat<T>& a, const DoubleFloat<T>& b) noexcept {
-#if KEISAN_MATH_HAS_FMA
-        const SimdVec<T> inv_b = SimdVec<T>(T{1}) / b.hi;
-        const SimdVec<T> q1 = a.hi * inv_b;
-        const SimdVec<T> r = fnma_op(q1, b.hi, a.hi) + fnma_op(q1, b.lo, a.lo);
-        const SimdVec<T> q2 = r * inv_b;
-        return quick_two_sum(q1, q2);
-#else
-        const SimdVec<T> q1 = a.hi / b.hi;
-        const DoubleFloat<T> r1 = df_sub(a, df_mul(b, q1));
-        const SimdVec<T> q2 = r1.hi / b.hi;
-        const DoubleFloat<T> r2 = df_sub(r1, df_mul(b, q2));
-        const SimdVec<T> q3 = r2.hi / b.hi;
-        const DoubleFloat<T> s = quick_two_sum(q1, q2);
-        return df_add(s, q3);
-#endif
+        constexpr T kLo = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p-60f) : static_cast<T>(0x1p-450);
+        constexpr T kHi = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p+60f) : static_cast<T>(0x1p+450);
+        const SimdVec<T> aa = abs(a.hi);
+        const SimdVec<T> ab = abs(b.hi);
+        const SimdMask<T> fast =
+            (ab >= SimdVec<T>(kLo)) && (ab <= SimdVec<T>(kHi)) &&
+            (aa <= SimdVec<T>(kHi)) && ((aa >= SimdVec<T>(kLo)) || is_zero(a.hi));
+        if (all_of(fast)) [[likely]] {
+            return math_detail::df_div_normal(a, b);
+        }
+        return math_detail::df_div_cold(a, b);
     }
 
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE DoubleFloat<T> df_recip(const DoubleFloat<T>& b) noexcept {
+        constexpr T kLo = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p-60f) : static_cast<T>(0x1p-450);
+        constexpr T kHi = std::is_same_v<T, float>
+            ? static_cast<T>(0x1p+60f) : static_cast<T>(0x1p+450);
+        const SimdVec<T> ab = abs(b.hi);
+        if (all_of((ab >= SimdVec<T>(kLo)) && (ab <= SimdVec<T>(kHi)))) [[likely]] {
 #if KEISAN_MATH_HAS_FMA
-        const SimdVec<T> one(T{1});
-        const SimdVec<T> q1 = one / b.hi;
-        const SimdVec<T> r = fnma_op(q1, b.hi, one) - q1 * b.lo;
-        const SimdVec<T> q2 = r * q1;
-        return quick_two_sum(q1, q2);
+            const SimdVec<T> one(T{1});
+            const SimdVec<T> q1 = one / b.hi;
+            const SimdVec<T> r = fnma_op(q1, b.hi, one) - q1 * b.lo;
+            const SimdVec<T> q2 = r * q1;
+            return quick_two_sum(q1, q2);
 #else
-        const SimdVec<T> q1 = SimdVec<T>(T{1}) / b.hi;
-        const DoubleFloat<T> r1 = df_sub(DoubleFloat<T>{SimdVec<T>(T{1}), SimdVec<T>(T{0})}, df_mul(b, q1));
-        const SimdVec<T> q2 = r1.hi / b.hi;
-        const DoubleFloat<T> r2 = df_sub(r1, df_mul(b, q2));
-        const SimdVec<T> q3 = r2.hi / b.hi;
-        const DoubleFloat<T> s = quick_two_sum(q1, q2);
-        return df_add(s, q3);
+            const SimdVec<T> one(T{1});
+            const SimdVec<T> q1 = one / b.hi;
+            const DoubleFloat<T> r1 = df_sub(DoubleFloat<T>{one, SimdVec<T>(T{0})}, df_mul(b, q1));
+            const SimdVec<T> q2 = r1.hi / b.hi;
+            const DoubleFloat<T> r2 = df_sub(r1, df_mul(b, q2));
+            const SimdVec<T> q3 = r2.hi / b.hi;
+            const DoubleFloat<T> s = quick_two_sum(q1, q2);
+            return df_add(s, q3);
 #endif
+        }
+        return math_detail::df_div_cold(DoubleFloat<T>{SimdVec<T>(T{1}), SimdVec<T>(T{0})}, b);
     }
 
     template<typename T>

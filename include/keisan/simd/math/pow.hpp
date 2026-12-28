@@ -42,39 +42,10 @@ struct PowConstants<double> {
 // zero qrt2 branch, zero df_div, zero df_mul(ln_m, log2e), table-free!
 template<typename T>
 [[nodiscard]] KEISAN_FORCE_INLINE DoubleFloat<T> pow_log2_normal(const SimdVec<T>& x) noexcept {
-    const FrexpResult<T> fr = math_detail::frexp_normal_pos(x);
     if constexpr (std::is_same_v<T, float>) {
-        static constexpr float kTwoLog2eHi = 0x1.715476p+1f;
-        static constexpr float kTwoLog2eLo = 0x1.4ae0cp-25f;
-        static constexpr float kLog2C1Lo = -0x1.e2fe02p-28f;
-        static constexpr float kLog2Poly[5] = {
-            0x1.ec709ep-1f, // 2*log2e/3
-            0x1.2776c6p-1f, // 2*log2e/5
-            0x1.a61762p-2f, // 2*log2e/7
-            0x1.484b14p-2f, // 2*log2e/9
-            0x1.0c9a84p-2f  // 2*log2e/11
-        };
-        const SimdMask<float> big = fr.m > SimdVec<float>(math_detail::kSqrt2F32);
-        const SimdVec<float> m = select(big, fr.m * SimdVec<float>(0.5f), fr.m);
-        const SimdVec<float> k = fr.k + select(big, SimdVec<float>(1.0f), SimdVec<float>(0.0f));
-        const SimdVec<float> f = m - SimdVec<float>(1.0f);
-        // |2.0| > |f| holds strictly for m in [1/sqrt(2), sqrt(2)], so quick_two_sum is exact (3 ops vs 6).
-        const DoubleFloat<float> den = quick_two_sum(SimdVec<float>(2.0f), f);
-        const SimdVec<float> inv_d = SimdVec<float>(1.0f) / den.hi;
-        const SimdVec<float> u_hi = f * inv_d;
-        const SimdVec<float> u_lo = fnma_op(u_hi, den.lo, fnma_op(u_hi, den.hi, f)) * inv_d;
-        const SimdVec<float> s = u_hi * u_hi;
-        const SimdVec<float> pt = estrin(s, kLog2Poly);
-        const SimdVec<float> two_log2e_hi(kTwoLog2eHi);
-        const DoubleFloat<float> lead = two_prod(u_hi, two_log2e_hi);
-        const SimdVec<float> u3 = u_hi * s;
-        const SimdVec<float> tail = fma_op(u3, pt, fma_op(u3, SimdVec<float>(kLog2C1Lo),
-                                                          fma_op(u_hi, SimdVec<float>(kTwoLog2eLo),
-                                                                 fma_op(u_lo, two_log2e_hi, lead.lo))));
-        // |lead.hi| <= 0.5 and k is an integer, so quick_two_sum(k, lead.hi) is exact (even at k == 0).
-        const DoubleFloat<float> sum = quick_two_sum(k, lead.hi);
-        return quick_two_sum(sum.hi, sum.lo + tail);
+        return log2_df(x);
     } else {
+        const FrexpResult<T> fr = math_detail::frexp_normal_pos(x);
         // Fold m into [1/sqrt(2), sqrt(2)] (exact double, zero qrt2 branch, zero df_mul!).
         // u^2 <= 0.02944 -> k=1..11 direct log2(e) series reaches < 2^-66 (9.0e-21).
         static constexpr double kTwoLog2eHi = 0x1.71547652b82fep+1;

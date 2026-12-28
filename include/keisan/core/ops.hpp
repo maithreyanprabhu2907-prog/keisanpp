@@ -265,6 +265,9 @@ namespace keisan {
                     using R = std::common_type_t<A, B, C>;
                     if constexpr (std::is_floating_point_v<R>) {
                         if (std::is_constant_evaluated()) {
+                            // C++20 lacks portable constexpr std::fma (__cpp_lib_constexpr_cmath
+                            // is absent here and Clang rejects constexpr std::fma through C++26),
+                            // so unfused evaluation applies only during constant evaluation.
                             return static_cast<R>(a) * static_cast<R>(b) + static_cast<R>(c);
                         } else {
                             return std::fma(static_cast<R>(a), static_cast<R>(b), static_cast<R>(c));

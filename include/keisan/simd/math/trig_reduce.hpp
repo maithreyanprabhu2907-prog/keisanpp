@@ -382,9 +382,11 @@ namespace keisan::simd {
             const SimdVec<float> q = math_detail::mod4_quadrant(k);
 #if KEISAN_MATH_HAS_FMA
             const SimdVec<float> t1 = fnma_op(k, SimdVec<float>(math_detail::kPi2DfF32Hi), x);
-            const SimdVec<float> t2 = fnma_op(k, SimdVec<float>(math_detail::kPi2DfF32Lo), t1);
-            const SimdVec<float> r_hi = fnma_op(k, SimdVec<float>(math_detail::kPi2DfF32Tail), t2);
-            return TrigReduceResult<float>{r_hi, SimdVec<float>(0.0f), q};
+            const DoubleFloat<float> p2 = two_prod(-k, SimdVec<float>(math_detail::kPi2DfF32Lo));
+            const DoubleFloat<float> s2 = two_sum(t1, p2.hi);
+            const SimdVec<float> lo = fnma_op(k, SimdVec<float>(math_detail::kPi2DfF32Tail), s2.lo + p2.lo);
+            const DoubleFloat<float> res = two_sum(s2.hi, lo);
+            return TrigReduceResult<float>{res.hi, res.lo, q};
 #else
             const SimdVec<float> t1 = fnma_op(k, SimdVec<float>(math_detail::kPi2CwF32Hi), x);
             const DoubleFloat<float> s2 = two_sum(t1, -k * SimdVec<float>(math_detail::kPi2CwF32Mid));
