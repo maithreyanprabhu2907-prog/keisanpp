@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary
 
-`keisanpp` is a ~14.6k-line header-only C++20 library (with optional C++23 `std::mdspan` and C++26 `<simd>`) tailored to zero-allocation hot loops, Discontinuous Galerkin (DG) sum-factorization, batched small-`N` solvers, reproducible reductions, and formal assurance (`README.md:12-16`, `include/keisan/keisan.hpp:4-26`, `docs/Verification.md:191-214`). On those narrow axes — especially formal assurance depth (SeaHorn, Lean 4, Alive2, FPTaylor, MPFR, Eigen differential oracle) and explicit zero-allocation contracts — it exceeds typical peer libraries.
+`keisanpp` is a ~14.6k-line (pre-§3.2 baseline) header-only C++20 library (with optional C++23 `std::mdspan` and C++26 `<simd>`) tailored to zero-allocation hot loops, Discontinuous Galerkin (DG) sum-factorization, batched small-`N` solvers, reproducible reductions, and formal assurance (`README.md:12-16`, `include/keisan/keisan.hpp:4-26`, `docs/Verification.md:191-214`). On those narrow axes — especially formal assurance depth (SeaHorn, Lean 4, Alive2, FPTaylor, MPFR, Eigen differential oracle) and explicit zero-allocation contracts — it exceeds typical peer libraries.
 
 Across the **broader scientific computing design space**, however, mature peer libraries outperform `keisanpp` in six major technical areas:
 

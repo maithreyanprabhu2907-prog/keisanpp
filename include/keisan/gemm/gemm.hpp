@@ -341,9 +341,20 @@ namespace keisan {
         const std::size_t mc = std::min(m, params.mc == 0 ? m : params.mc);
         const std::size_t kc = std::min(k, params.kc == 0 ? k : params.kc);
         const std::size_t nc = std::min(n, params.nc == 0 ? n : params.nc);
-        const std::size_t pack_a_sz = detail::round_up_mult(mc, mr) * kc;
-        const std::size_t pack_b_sz = kc * detail::round_up_mult(nc, nr);
-        const std::size_t need = pack_a_sz + pack_b_sz;
+        const std::size_t mc_pad = detail::round_up_mult(mc, mr);
+        const std::size_t nc_pad = detail::round_up_mult(nc, nr);
+        std::size_t pack_a_sz = 0;
+        std::size_t pack_b_sz = 0;
+        std::size_t need = 0;
+        if (!detail::checked_size_mul(mc_pad, kc, pack_a_sz) ||
+            !detail::checked_size_mul(kc, nc_pad, pack_b_sz) ||
+            !detail::checked_size_add(pack_a_sz, pack_b_sz, need) ||
+            (mc_pad % mr != 0) || (nc_pad % nr != 0)) [[unlikely]] {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::overflow_error, "keisan: gemm scratch panel size overflow");
+#endif
+            return;
+        }
 #if !defined(KEISAN_NO_CHECKS)
         if (scratch.size() < need) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm scratch span too small");

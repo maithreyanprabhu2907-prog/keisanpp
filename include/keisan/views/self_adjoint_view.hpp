@@ -38,15 +38,6 @@ namespace keisan {
 
     namespace detail {
 
-        template<typename T>
-        struct is_matrix_view : std::false_type {};
-
-        template<typename T, std::size_t Rows, std::size_t Cols>
-        struct is_matrix_view<MatrixView<T, Rows, Cols>> : std::true_type {};
-
-        template<typename T>
-        inline constexpr bool is_matrix_view_v = is_matrix_view<std::remove_cvref_t<T>>::value;
-
         enum class SelfAdjointCheckStatus : std::uint8_t {
             ok = 0,
             not_square,
@@ -427,30 +418,6 @@ namespace keisan {
     // ============================================================================
 
     namespace detail {
-
-        template<typename T, std::size_t R, std::size_t C>
-        KEISAN_HOST_DEVICE inline void copy_contiguous_to_matrix_view(
-            const T* src,
-            MatrixView<T, R, C> dst
-        ) noexcept {
-            const std::size_t rows = dst.rows();
-            const std::size_t cols = dst.cols();
-            if (dst.is_contiguous()) {
-                T* d = dst.data();
-                const std::size_t total = rows * cols;
-                for (std::size_t i = 0; i < total; ++i) {
-                    d[i] = src[i];
-                }
-                return;
-            }
-            for (std::size_t r = 0; r < rows; ++r) {
-                T* drow = dst.data() + r * dst.row_stride();
-                const T* srow = src + r * cols;
-                for (std::size_t c = 0; c < cols; ++c) {
-                    drow[c] = srow[c];
-                }
-            }
-        }
 
         template<UpLo Mode, bool Hermitian, typename SrcT, typename DstT>
         KEISAN_HOST_DEVICE inline void self_adjoint_to_dense_noalias(

@@ -210,6 +210,8 @@ namespace keisan::detail {
 
         // Compute exact bounding byte range [out_begin, out_begin + out_bytes) for an N-D view,
         // supporting negative strides without signed integer overflow UB.
+        // Note: intentionally distinct from views/checks.hpp::compute_nd_alias_range_checked, which enforces
+        // ptrdiff_t offset-range & null_pointer checks for view construction vs size_t/uintptr_t alias-safety here.
         [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr AliasPreconditionStatus view_signed_byte_range_nd_checked(
             std::uintptr_t base_addr,
             std::span<const std::size_t> shape,

@@ -372,6 +372,8 @@ namespace keisan {
             return ViewCheckStatus::ok;
         }
 
+        // Note: intentionally distinct from core/aliasing.hpp::view_signed_byte_range_nd_checked, which uses
+        // size_t/uintptr_t alias-safety policy (no null_pointer error) vs ptrdiff_t/null_pointer validation here.
         [[nodiscard]] constexpr ViewCheckStatus compute_nd_alias_range_checked(
             std::uintptr_t base_addr,
             std::span<const std::size_t> shape,

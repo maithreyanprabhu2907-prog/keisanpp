@@ -297,4 +297,51 @@ namespace keisan {
         strides_ = {static_cast<std::ptrdiff_t>(mv.row_stride()), 1};
     }
 
+    namespace detail {
+
+        template<typename T>
+        struct is_matrix_view : std::false_type {};
+
+        template<typename T, std::size_t Rows, std::size_t Cols>
+        struct is_matrix_view<MatrixView<T, Rows, Cols>> : std::true_type {};
+
+        template<typename T>
+        inline constexpr bool is_matrix_view_v = is_matrix_view<std::remove_cvref_t<T>>::value;
+
+        template<typename T, std::size_t Rows, std::size_t Cols>
+        KEISAN_HOST_DEVICE inline bool matrix_view_byte_span(
+            MatrixView<T, Rows, Cols> view,
+            std::size_t& out_bytes
+        ) noexcept {
+            return view_byte_span_2d_checked(
+                       view.rows(), view.cols(), view.row_stride(), sizeof(T), out_bytes) ==
+                   ViewSpanStatus::ok;
+        }
+
+        template<typename T, std::size_t R, std::size_t C>
+        KEISAN_HOST_DEVICE inline void copy_contiguous_to_matrix_view(
+            const T* src,
+            MatrixView<T, R, C> dst
+        ) noexcept {
+            const std::size_t rows = dst.rows();
+            const std::size_t cols = dst.cols();
+            if (dst.is_contiguous()) {
+                T* d = dst.data();
+                const std::size_t total = rows * cols;
+                for (std::size_t i = 0; i < total; ++i) {
+                    d[i] = src[i];
+                }
+                return;
+            }
+            for (std::size_t r = 0; r < rows; ++r) {
+                T* drow = dst.data() + r * dst.row_stride();
+                const T* srow = src + r * cols;
+                for (std::size_t c = 0; c < cols; ++c) {
+                    drow[c] = srow[c];
+                }
+            }
+        }
+
+    } // namespace detail
+
 } // namespace keisan

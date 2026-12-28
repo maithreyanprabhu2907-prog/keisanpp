@@ -3538,6 +3538,7 @@ contracts:
   test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.diagonal.solve") in required_gate full.
   legacy_tests:
   - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  - tests/unit/roadmap_32_e2e_test.cpp::ComplexHermitianStructuredPipelineZeroMalloc
   status: active
   known_gap: null
 - id: views.self_adjoint
@@ -3560,6 +3561,7 @@ contracts:
   test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.self_adjoint") in required_gate full.
   legacy_tests:
   - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  - tests/unit/roadmap_32_e2e_test.cpp::ComplexHermitianStructuredPipelineZeroMalloc
   status: active
   known_gap: null
 - id: views.triangular
@@ -3621,6 +3623,7 @@ contracts:
   test_mapping_expectation: At least one deterministic test tagged with KEISAN_CONTRACT("views.triangular.solve") in required_gate full.
   legacy_tests:
   - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  - tests/unit/roadmap_32_e2e_test.cpp::ComplexHermitianStructuredPipelineZeroMalloc
   status: active
   known_gap: null
 - id: views.triangular.to_dense
@@ -3683,5 +3686,6 @@ contracts:
   legacy_tests:
   - tests/unit/roadmap_32_e2e_test.cpp::StridedBroadcastExprToNoAliasAndContractNDZeroMalloc
   - tests/unit/roadmap_32_e2e_test.cpp::StructuredViewsRealComposedPipelineAndStatuses
+  - tests/unit/roadmap_32_e2e_test.cpp::ComplexHermitianStructuredPipelineZeroMalloc
   status: active
   known_gap: null

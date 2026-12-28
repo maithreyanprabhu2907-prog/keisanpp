@@ -162,6 +162,56 @@ int main() {
         }
     }
 
+    // 8. Reshape checks: non-contiguous rejection, shape-mismatch rejection, element-count match, overflow rejection
+    std::size_t reshape_numel = 0;
+    const std::array<std::size_t, 1> rsh4{4};
+    if (keisan::detail::check_nd_reshape(
+            std::span<const std::size_t>(sh2),
+            std::span<const std::ptrdiff_t>(str2),
+            std::span<const std::size_t>(rsh4),
+            reshape_numel
+        ) == keisan::detail::ViewCheckStatus::ok) {
+        sassert(reshape_numel == 4);
+        sassert(st1 == 1 && st0 == 2);
+    }
+
+    const std::array<std::ptrdiff_t, 2> contig_str2{2, 1};
+    const std::array<std::ptrdiff_t, 2> noncontig_str2{3, 1};
+    sassert(keisan::detail::check_nd_reshape(
+                std::span<const std::size_t>(sh2),
+                std::span<const std::ptrdiff_t>(noncontig_str2),
+                std::span<const std::size_t>(rsh4),
+                reshape_numel
+            ) == keisan::detail::ViewCheckStatus::not_contiguous);
+
+    const std::size_t r_ext = nd_size_t();
+    const std::array<std::size_t, 1> rsh_sym{r_ext};
+    if (keisan::detail::check_nd_reshape(
+            std::span<const std::size_t>(sh2),
+            std::span<const std::ptrdiff_t>(contig_str2),
+            std::span<const std::size_t>(rsh_sym),
+            reshape_numel
+        ) == keisan::detail::ViewCheckStatus::ok) {
+        sassert(reshape_numel == 4);
+        sassert(r_ext == 4);
+    }
+
+    const std::array<std::size_t, 2> rsh_mismatch{3, 2};
+    sassert(keisan::detail::check_nd_reshape(
+                std::span<const std::size_t>(sh2),
+                std::span<const std::ptrdiff_t>(contig_str2),
+                std::span<const std::size_t>(rsh_mismatch),
+                reshape_numel
+            ) == keisan::detail::ViewCheckStatus::shape_mismatch);
+
+    const std::array<std::size_t, 2> rsh_ovf{std::numeric_limits<std::size_t>::max(), 2};
+    sassert(keisan::detail::check_nd_reshape(
+                std::span<const std::size_t>(sh2),
+                std::span<const std::ptrdiff_t>(contig_str2),
+                std::span<const std::size_t>(rsh_ovf),
+                reshape_numel
+            ) == keisan::detail::ViewCheckStatus::overflow);
+
 #ifdef KEISAN_VACUITY_CHECK
     sassert(false);
 #endif

@@ -2,10 +2,13 @@
 #include <keisan/keisan.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <complex>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <limits>
 #include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, std::size_t size) {
@@ -230,9 +233,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, std::size_t size) {
             }
         } else if (mode == 4) {
             // TriangularView: Lower/Upper/UnitLower/UnitUpper with poisoned opposite triangle
+            // (and poisoned diagonal for UnitLower/UnitUpper).
             const std::size_t n = fdp.ConsumeIntegralInRange<std::size_t>(0, 8);
             const double poison = std::numeric_limits<double>::quiet_NaN();
-            const bool is_lower = fdp.ConsumeBool();
+            const int tri_mode = fdp.ConsumeIntegralInRange<int>(0, 3);
+            const bool is_lower = (tri_mode == 0 || tri_mode == 2);
+            const bool is_unit = (tri_mode == 2 || tri_mode == 3);
             std::vector<double> mat_buf(n * n, poison);
             std::vector<double> rhs(n, 1.0);
             std::vector<double> out(n, 99.0);
@@ -240,78 +246,151 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, std::size_t size) {
             bool has_zero = false;
             for (std::size_t r = 0; r < n; ++r) {
                 for (std::size_t c = 0; c < n; ++c) {
-                    if ((is_lower && r >= c) || (!is_lower && r <= c)) {
-                        if (r == c) {
+                    if (r == c) {
+                        if (!is_unit) {
                             const int kind = fdp.ConsumeIntegralInRange<int>(0, 6);
                             mat_buf[r * n + c] = (kind == 0) ? 0.0 : (2.0 + static_cast<double>(kind));
                             if (kind == 0) has_zero = true;
-                        } else {
-                            mat_buf[r * n + c] = static_cast<double>(fdp.ConsumeIntegralInRange<int>(-2, 2)) * 0.25;
                         }
+                    } else if ((is_lower && r > c) || (!is_lower && r < c)) {
+                        mat_buf[r * n + c] = static_cast<double>(fdp.ConsumeIntegralInRange<int>(-2, 2)) * 0.25;
                     }
                 }
             }
             keisan::MatrixView<const double> M(n == 0 ? nullptr : mat_buf.data(), n, n);
             keisan::MatrixView<double> DM(n == 0 ? nullptr : dense_buf.data(), n, n);
             const std::vector<double> sentinel = out;
-            if (is_lower) {
-                keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Lower> L(M);
-                if (n > 0) keisan::to_dense(L, keisan::noalias(DM));
-                const auto st = keisan::triangular_solve(L, std::span<const double>(rhs), std::span<double>(out));
-                if (has_zero && (st != keisan::StructuredSolveStatus::singular || out != sentinel)) {
-                    fuzz_fail("TriangularView Lower singular contract violated");
+            auto run_tri = [&](auto tri) {
+                if (n > 0) keisan::to_dense(tri, keisan::noalias(DM));
+                const auto st = keisan::triangular_solve(tri, std::span<const double>(rhs), std::span<double>(out));
+                if (is_unit) {
+                    if (st != keisan::StructuredSolveStatus::ok) {
+                        fuzz_fail("TriangularView unit mode unexpectedly failed solve");
+                    }
+                } else if (has_zero && (st != keisan::StructuredSolveStatus::singular || out != sentinel)) {
+                    fuzz_fail("TriangularView singular contract violated");
                 }
-            } else {
-                keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Upper> U(M);
-                if (n > 0) keisan::to_dense(U, keisan::noalias(DM));
-                const auto st = keisan::triangular_solve(U, std::span<const double>(rhs), std::span<double>(out));
-                if (has_zero && (st != keisan::StructuredSolveStatus::singular || out != sentinel)) {
-                    fuzz_fail("TriangularView Upper singular contract violated");
+                if (st != keisan::StructuredSolveStatus::ok && out != sentinel) {
+                    fuzz_fail("TriangularView failed solve modified output");
                 }
+            };
+            switch (tri_mode) {
+                case 0:
+                    run_tri(keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Lower>(M));
+                    break;
+                case 1:
+                    run_tri(keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::Upper>(M));
+                    break;
+                case 2:
+                    run_tri(keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::UnitLower>(M));
+                    break;
+                default:
+                    run_tri(keisan::TriangularView<keisan::MatrixView<const double>, keisan::TriangularMode::UnitUpper>(M));
+                    break;
             }
-            for (std::size_t i = 0; i < dense_buf.size(); ++i) {
-                if (!std::isfinite(dense_buf[i])) {
-                    fuzz_fail("TriangularView to_dense leaked poisoned opposite triangle");
-                }
-            }
-        } else {
-            // SelfAdjointView with poisoned opposite triangle
-            const std::size_t n = fdp.ConsumeIntegralInRange<std::size_t>(0, 8);
-            const double poison = std::numeric_limits<double>::quiet_NaN();
-            const bool lower = fdp.ConsumeBool();
-            std::vector<double> mat_buf(n * n, poison);
             for (std::size_t r = 0; r < n; ++r) {
+                if (is_unit && dense_buf[r * n + r] != 1.0) {
+                    fuzz_fail("TriangularView unit diagonal not materialized as 1.0");
+                }
                 for (std::size_t c = 0; c < n; ++c) {
-                    if ((lower && r >= c) || (!lower && r <= c)) {
-                        mat_buf[r * n + c] = static_cast<double>(fdp.ConsumeIntegralInRange<int>(-5, 5));
+                    const double v = dense_buf[r * n + c];
+                    if (!std::isfinite(v)) {
+                        fuzz_fail("TriangularView to_dense leaked poisoned entry");
+                    }
+                    if (((is_lower && r < c) || (!is_lower && r > c)) && v != 0.0) {
+                        fuzz_fail("TriangularView to_dense opposite triangle not zero");
                     }
                 }
             }
-            keisan::MatrixView<const double> M(n == 0 ? nullptr : mat_buf.data(), n, n);
-            std::vector<double> x(n, 1.0);
-            std::vector<double> y(n, 0.0);
-            std::vector<double> dense_buf(n * n, 0.0);
-            keisan::MatrixView<double> DM(n == 0 ? nullptr : dense_buf.data(), n, n);
-            if (lower) {
-                keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Lower, false> S(M);
-                if (n > 0) {
-                    keisan::to_dense(S, keisan::noalias(DM));
-                    keisan::matvec(S, std::span<const double>(x), keisan::noalias(y));
+        } else {
+            // SelfAdjointView with poisoned opposite triangle (real symmetric and complex Hermitian)
+            const std::size_t n = fdp.ConsumeIntegralInRange<std::size_t>(0, 8);
+            const bool lower = fdp.ConsumeBool();
+            const bool use_complex = fdp.ConsumeBool();
+            if (!use_complex) {
+                const double poison = std::numeric_limits<double>::quiet_NaN();
+                std::vector<double> mat_buf(n * n, poison);
+                for (std::size_t r = 0; r < n; ++r) {
+                    for (std::size_t c = 0; c < n; ++c) {
+                        if ((lower && r >= c) || (!lower && r <= c)) {
+                            mat_buf[r * n + c] = static_cast<double>(fdp.ConsumeIntegralInRange<int>(-5, 5));
+                        }
+                    }
+                }
+                keisan::MatrixView<const double> M(n == 0 ? nullptr : mat_buf.data(), n, n);
+                std::vector<double> x(n, 1.0);
+                std::vector<double> y(n, 0.0);
+                std::vector<double> dense_buf(n * n, 0.0);
+                keisan::MatrixView<double> DM(n == 0 ? nullptr : dense_buf.data(), n, n);
+                if (lower) {
+                    keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Lower, false> S(M);
+                    if (n > 0) {
+                        keisan::to_dense(S, keisan::noalias(DM));
+                        keisan::matvec(S, std::span<const double>(x), keisan::noalias(y));
+                    }
+                } else {
+                    keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Upper, false> S(M);
+                    if (n > 0) {
+                        keisan::to_dense(S, keisan::noalias(DM));
+                        keisan::matvec(S, std::span<const double>(x), keisan::noalias(y));
+                    }
+                }
+                for (std::size_t r = 0; r < n; ++r) {
+                    if (!std::isfinite(y[r])) {
+                        fuzz_fail("SelfAdjointView matvec leaked poisoned opposite triangle");
+                    }
+                    for (std::size_t c = 0; c < n; ++c) {
+                        if (!std::isfinite(dense_buf[r * n + c]) || dense_buf[r * n + c] != dense_buf[c * n + r]) {
+                            fuzz_fail("SelfAdjointView to_dense symmetry or poison invariant violated");
+                        }
+                    }
                 }
             } else {
-                keisan::SelfAdjointView<keisan::MatrixView<const double>, keisan::UpLo::Upper, false> S(M);
-                if (n > 0) {
-                    keisan::to_dense(S, keisan::noalias(DM));
-                    keisan::matvec(S, std::span<const double>(x), keisan::noalias(y));
+                using cd = std::complex<double>;
+                const cd poison(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::quiet_NaN());
+                std::vector<cd> mat_buf(n * n, poison);
+                for (std::size_t r = 0; r < n; ++r) {
+                    for (std::size_t c = 0; c < n; ++c) {
+                        if ((lower && r >= c) || (!lower && r <= c)) {
+                            const double re = static_cast<double>(fdp.ConsumeIntegralInRange<int>(-5, 5));
+                            const double im = (r == c)
+                                ? static_cast<double>(fdp.ConsumeIntegralInRange<int>(1, 7))
+                                : static_cast<double>(fdp.ConsumeIntegralInRange<int>(-5, 5));
+                            mat_buf[r * n + c] = cd(re, im);
+                        }
+                    }
                 }
-            }
-            for (std::size_t r = 0; r < n; ++r) {
-                if (!std::isfinite(y[r])) {
-                    fuzz_fail("SelfAdjointView matvec leaked poisoned opposite triangle");
+                keisan::MatrixView<const cd> M(n == 0 ? nullptr : mat_buf.data(), n, n);
+                std::vector<cd> x(n, cd(1.0, -0.5));
+                std::vector<cd> y(n, cd(0.0, 0.0));
+                std::vector<cd> dense_buf(n * n, cd(0.0, 0.0));
+                keisan::MatrixView<cd> DM(n == 0 ? nullptr : dense_buf.data(), n, n);
+                if (lower) {
+                    keisan::SelfAdjointView<keisan::MatrixView<const cd>, keisan::UpLo::Lower, true> H(M);
+                    if (n > 0) {
+                        keisan::to_dense(H, keisan::noalias(DM));
+                        keisan::matvec(H, std::span<const cd>(x), keisan::noalias(y));
+                    }
+                } else {
+                    keisan::SelfAdjointView<keisan::MatrixView<const cd>, keisan::UpLo::Upper, true> H(M);
+                    if (n > 0) {
+                        keisan::to_dense(H, keisan::noalias(DM));
+                        keisan::matvec(H, std::span<const cd>(x), keisan::noalias(y));
+                    }
                 }
-                for (std::size_t c = 0; c < n; ++c) {
-                    if (!std::isfinite(dense_buf[r * n + c]) || dense_buf[r * n + c] != dense_buf[c * n + r]) {
-                        fuzz_fail("SelfAdjointView to_dense symmetry or poison invariant violated");
+                for (std::size_t r = 0; r < n; ++r) {
+                    if (!std::isfinite(y[r].real()) || !std::isfinite(y[r].imag())) {
+                        fuzz_fail("SelfAdjointView Hermitian matvec leaked poisoned opposite triangle");
+                    }
+                    if (dense_buf[r * n + r].imag() != 0.0) {
+                        fuzz_fail("SelfAdjointView Hermitian to_dense did not project diagonal imag to zero");
+                    }
+                    for (std::size_t c = 0; c < n; ++c) {
+                        const cd v = dense_buf[r * n + c];
+                        const cd conj_t = std::conj(dense_buf[c * n + r]);
+                        if (!std::isfinite(v.real()) || !std::isfinite(v.imag()) || v != conj_t) {
+                            fuzz_fail("SelfAdjointView Hermitian to_dense invariant violated");
+                        }
                     }
                 }
             }

@@ -44,15 +44,6 @@ namespace keisan {
 
     namespace detail {
 
-        template<typename T>
-        struct is_tri_matrix_view : std::false_type {};
-
-        template<typename T, std::size_t Rows, std::size_t Cols>
-        struct is_tri_matrix_view<MatrixView<T, Rows, Cols>> : std::true_type {};
-
-        template<typename T>
-        inline constexpr bool is_tri_matrix_view_v = is_tri_matrix_view<std::remove_cvref_t<T>>::value;
-
         enum class TriangularCheckStatus : std::uint8_t {
             ok = 0,
             not_square,
@@ -271,30 +262,6 @@ namespace keisan {
             }
         }
 
-        template<typename T, std::size_t R, std::size_t C>
-        KEISAN_HOST_DEVICE inline void triangular_copy_contiguous_to_matrix_view(
-            const T* src,
-            MatrixView<T, R, C> dst
-        ) noexcept {
-            const std::size_t rows = dst.rows();
-            const std::size_t cols = dst.cols();
-            if (dst.is_contiguous()) {
-                T* d = dst.data();
-                const std::size_t total = rows * cols;
-                for (std::size_t i = 0; i < total; ++i) {
-                    d[i] = src[i];
-                }
-                return;
-            }
-            for (std::size_t r = 0; r < rows; ++r) {
-                T* drow = dst.data() + r * dst.row_stride();
-                const T* srow = src + r * cols;
-                for (std::size_t c = 0; c < cols; ++c) {
-                    drow[c] = srow[c];
-                }
-            }
-        }
-
     } // namespace detail
 
     // ============================================================================
@@ -303,7 +270,7 @@ namespace keisan {
 
     template<typename MatView, TriangularMode Mode = TriangularMode::Lower>
     class TriangularView {
-        static_assert(detail::is_tri_matrix_view_v<MatView>,
+        static_assert(detail::is_matrix_view_v<MatView>,
                       "keisan: TriangularView requires a keisan::MatrixView");
         static_assert(detail::triangular_mode_is_valid(Mode),
                       "keisan: TriangularView invalid TriangularMode");
@@ -338,7 +305,7 @@ namespace keisan {
 
         // Implicit conversion matching underlying MatrixView (const qualification and static -> dynamic)
         template<typename OtherMatView>
-            requires (detail::is_tri_matrix_view_v<OtherMatView> &&
+            requires (detail::is_matrix_view_v<OtherMatView> &&
                       !std::is_same_v<MatView, OtherMatView> &&
                       std::is_convertible_v<const OtherMatView&, MatView>)
         constexpr TriangularView(const TriangularView<OtherMatView, Mode>& other) noexcept
@@ -946,7 +913,7 @@ namespace keisan {
                         triangular_to_dense_noalias<Mode>(tri.data(), n, tri.row_stride(), tmp, n);
                     },
                     [&](const OutT* tmp) {
-                        triangular_copy_contiguous_to_matrix_view(tmp, dst);
+                        copy_contiguous_to_matrix_view(tmp, dst);
                     }
                 );
                 return;
@@ -995,7 +962,7 @@ namespace keisan {
                         triangular_scale_to_dense_noalias<Mode>(tri.data(), n, tri.row_stride(), alpha, tmp, n);
                     },
                     [&](const OutT* tmp) {
-                        triangular_copy_contiguous_to_matrix_view(tmp, dst);
+                        copy_contiguous_to_matrix_view(tmp, dst);
                     }
                 );
                 return;
@@ -1274,7 +1241,7 @@ namespace keisan {
                             T.data(), n, T.row_stride(), B.data(), k, B.row_stride(), tmp, k);
                     },
                     [&](const CT* tmp) {
-                        triangular_copy_contiguous_to_matrix_view(tmp, C);
+                        copy_contiguous_to_matrix_view(tmp, C);
                     }
                 );
                 return;
@@ -1321,7 +1288,7 @@ namespace keisan {
                             A.data(), m, n, A.row_stride(), T.data(), T.row_stride(), tmp, n);
                     },
                     [&](const CT* tmp) {
-                        triangular_copy_contiguous_to_matrix_view(tmp, C);
+                        copy_contiguous_to_matrix_view(tmp, C);
                     }
                 );
                 return;

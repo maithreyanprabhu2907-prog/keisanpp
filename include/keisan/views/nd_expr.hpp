@@ -1045,7 +1045,10 @@ namespace keisan {
         ) noexcept {
             using V = simd::SimdVec<T>;
             constexpr std::size_t W = V::width;
-            constexpr std::size_t Unroll = evaluator_traits<StorageT>::unroll_hint;
+            // Runtime contiguity is already verified by assign_nd_direct_impl; keep
+            // eval_traits_impl<TensorViewND>::is_contiguous = false (may be strided)
+            // and derive the unroll factor from cost_hint so 4x/2x unrolling is reachable.
+            constexpr std::size_t Unroll = compute_eval_unroll(true, true, evaluator_traits<StorageT>::cost_hint);
             std::size_t i = 0;
             if constexpr (Unroll >= 4) {
                 for (; i + 4 * W <= count; i += 4 * W) {

@@ -738,3 +738,8 @@ legacy_files:
     ported_to: keisan_roadmap_32_e2e_test::Roadmap32E2ETest.StructuredViewsRealComposedPipelineAndStatuses
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [views.diagonal, views.diagonal.solve, views.self_adjoint, views.triangular, views.triangular.matvec, views.triangular.solve, views.triangular.to_dense, views.triangular.product, roadmap32.e2e.composed]
+  - id: tests/unit/roadmap_32_e2e_test.cpp::ComplexHermitianStructuredPipelineZeroMalloc
+    status: ported
+    ported_to: keisan_roadmap_32_e2e_test::Roadmap32E2ETest.ComplexHermitianStructuredPipelineZeroMalloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [views.self_adjoint, views.triangular.solve, views.diagonal.solve, roadmap32.e2e.composed]
