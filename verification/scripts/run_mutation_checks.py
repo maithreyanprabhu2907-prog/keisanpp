@@ -113,7 +113,15 @@ def main() -> int:
     gtest_inc = args.build_dir / "_deps/googletest-src/googletest/include"
     lib_dir = args.build_dir / "lib"
     support_lib = args.build_dir / "tests/support/libkeisan_test_support.a"
-    for req in (gtest_inc, lib_dir / "libgtest.a", lib_dir / "libgtest_main.a", support_lib):
+    support_obj = args.build_dir / "tests/support/CMakeFiles/keisan_test_support.dir/zero_malloc.cpp.o"
+    if support_lib.exists():
+        support_artifact = support_lib
+    elif support_obj.exists():
+        support_artifact = support_obj
+    else:
+        print(f"error: missing build artifact {support_lib} or {support_obj}; build keisan_gtest_targets first", flush=True)
+        return 2
+    for req in (gtest_inc, lib_dir / "libgtest.a", lib_dir / "libgtest_main.a"):
         if not req.exists():
             print(f"error: missing build artifact {req}; build keisan_gtest_targets first", flush=True)
             return 2
@@ -141,7 +149,7 @@ def main() -> int:
                 f"-I{ROOT / 'tests'}",
                 f"-isystem{gtest_inc}",
                 str(ROOT / mutant.test_src),
-                str(support_lib),
+                str(support_artifact),
                 str(lib_dir / "libgtest_main.a"),
                 str(lib_dir / "libgtest.a"),
                 "-fopenmp",

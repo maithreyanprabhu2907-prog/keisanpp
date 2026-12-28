@@ -1370,6 +1370,15 @@ namespace keisan {
             }
         }
 
+#if !defined(__SYCL_DEVICE_ONLY__)
+        template<typename T, typename U>
+        KEISAN_NOINLINE inline void assign_dyn_contiguous_memmove(
+            T* dst_ptr, const U* src_ptr, std::size_t total
+        ) noexcept {
+            std::memmove(dst_ptr, src_ptr, total * sizeof(T));
+        }
+#endif
+
         template<typename T, typename U, typename Scratch>
             requires (!std::is_const_v<T> && is_valid_numeric_v<T> && is_valid_numeric_v<std::remove_cv_t<U>>)
         KEISAN_HOST_DEVICE_INLINE void assign_dyn_impl(
@@ -1399,7 +1408,7 @@ namespace keisan {
             if constexpr (std::is_same_v<T, std::remove_cv_t<U>> && std::is_trivially_copyable_v<T>) {
                 if (same_shape && dst.is_contiguous() && src.is_contiguous()) {
                     if (dst.data() != src.data()) {
-                        std::memmove(dst.data(), src.data(), total * sizeof(T));
+                        assign_dyn_contiguous_memmove(dst.data(), src.data(), total);
                     }
                     return;
                 }

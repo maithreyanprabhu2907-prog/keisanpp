@@ -1232,26 +1232,38 @@ namespace keisan::simd {
         // exp(2*kSat) saturates 1 - 2/(e+1) to exact 1.0 in IEEE-754.
         const SimdVec<T> ax_safe = min(SimdVec<T>(kSat), ax);
         SimdVec<T> mag;
-        if (any_of(small)) {
-            const SimdVec<T> s = ax_safe * ax_safe;
-            SimdVec<T> p;
-            if constexpr (std::is_same_v<T, float>) {
-                p = estrin(s, math_detail::kTanhPolyF32);
+        if constexpr (std::is_same_v<T, double>) {
+            const SimdVec<double> e = expm1(ax_safe + ax_safe);
+            const SimdVec<double> res_med = e / (e + SimdVec<double>(2.0));
+            if (any_of(small)) {
+                const SimdVec<double> s = ax_safe * ax_safe;
+                const SimdVec<double> p = estrin(s, math_detail::kTanhPolyF64);
+                const SimdVec<double> res_small = fma_op(ax_safe * s, p, ax_safe);
+                if (all_of(small)) {
+                    return copysign_pos(res_small, x);
+                }
+                mag = select(small, res_small, res_med);
             } else {
-                p = estrin(s, math_detail::kTanhPolyF64);
+                mag = res_med;
             }
-            const SimdVec<T> res_small = fma_op(ax_safe * s, p, ax_safe);
-            if (all_of(small)) {
-                return copysign_pos(res_small, x);
-            }
-            const SimdVec<T> e = math_detail::exp_fast_normal(ax_safe + ax_safe);
-            const SimdVec<T> res_med = fma_op(SimdVec<T>(T{-2}), SimdVec<T>(T{1}) / (e + SimdVec<T>(T{1})), SimdVec<T>(T{1}));
-            mag = select(small, res_small, res_med);
+            return select(is_nan(x), x, copysign_pos(mag, x));
         } else {
-            const SimdVec<T> e = math_detail::exp_fast_normal(ax_safe + ax_safe);
-            mag = fma_op(SimdVec<T>(T{-2}), SimdVec<T>(T{1}) / (e + SimdVec<T>(T{1})), SimdVec<T>(T{1}));
+            if (any_of(small)) {
+                const SimdVec<T> s = ax_safe * ax_safe;
+                const SimdVec<T> p = estrin(s, math_detail::kTanhPolyF32);
+                const SimdVec<T> res_small = fma_op(ax_safe * s, p, ax_safe);
+                if (all_of(small)) {
+                    return copysign_pos(res_small, x);
+                }
+                const SimdVec<T> e = math_detail::exp_fast_normal(ax_safe + ax_safe);
+                const SimdVec<T> res_med = fma_op(SimdVec<T>(T{-2}), SimdVec<T>(T{1}) / (e + SimdVec<T>(T{1})), SimdVec<T>(T{1}));
+                mag = select(small, res_small, res_med);
+            } else {
+                const SimdVec<T> e = math_detail::exp_fast_normal(ax_safe + ax_safe);
+                mag = fma_op(SimdVec<T>(T{-2}), SimdVec<T>(T{1}) / (e + SimdVec<T>(T{1})), SimdVec<T>(T{1}));
+            }
+            return select(is_nan(x), x, copysign_pos(mag, x));
         }
-        return select(is_nan(x), x, copysign_pos(mag, x));
     }
 
 } // namespace keisan::simd

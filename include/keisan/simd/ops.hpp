@@ -22,7 +22,9 @@ namespace keisan::simd {
     [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> fms(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
         return fma(a, b, -c);
     }
+#endif
 
+    // Generic min_nan/max_nan fallbacks (non-template float/double overloads in neon.hpp take precedence).
     template<typename T>
     [[nodiscard]] KEISAN_FORCE_INLINE constexpr SimdVec<T> min_nan(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
         return select((b < a) || (b != b), b, a);
@@ -60,6 +62,5 @@ namespace keisan::simd {
         }
         return res;
     }
-#endif
 
 } // namespace keisan::simd

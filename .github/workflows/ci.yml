@@ -139,7 +139,8 @@ jobs:
             keisan_support_pilot_test \
             keisan_views_kmem_contract_test \
             keisan_core_math_contract_test \
-            keisan_reduce_contract_test
+            keisan_reduce_contract_test \
+            keisan_e2e_test
           ctest --test-dir build-fast -L fast --output-on-failure
           python3 verification/scripts/check_contract_linkage.py \
             --gate fast build-fast/gtest-json/*.json
@@ -159,7 +160,8 @@ jobs:
             keisan_support_pilot_test \
             keisan_views_kmem_contract_test \
             keisan_core_math_contract_test \
-            keisan_reduce_contract_test
+            keisan_reduce_contract_test \
+            keisan_e2e_test
           ctest --test-dir build-fast-asan -L fast --output-on-failure
 
   full-gate:
