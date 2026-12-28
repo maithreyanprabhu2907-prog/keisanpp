@@ -7,6 +7,7 @@
  * general cache-blocked Level-3 BLAS GEMM (C = alpha * op(A) * op(B) + beta * C).
  */
 
+#include "gemm/checks.hpp"
 #include "gemm/pack.hpp"
 #include "gemm/micro_kernel.hpp"
 #include "gemm/gemm.hpp"

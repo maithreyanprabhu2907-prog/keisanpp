@@ -4,6 +4,7 @@
 // L1/L2/L3 cache-panel block geometry and contiguous micro-panel packing
 // routines for cache-blocked Level-3 BLAS GEMM (GEBP-style).
 
+#include "checks.hpp"
 #include "../ksimd.hpp"
 
 #include <algorithm>
@@ -38,51 +39,26 @@ namespace keisan {
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr std::size_t round_up_mult(
             std::size_t value, std::size_t mult
         ) noexcept {
-            if (mult <= 1) {
-                return value;
-            }
-            const std::size_t rem = value % mult;
-            if (rem == 0) {
-                return value;
-            }
-            const std::size_t add = mult - rem;
-            if (value > std::numeric_limits<std::size_t>::max() - add) {
-                return value;
-            }
-            return value + add;
+            std::size_t out = 0;
+            return gemm_round_up_mult_checked(value, mult, out) ? out : value;
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr std::size_t round_down_mult(
             std::size_t value, std::size_t mult
         ) noexcept {
-            if (mult <= 1) {
-                return value;
-            }
-            return (value / mult) * mult;
+            return gemm_round_down_mult(value, mult);
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr bool mul_overflows(
             std::size_t a, std::size_t b, std::size_t& out
         ) noexcept {
-            if (a == 0 || b == 0) {
-                out = 0;
-                return false;
-            }
-            if (a > std::numeric_limits<std::size_t>::max() / b) {
-                return true;
-            }
-            out = a * b;
-            return false;
+            return !gemm_checked_mul(a, b, out);
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr bool add_overflows(
             std::size_t a, std::size_t b, std::size_t& out
         ) noexcept {
-            if (a > std::numeric_limits<std::size_t>::max() - b) {
-                return true;
-            }
-            out = a + b;
-            return false;
+            return !gemm_checked_add(a, b, out);
         }
 
         template<typename T>
@@ -231,29 +207,16 @@ namespace keisan {
         std::size_t k,
         const GemmBlockParams& params = default_gemm_block_params<T>()
     ) {
-        if (m == 0 || n == 0 || k == 0) {
-            return 0;
-        }
-        const std::size_t mr = params.mr == 0 ? 1 : params.mr;
-        const std::size_t nr = params.nr == 0 ? 1 : params.nr;
-        const std::size_t mc = std::min(m, params.mc == 0 ? m : params.mc);
-        const std::size_t kc = std::min(k, params.kc == 0 ? k : params.kc);
-        const std::size_t nc = std::min(n, params.nc == 0 ? n : params.nc);
-        const std::size_t mc_pad = detail::round_up_mult(mc, mr);
-        const std::size_t nc_pad = detail::round_up_mult(nc, nr);
-
-        std::size_t pack_a = 0;
-        std::size_t pack_b = 0;
-        std::size_t total = 0;
-        if (detail::mul_overflows(mc_pad, kc, pack_a) ||
-            detail::mul_overflows(kc, nc_pad, pack_b) ||
-            detail::add_overflows(pack_a, pack_b, total)) {
+        detail::GemmPanelLayout layout{};
+        if (detail::compute_gemm_panel_layout_checked(
+                m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc, layout
+            ) != detail::GemmCheckStatus::ok) {
 #if !defined(KEISAN_NO_CHECKS)
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: gemm scratch size overflow");
 #endif
             return 0;
         }
-        return total;
+        return layout.total_elems;
     }
 
 } // namespace keisan

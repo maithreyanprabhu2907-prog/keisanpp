@@ -123,32 +123,26 @@ namespace keisan {
             std::size_t ldc
         ) {
 #if !defined(KEISAN_NO_CHECKS)
-            if (m == 0 || n == 0) {
-                return;
-            }
-            if (C == nullptr) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm null output pointer C");
-                return;
-            }
-            if (ldc < n) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm ldc must be >= n");
-                return;
-            }
-            if (k == 0) {
-                return;
-            }
-            if (A == nullptr || B == nullptr) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm null input pointer A or B");
-                return;
-            }
-            const std::size_t min_lda = (op_a == Transpose::NoTrans) ? k : m;
-            const std::size_t min_ldb = (op_b == Transpose::NoTrans) ? n : k;
-            if (lda < min_lda) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm lda smaller than required inner stride");
-                return;
-            }
-            if (ldb < min_ldb) {
-                KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm ldb smaller than required inner stride");
+            const GemmCheckStatus st = check_gemm_matrix_args(
+                op_a != Transpose::NoTrans,
+                op_b != Transpose::NoTrans,
+                m, n, k, A, lda, B, ldb, C, ldc
+            );
+            if (st != GemmCheckStatus::ok) {
+                if (st == GemmCheckStatus::null_pointer) {
+                    const char* msg = (C == nullptr)
+                        ? "keisan: gemm null output pointer C"
+                        : "keisan: gemm null input pointer A or B";
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, msg);
+                } else if (ldc < n) {
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm ldc must be >= n");
+                } else {
+                    const std::size_t min_lda = (op_a == Transpose::NoTrans) ? k : m;
+                    const char* msg = (lda < min_lda)
+                        ? "keisan: gemm lda smaller than required inner stride"
+                        : "keisan: gemm ldb smaller than required inner stride";
+                    KEISAN_THROW_OR_ABORT(std::invalid_argument, msg);
+                }
                 return;
             }
 #else
@@ -336,42 +330,31 @@ namespace keisan {
             return;
         }
 
-        const std::size_t mr = params.mr == 0 ? 1 : params.mr;
-        const std::size_t nr = params.nr == 0 ? 1 : params.nr;
-        const std::size_t mc = std::min(m, params.mc == 0 ? m : params.mc);
-        const std::size_t kc = std::min(k, params.kc == 0 ? k : params.kc);
-        const std::size_t nc = std::min(n, params.nc == 0 ? n : params.nc);
-        const std::size_t mc_pad = detail::round_up_mult(mc, mr);
-        const std::size_t nc_pad = detail::round_up_mult(nc, nr);
-        std::size_t pack_a_sz = 0;
-        std::size_t pack_b_sz = 0;
-        std::size_t need = 0;
-        if (!detail::checked_size_mul(mc_pad, kc, pack_a_sz) ||
-            !detail::checked_size_mul(kc, nc_pad, pack_b_sz) ||
-            !detail::checked_size_add(pack_a_sz, pack_b_sz, need) ||
-            (mc_pad % mr != 0) || (nc_pad % nr != 0)) [[unlikely]] {
+        detail::GemmPanelLayout layout{};
+        if (detail::compute_gemm_panel_layout_checked(
+                m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc, layout
+            ) != detail::GemmCheckStatus::ok) [[unlikely]] {
 #if !defined(KEISAN_NO_CHECKS)
             KEISAN_THROW_OR_ABORT(std::overflow_error, "keisan: gemm scratch panel size overflow");
 #endif
             return;
         }
 #if !defined(KEISAN_NO_CHECKS)
-        if (scratch.size() < need) {
+        if (detail::check_gemm_scratch_capacity(scratch.size(), layout.total_elems) !=
+            detail::GemmCheckStatus::ok) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm scratch span too small");
             return;
         }
-#else
-        (void)need;
 #endif
         GemmBlockParams eff = params;
-        eff.mr = mr;
-        eff.nr = nr;
-        eff.mc = mc;
-        eff.kc = kc;
-        eff.nc = nc;
+        eff.mr = layout.mr;
+        eff.nr = layout.nr;
+        eff.mc = layout.mc;
+        eff.kc = layout.kc;
+        eff.nc = layout.nc;
         detail::gemm_dispatch_with_panels(
             op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
-            scratch.data(), scratch.data() + pack_a_sz, eff
+            scratch.data(), scratch.data() + layout.pack_a_elems, eff
         );
     }
 

@@ -51,7 +51,7 @@ run_case() {
 # Unbounded CHC proofs (sea pf, Glossary "Proved" tier):
 #   kmem, views, kcore, kcore_overlap
 # Bounded-safety BMC checks (sea bpf --bmc=opsem --bound=..., NOT unbounded CHC "Proved"):
-#   views_bv, views_nd, views_nd_offset, views_nd_ops, nd_broadcast, views_noalias_2d/3d/nd/disjoint/signed/reversed, self_adjoint_view, diagonal_view, triangular_view, sparse, noalias, ktensor_bounds, ktensor_lu, sparse_spmv
+#   views_bv, views_nd, views_nd_offset, views_nd_ops, nd_broadcast, views_noalias_2d/3d/nd/disjoint/signed/reversed, self_adjoint_view, diagonal_view, triangular_view, sparse, noalias, ktensor_bounds, ktensor_lu, sparse_spmv, gemm_checks_{args,layout,offset}, matrix_free_checks_{coloring,bounds,loop_scratch}
 run_case "kmem" "verification/seahorn/seahorn_kmem.cpp" "sea pf" ""
 run_case "views" "verification/seahorn/seahorn_views.cpp" "sea pf" ""
 run_case "views_bv" "verification/seahorn/seahorn_views_bv.cpp" "sea bpf" ""
@@ -75,5 +75,11 @@ run_case "noalias" "verification/seahorn/seahorn_noalias.cpp" "sea bpf" "--with-
 run_case "ktensor_bounds" "verification/seahorn/seahorn_ktensor_bounds.cpp" "sea bpf" "--bmc=opsem --bound=9"
 run_case "ktensor_lu" "verification/seahorn/seahorn_ktensor_lu.cpp" "sea bpf" "--bmc=opsem --bound=9"
 run_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-fno-builtin"
+run_case "gemm_checks_args" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=0"
+run_case "gemm_checks_layout" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=1"
+run_case "gemm_checks_offset" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=2"
+run_case "matrix_free_checks_coloring" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=0"
+run_case "matrix_free_checks_bounds" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=1"
+run_case "matrix_free_checks_loop_scratch" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=2"
 
-echo "[seahorn] All 23 SeaHorn verification suites passed (unsat + non-vacuous sat)."
+echo "[seahorn] All 29 SeaHorn verification suites passed (unsat + non-vacuous sat)."

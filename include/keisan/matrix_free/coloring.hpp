@@ -6,6 +6,7 @@
 // Uses CSR DoF->entity incidence so coloring is O(sum of degrees) and strictly
 // conflict-free for any number of colors (zero atomics, zero data races).
 
+#include "checks.hpp"
 #include "../ksimd.hpp"
 #include "../kmem.hpp"
 #include "cell_batch.hpp"
@@ -71,7 +72,9 @@ namespace keisan::matrix_free {
             return 0;
         }
 #if !defined(KEISAN_NO_CHECKS)
-        if (out_ordered_ids.size() < num_entities || out_color_offsets.size() < num_entities + 1) {
+        if (detail::check_coloring_output_bounds(
+                num_entities, out_ordered_ids.size(), out_color_offsets.size()
+            ) != detail::MatrixFreeCheckStatus::ok) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: color_entities_exact output buffer too small");
             return 0;
         }
@@ -177,8 +180,15 @@ namespace keisan::matrix_free {
                 return part;
             }
             // Compute exact arena bytes required (with generous alignment slack).
-            const std::size_t elems = (num_dofs + 1) + num_dofs + 2 * num_entities + total_incidence;
-            const std::size_t arena_bytes = elems * sizeof(std::size_t) + 1024;
+            std::size_t arena_bytes = 0;
+            if (compute_coloring_arena_bytes_checked(
+                    num_entities, num_dofs, total_incidence, 1024, arena_bytes
+                ) != MatrixFreeCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+                KEISAN_THROW_OR_ABORT(std::length_error, "keisan: coloring arena size overflow");
+#endif
+                return part;
+            }
             WorkspaceArena arena(arena_bytes);
             part.ordered_ids.resize(num_entities);
             part.color_offsets.resize(num_entities + 1);
@@ -199,7 +209,15 @@ namespace keisan::matrix_free {
         const MeshCellConnectivity& mesh,
         std::size_t num_dofs
     ) {
-        const std::size_t incidence = mesh.num_cells * mesh.dofs_per_cell;
+        std::size_t incidence = 0;
+        if (detail::compute_cell_incidence_checked(
+                mesh.num_cells, mesh.dofs_per_cell, incidence
+            ) != detail::MatrixFreeCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: cell coloring incidence overflow");
+#endif
+            return ColorPartition{};
+        }
         return detail::build_coloring_owning(
             mesh.num_cells, num_dofs, incidence,
             [&](std::size_t cell, auto&& emit) noexcept {
@@ -217,7 +235,15 @@ namespace keisan::matrix_free {
         std::span<const InteriorFaceInfo> faces,
         std::size_t num_dofs
     ) {
-        const std::size_t incidence = faces.size() * 2 * mesh.dofs_per_cell;
+        std::size_t incidence = 0;
+        if (detail::compute_interior_face_incidence_checked(
+                faces.size(), mesh.dofs_per_cell, incidence
+            ) != detail::MatrixFreeCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: interior face coloring incidence overflow");
+#endif
+            return ColorPartition{};
+        }
         return detail::build_coloring_owning(
             faces.size(), num_dofs, incidence,
             [&](std::size_t fid, auto&& emit) noexcept {
@@ -238,7 +264,15 @@ namespace keisan::matrix_free {
         std::span<const BoundaryFaceInfo> bfaces,
         std::size_t num_dofs
     ) {
-        const std::size_t incidence = bfaces.size() * mesh.dofs_per_cell;
+        std::size_t incidence = 0;
+        if (detail::compute_cell_incidence_checked(
+                bfaces.size(), mesh.dofs_per_cell, incidence
+            ) != detail::MatrixFreeCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: boundary face coloring incidence overflow");
+#endif
+            return ColorPartition{};
+        }
         return detail::build_coloring_owning(
             bfaces.size(), num_dofs, incidence,
             [&](std::size_t fid, auto&& emit) noexcept {

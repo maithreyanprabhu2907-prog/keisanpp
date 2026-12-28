@@ -62,14 +62,17 @@ namespace keisan::matrix_free {
         std::size_t max_threads = 1
     ) {
         const std::size_t n_dofs = mesh.dofs_per_cell;
-        const std::size_t slot_elems = 2 * n_dofs * LaneWidth;
         const std::size_t eff_threads = std::max<std::size_t>(1, max_threads);
+        std::size_t slot_elems = 0;
 #if !defined(KEISAN_NO_CHECKS)
-        if (scratch.size() < slot_elems * eff_threads) {
+        if (detail::check_loop_scratch_capacity(
+                scratch.size(), 2, n_dofs, LaneWidth, eff_threads, slot_elems
+            ) != detail::MatrixFreeCheckStatus::ok) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: cell_loop scratch buffer too small");
             return;
         }
 #else
+        slot_elems = 2 * n_dofs * LaneWidth;
         (void)slot_elems;
         (void)eff_threads;
 #endif
@@ -171,14 +174,17 @@ namespace keisan::matrix_free {
         std::size_t max_threads = 1
     ) {
         const std::size_t buf_elems = dofs_per_face * LaneWidth;
-        const std::size_t slot_elems = 4 * buf_elems;
         const std::size_t eff_threads = std::max<std::size_t>(1, max_threads);
+        std::size_t slot_elems = 0;
 #if !defined(KEISAN_NO_CHECKS)
-        if (scratch.size() < slot_elems * eff_threads) {
+        if (detail::check_loop_scratch_capacity(
+                scratch.size(), 4, dofs_per_face, LaneWidth, eff_threads, slot_elems
+            ) != detail::MatrixFreeCheckStatus::ok) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: interior_face_loop scratch buffer too small");
             return;
         }
 #else
+        slot_elems = 4 * buf_elems;
         (void)slot_elems;
         (void)eff_threads;
 #endif
@@ -305,14 +311,17 @@ namespace keisan::matrix_free {
         std::size_t max_threads = 1
     ) {
         const std::size_t buf_elems = dofs_per_face * LaneWidth;
-        const std::size_t slot_elems = 2 * buf_elems;
         const std::size_t eff_threads = std::max<std::size_t>(1, max_threads);
+        std::size_t slot_elems = 0;
 #if !defined(KEISAN_NO_CHECKS)
-        if (scratch.size() < slot_elems * eff_threads) {
+        if (detail::check_loop_scratch_capacity(
+                scratch.size(), 2, dofs_per_face, LaneWidth, eff_threads, slot_elems
+            ) != detail::MatrixFreeCheckStatus::ok) {
             KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: boundary_face_loop scratch buffer too small");
             return;
         }
 #else
+        slot_elems = 2 * buf_elems;
         (void)slot_elems;
         (void)eff_threads;
 #endif
