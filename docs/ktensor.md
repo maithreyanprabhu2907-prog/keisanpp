@@ -11,6 +11,7 @@ Dense matrix-vector products, 3D grid contractions, batched small-system solvers
 | [`contract_axis`](#contract_axis) | Square 3D contraction along X, Y, or Z |
 | [`contract_axis_rectangular`](#contract_axis_rectangular) | Rectangular 3D contraction |
 | [`contract_axis_batched`](#contract_axis_batched) | 3D contraction across a batch |
+| [`contract_nd`](#contract_nd) | Arbitrary-rank N-D tensor contraction (uses promoted `TensorViewND`/`DynTensorView`) |
 | [`solve_batched_soa`](#solve_batched_soa) | Solve many small systems at once |
 | [`lu_factor_batched_soa` / `lu_solve_batched_soa`](#lu_factor_batched_soa--lu_solve_batched_soa) | Factor once, solve many |
 | [`gather` / `scatter_add`](#gather--scatter_add) | Indexed copy and accumulation |
@@ -38,6 +39,10 @@ Dense matrix-vector products, 3D grid contractions, batched small-system solvers
 ## `contract_axis_batched`
 
 `contract_axis_batched<Axis, ...>(D, in, out, nx, ny, nz, batch)` runs the contraction over `batch` tensors. Both flat-buffer and `std::span<TensorView3D>` overloads exist.
+
+## `contract_nd`
+
+`contract_nd(A, axes_A, B, axes_B, C [, scratch | arena])` contracts arbitrary-rank `TensorViewND` and `DynTensorView` views (canonically defined in [`include/keisan/views/tensor_view_nd.hpp`](../include/keisan/views/tensor_view_nd.hpp) and re-exported by `contract_nd.hpp`). Supports `keisan::noalias(C)` to skip runtime overlap checks and assert signed bounding-range disjointness in checked debug builds.
 
 ## `solve_batched_soa`
 

@@ -14,6 +14,8 @@
 | [`assign_into`](kcore.md#assign_into) | `assign_into(ptr, n, expr)` | Compute `expr` into a raw pointer (SYCL GPU safe; runtime only) |
 | [`assign_stream`](kcore.md#assign_stream) | `assign_stream(dst, expr)` | Write huge arrays straight to RAM (skips CPU cache) |
 | [`assign_parallel`](kcore.md#assign_parallel) | `assign_parallel(dst, expr)` | Multi-threaded `assign` using OpenMP |
+| [`noalias`](kcore.md#noalias--evaluator_traits) | `noalias(dst) <<= expr` | Disjoint-destination proxy (skips overlap detection; debug-asserts disjointness) |
+| [`evaluator_traits`](kcore.md#noalias--evaluator_traits) | `evaluator_traits<Expr>` | Compile-time contiguity, stride, alignment, cost, and unroll hints |
 | [`<<=`, `+=`, `-=`, `*=`, `/=`](kcore.md#compound-assignment) | `dst <<= expr`, `dst += expr` | Assign or update a vector, span, `StridedSpan`, or array in place |
 | [`+`, `-`, `*`, `/`](kcore.md#arithmetic-operators) | `a + b * c` | Combine vectors and numbers without creating temps |
 | [`fma`](kcore.md#fma) | `fma(a, b, c)` | Compute `a * b + c` in one step |
@@ -73,9 +75,15 @@
 
 | Name | Usage | What it does |
 |---|---|---|
-| [`MatrixView`](views.md#types) | `MatrixView<T>(ptr, rows, cols)` | Row-major 2D view with optional static extents and `std::mdspan` interop |
-| [`TensorView3D`](views.md#types) | `TensorView3D<T>(ptr, nx, ny, nz)` | X-fastest, Z-slowest 3D view |
-| [`matvec` / `contract_axis`](views.md#operations) | `matvec(view, x, y)` | View overloads that accept strided subviews and scratch/arena storage |
+| [`MatrixView`](views.md#types) | `MatrixView<T>(ptr, rows, cols)` | Row-major 2D view with optional static extents, `view_as_nd()`, and `std::mdspan` interop |
+| [`TensorView3D`](views.md#types) | `TensorView3D<T>(ptr, nx, ny, nz)` | X-fastest, Z-slowest 3D view with `view_as_nd()` |
+| [`TensorViewND` / `DynTensorView`](views.md#types) | `TensorViewND<T, R>(...)` | Canonical arbitrary-rank views with `slice`, `reverse`, `permute`, `transpose`, `reshape`, `squeeze`, `unsqueeze`, and `std::mdspan` interop |
+| [`broadcast_to` / lazy N-D exprs](views.md#strided-n-d-view-ops--lazy-broadcasting-viewstensor_view_ndhpp-viewsnd_exprhpp) | `broadcast_to(v, shape)` / `dst <<= a + b` | NumPy-rule lazy broadcasting AST over `TensorViewND` (`TriviallyCopyable`, zero alloc) |
+| [`DiagonalView`](views.md#structured-matrix-views) | `DiagonalView<T>(span)` | Non-owning diagonal view: `matvec`, `diagonal_solve`, `diagonal_left_scale`, `diagonal_right_scale`, `to_dense` |
+| [`TriangularView`](views.md#structured-matrix-views) | `TriangularView<M, Mode>(mat)` | Non-owning triangular view (`Lower`/`Upper`/`UnitLower`/`UnitUpper`): `matvec`, `triangular_solve`, copy/scale, `triangular_product`, `to_dense` |
+| [`SelfAdjointView`](views.md#structured-matrix-views) | `SelfAdjointView<M, UpLo, Herm>(mat)` | Non-owning symmetric/Hermitian view: `matvec`, `self_adjoint_product`, `to_dense` |
+| [`StructuredSolveStatus`](views.md#types) | `ok` / `singular` / `non_finite` | Explicit status returned by `diagonal_solve` and `triangular_solve` (output untouched on failure) |
+| [`matvec` / `gemm` / `contract_axis` / `contract_nd`](views.md#operations) | `matvec(view, x, noalias(y))` | View overloads supporting strided subviews, scratch/arena, and `keisan::noalias(dst)` |
 
 ---
 

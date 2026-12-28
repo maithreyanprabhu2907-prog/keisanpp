@@ -212,11 +212,11 @@ bash verification/scripts/run_all.sh
 bash verification/scripts/test_proof_mutants.sh   # negative/mutation sanity checks
 ```
 
-- **SeaHorn (LLVM IR, Podman/Docker, pinned `@sha256:c5c595f8...`):** 9 suites (`kmem`, `views`, `views_bv`, `sparse`, `kcore`, `kcore_overlap`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`) — all `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`, `Proved`).
+- **SeaHorn (LLVM IR, Podman/Docker, pinned `@sha256:c5c595f8...`; override with `KEISAN_SEAHORN_IMAGE`):** 23 suites — 4 unbounded CHC `sea pf` suites (`kmem`, `views`, `kcore`, `kcore_overlap`; `Proved`) and 19 bounded-safety BMC `sea bpf` suites (`views_bv`, `views_nd`, `views_nd_offset`, `views_nd_ops`, `nd_broadcast`, `views_noalias_{2d,3d,nd,disjoint,signed,reversed}`, `self_adjoint_view`, `diagonal_view`, `triangular_view`, `sparse`, `noalias`, `ktensor_bounds`, `ktensor_lu`, `sparse_spmv`; `Tested` bounded-safety BMC per [GLOSSARY.md](../GLOSSARY.md)). All 23 report `unsat` + non-vacuous (`sat` under `KEISAN_VACUITY_CHECK`).
 - **Lean 4 (`verification/lean/`):** 7 modules (`OverflowAndCsr`, `ReductionTree`, `SolverStates`, `KCoreAst`, `KSimdRefinement`, `KTensorOps`, `SparseKrylov`), 24 model-level theorems, zero `sorry`/`admit`/`axiom` declarations in source (`Proved` for the stated Lean models — see [Lean Model Scope](#lean-model-scope)).
-- **Alive2 (`verification/alive2/`):** `ksimd_equiv.cpp` (9/9 `<4 x double>` and `<8 x float>` ops) and `soa_chunk_equiv.cpp` (2/2 SoA singular-lane preservation & `first_true_lane` min-failed-index) (`Equivalence-Checked`).
+- **Alive2 (`verification/alive2/`, `Equivalence-Checked`):** 10 harnesses run by `run_all.sh` (`ksimd_equiv`, `soa_chunk_equiv`, `nd_offset_equiv`, `nd_strided_offset_equiv`, `nd_broadcast_equiv`, `noalias_assign_equiv`, `views_noalias_equiv`, `self_adjoint_view_equiv`, `diagonal_view_equiv`, `triangular_view_equiv`) — all passing with `0 incorrect`, `0 failed-to-prove`, and `0 Alive2 errors`.
 - **FPTaylor (`verification/fptaylor/`) + 256-bit MPFR (`tests/differential/mpfr/mpfr_oracle_test.cpp`):** Worst-case IEEE-754 round-off bounds for `OpFma`, `NeumaierAcc`, and `fast_reduce_4` (`Round-Off Bounded`).
-- **CTest Macro Matrix & Fuzz Replay:** `Tested`.
+- **CTest Macro Matrix, E2E & Fuzz Replay (`Tested`):** Full 18-target macro matrix, `keisan_roadmap_32_e2e_test`, 22+ debug-abort death tests, and extended `fuzz_views` / `fuzz_kcore` deterministic corpus replay (covering N-D ops, negative strides, broadcasting, `noalias`, all 4 `TriangularMode` values, and real/Hermitian `SelfAdjointView`).
 
 Machine-readable gate summary: [`verification/reports/assurance-report.json`](../verification/reports/assurance-report.json).
 

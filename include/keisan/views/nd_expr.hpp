@@ -1037,8 +1037,8 @@ namespace keisan {
         // ====================================================================
 
         template<bool RestrictDst, typename T, std::size_t Rank, typename StorageT>
-#if !defined(__SYCL_DEVICE_ONLY__)
-        // Keep the full-tensor flat SIMD loop out-of-line on host so GCC does not clone
+#if defined(__GNUC__) && !defined(__clang__) && !defined(__SYCL_DEVICE_ONLY__)
+        // Keep the full-tensor flat SIMD loop out-of-line on GCC so it does not clone
         // unreachable unrolled branches into small fixed-size callers (-Warray-bounds).
         KEISAN_NOINLINE
 #endif

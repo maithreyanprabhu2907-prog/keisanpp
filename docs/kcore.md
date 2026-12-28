@@ -12,6 +12,8 @@ Write normal math like `u + 0.5 * f`. `keisan` combines the whole formula into *
 | [`assign_into`](#assign_into) | Compute an expression into a raw pointer (SYCL GPU safe; runtime only) |
 | [`assign_stream`](#assign_stream) | Write huge arrays straight to RAM (skips CPU cache) |
 | [`assign_parallel`](#assign_parallel) | Multi-threaded `assign` using OpenMP |
+| [`noalias`](#noalias--evaluator_traits) | Opt-in disjoint-destination proxy skipping runtime overlap detection |
+| [`evaluator_traits`](#noalias--evaluator_traits) | Lightweight compile-time contiguity, stride, alignment, cost, and unroll traits |
 | [`+=`, `-=`, `*=`, `/=`](#compound-assignment) | Update a `vector`, `span`, `StridedSpan`, or `array` in place |
 | [`+`, `-`, `*`, `/`](#arithmetic-operators) | Build vector math formulas with zero temp allocations |
 | [`fma`](#fma) | Compute `a * b + c` in one step |
@@ -106,6 +108,17 @@ keisan::assign_parallel(out, keisan::sin(u) * keisan::exp(-f));
 - `std::vector`: without `KEISAN_STRICT_ZERO_MALLOC`, `resize()` may allocate if capacity is too small. With it, a capacity shortfall throws `std::length_error`.
 
 </details>
+
+---
+
+## `noalias` & `evaluator_traits`
+```cpp
+keisan::noalias(dst) <<= expr;
+keisan::noalias(dst) += expr;   // also -=, *=, /=
+```
+Returns a lightweight, non-owning, `TriviallyCopyable` `NoAliasProxy<Dst>` for mutable `std::vector`, `std::array`, `std::span`, `StridedSpan`, and view destinations (`MatrixView`, `TensorView3D`, `TensorViewND`, `DynTensorView`, `TriangularView`). Assigning through `noalias(dst)` skips runtime overlap classification, retains shape/capacity validation, and asserts disjointness via `KEISAN_ASSERT_NO_ALIAS` / `KEISAN_ASSERT_ND_NO_ALIAS` in checked debug builds (compiling to zero extra overhead under `KEISAN_NO_CHECKS` / `NDEBUG`). Non-`noalias` assignments keep full runtime overlap protection.
+
+`keisan::evaluator_traits<Expr>` exposes compile-time `is_contiguous`, `has_unit_inner_stride`, `alignment`, `cost_hint`, `unroll_hint`, `is_trivially_copyable`, `is_sycl_compatible`, and `static_extent` for AST operands without breaking `TriviallyCopyable` / SYCL capture.
 
 ---
 

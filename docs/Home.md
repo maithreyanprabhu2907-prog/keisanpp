@@ -2,7 +2,7 @@
 
 # `keisan++` (`keisan`) Wiki
 
-**Fast, zero-allocation hot-loop C++20 vector, small-matrix, and sparse math** in modular header-only form: umbrella [`include/keisan/keisan.hpp`](../include/keisan/keisan.hpp) includes [`kcore.hpp`](../include/keisan/kcore.hpp), [`kmem.hpp`](../include/keisan/kmem.hpp), [`ksimd.hpp`](../include/keisan/ksimd.hpp), [`kreduce.hpp`](../include/keisan/kreduce.hpp), [`ktensor.hpp`](../include/keisan/ktensor.hpp), [`views.hpp`](../include/keisan/views.hpp), and [`sparse.hpp`](../include/keisan/sparse.hpp).
+**Fast, zero-allocation hot-loop C++20 vector, small-matrix, and sparse math** in modular header-only form: umbrella [`include/keisan/keisan.hpp`](../include/keisan/keisan.hpp) includes [`kcore.hpp`](../include/keisan/kcore.hpp), [`kmem.hpp`](../include/keisan/kmem.hpp), [`ksimd.hpp`](../include/keisan/ksimd.hpp), [`kreduce.hpp`](../include/keisan/kreduce.hpp), [`gemm.hpp`](../include/keisan/gemm.hpp), [`ktensor.hpp`](../include/keisan/ktensor.hpp), [`views.hpp`](../include/keisan/views.hpp), [`matrix_free.hpp`](../include/keisan/matrix_free.hpp), and [`sparse.hpp`](../include/keisan/sparse.hpp).
 
 Write normal math like `out = a + 0.5 * b`. It runs in one SIMD loop without hidden allocation as long as outputs are pre-sized or scratch/`WorkspaceArena` storage is provided; owning preconditioner setup/analyze and partial-overlap scratch fallbacks allocate according to the scoped contracts in [sparse.md](sparse.md) and [views.md](views.md), and `KEISAN_STRICT_ZERO_MALLOC` rejects internal fallback allocations. The library works with OpenMP and SYCL.
 
@@ -14,12 +14,12 @@ Write normal math like `out = a + 0.5 * b`. It runs in one SIMD loop without hid
 
 | Module | What it does | Page |
 |---|---|---|
-| 🟦 **`kcore`** | Vector math (`+`, `-`, `*`, `/`, `fma`, `clamp`, `sin`, `sqrt`) and fast assignment | [kcore.md](kcore.md) |
+| 🟦 **`kcore`** | Vector math (`+`, `-`, `*`, `/`, `fma`, `clamp`, `sin`, `sqrt`), `evaluator_traits`, `noalias`, and fast assignment | [kcore.md](kcore.md) |
 | 🟩 **`kmem`** | 64-byte aligned vectors, `StridedSpan`, and scoped `WorkspaceArena` | [kmem.md](kmem.md) |
 | 🟨 **`kreduce`** | Fast, bit-identical, or compensated `sum`, `dot`, `dot_conj`, `norm_*`, `reduce_min`/`reduce_max` | [kreduce.md](kreduce.md) |
-| 🟧 **`ktensor`** | Small matrix-vector, 3D tensor contractions, `SoaBatchView`/`SoaLuWorkspace`, batched $N\times N$ solvers | [ktensor.md](ktensor.md) |
+| 🟧 **`ktensor`** | Small matrix-vector, 3D/N-D tensor contractions, `SoaBatchView`/`SoaLuWorkspace`, batched $N\times N$ solvers | [ktensor.md](ktensor.md) |
 | 🟪 **`ksimd`** | C++20/26 SIMD traits (AVX-512, AVX2, SSE2, NEON, `std::simd`), concepts, and `KEISAN_*` macros | [ksimd.md](ksimd.md) |
-| 👁️ **`views`** | Non-owning `MatrixView`, `TensorView3D`, and `std::mdspan` interop | [views.md](views.md) |
+| 👁️ **`views`** | `MatrixView`, `TensorView3D`, `TensorViewND`/`DynTensorView`, lazy N-D broadcasting, structured views, `noalias`, and `std::mdspan` interop | [views.md](views.md) |
 | 🕸️ **`sparse`** | CSR `spmv`, `Jacobi`/`BlockJacobi`/`ILU(0)` preconditioners, `cg_solve`, `gmres_solve`, `bicgstab_solve` | [sparse.md](sparse.md) |
 
 ---
