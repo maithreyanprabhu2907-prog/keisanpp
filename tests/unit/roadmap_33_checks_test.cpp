@@ -173,9 +173,13 @@ TEST(GemmChecksTest, PackedPanelOffsetsMatchLayoutAndCheckOverflow) {
     EXPECT_EQ(packed_panel_offset_a_checked(0, 7, 0, 4, 4, 12, off), GemmCheckStatus::invalid_dimension);
     EXPECT_EQ(packed_panel_offset_a_checked(12, 7, 0, 0, 4, 12, off), GemmCheckStatus::invalid_dimension);
     constexpr std::size_t kMaxMult4 = std::numeric_limits<std::size_t>::max() - 3;
-    EXPECT_EQ(packed_panel_offset_a_checked(kMaxMult4, 2, 0, 0, 4, std::numeric_limits<std::size_t>::max(), off),
+    EXPECT_EQ(packed_panel_offset_a_checked(kMaxMult4 - 4, 2, 0, 0, 4, kMaxMult4, off),
               GemmCheckStatus::overflow);
     EXPECT_EQ(packed_panel_offset_b_checked(0, 7, 0, 8, 8, 16, off), GemmCheckStatus::invalid_dimension);
+    // Reject non-multiple padded extents that would otherwise yield offsets >= mc_pad * kc / nc_pad * kc.
+    EXPECT_EQ(packed_panel_offset_a_checked(4, 2, 1, 3, 4, 6, off), GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(packed_panel_offset_a_checked(8, 1, 0, 3, 4, 10, off), GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(packed_panel_offset_b_checked(8, 2, 1, 7, 8, 12, off), GemmCheckStatus::invalid_dimension);
 }
 
 TEST(GemmChecksTest, PublicGemmScratchSizeAndMultiplyAgree) {
@@ -270,6 +274,10 @@ TEST(MatrixFreeChecksTest, LoopScratchOverflowAndCapacity) {
     EXPECT_EQ(check_loop_scratch_capacity(192, 2, 8, 4, 3, slot), MatrixFreeCheckStatus::ok);
     EXPECT_EQ(slot, 64u);
     EXPECT_EQ(check_loop_scratch_capacity(191, 2, 8, 4, 3, slot), MatrixFreeCheckStatus::size_too_small);
+    // On overflow, out_slot_elems must remain 0 (no partial mutation).
+    slot = 123;
+    EXPECT_EQ(check_loop_scratch_capacity(kMax, 2, kMax / 4, 2, 4, slot), MatrixFreeCheckStatus::overflow);
+    EXPECT_EQ(slot, 0u);
 }
 
 TEST(MatrixFreeChecksTest, CentrosymmetrySymmetricAndSkewModes) {

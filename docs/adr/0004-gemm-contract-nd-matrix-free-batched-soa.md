@@ -71,7 +71,7 @@
 - **Direct alignment with ADR 0003:** Preserves `keisan::noalias(dst)`, checked overlap classification, zero-allocation hot paths, and `KEISAN_STRICT_ZERO_MALLOC` semantics across `gemm` and `contract_nd`.
 - **Verification impact:**
   - Unbounded CHC invariants (`sea pf`, `Proved` tier per [GLOSSARY.md](../../GLOSSARY.md)) remain intact for `kmem`, `views`, `kcore`, and `kcore_overlap`.
-  - §3.3 geometry, overflow, bounds, and centrosymmetry leaf kernels are checked with SeaHorn bounded-safety BMC (`sea bpf --with-arith-overflow=true --bmc=opsem --bound=6`) including non-vacuity `sat` checks; bounded BMC is distinct from unbounded CHC `Proved` evidence.
+  - §3.3 GEMM geometry/overflow/offset and `matrix_free` coloring/bounds/loop-scratch leaf kernels are checked with SeaHorn bounded-safety BMC (`sea bpf --with-arith-overflow=true --bmc=opsem --bound=6`) including non-vacuity `sat` checks; bounded BMC is distinct from unbounded CHC `Proved` evidence. (`check_centrosymmetric_1d` and `compute_{cell,interior_face}_incidence_checked` are unit-tested in #73 and receive dedicated SeaHorn harnesses when wired into #80 and #75.)
   - Packed-panel offset arithmetic and subsequent SIMD/fast-path kernels are checked with Alive2 (`alive-tv`, `Equivalence-Checked` tier) under `-fno-fast-math -ffp-contract=off`.
   - Unit tests, Eigen 5.0 differential oracles, `KEISAN_STRICT_ZERO_MALLOC`, ASan+UBSan+LSan, Clang TSan, and the full 18-target macro matrix remain required (`Tested` tier) with zero warning or analyzer suppressions.
 - **Licensing & dependencies:** 100% header-only, zero external dependencies, compatible with AGPLv3 + commercial dual-licensing.

@@ -213,14 +213,16 @@ namespace keisan::matrix_free::detail {
         return MatrixFreeCheckStatus::ok;
     }
 
-    [[nodiscard]] constexpr MatrixFreeCheckStatus compute_loop_scratch_elems_checked(
+    [[nodiscard]] constexpr MatrixFreeCheckStatus compute_loop_scratch_layout_checked(
         std::size_t buffers_per_thread,
         std::size_t dofs_per_entity,
         std::size_t lane_width,
         std::size_t max_threads,
-        std::size_t& out_elems
+        std::size_t& out_slot_elems,
+        std::size_t& out_total_elems
     ) noexcept {
-        out_elems = 0;
+        out_slot_elems = 0;
+        out_total_elems = 0;
         if (lane_width == 0) {
             return MatrixFreeCheckStatus::invalid_dimension;
         }
@@ -229,10 +231,24 @@ namespace keisan::matrix_free::detail {
         std::size_t slot_elems = 0;
         if (!mf_checked_mul(dofs_per_entity, lane_width, buf_elems) ||
             !mf_checked_mul(buffers_per_thread, buf_elems, slot_elems) ||
-            !mf_checked_mul(slot_elems, eff_threads, out_elems)) {
+            !mf_checked_mul(slot_elems, eff_threads, out_total_elems)) {
             return MatrixFreeCheckStatus::overflow;
         }
+        out_slot_elems = slot_elems;
         return MatrixFreeCheckStatus::ok;
+    }
+
+    [[nodiscard]] constexpr MatrixFreeCheckStatus compute_loop_scratch_elems_checked(
+        std::size_t buffers_per_thread,
+        std::size_t dofs_per_entity,
+        std::size_t lane_width,
+        std::size_t max_threads,
+        std::size_t& out_elems
+    ) noexcept {
+        std::size_t slot_elems = 0;
+        return compute_loop_scratch_layout_checked(
+            buffers_per_thread, dofs_per_entity, lane_width, max_threads, slot_elems, out_elems
+        );
     }
 
     [[nodiscard]] constexpr MatrixFreeCheckStatus check_loop_scratch_capacity(
@@ -244,17 +260,15 @@ namespace keisan::matrix_free::detail {
         std::size_t& out_slot_elems
     ) noexcept {
         out_slot_elems = 0;
-        if (lane_width == 0) {
-            return MatrixFreeCheckStatus::invalid_dimension;
-        }
-        const std::size_t eff_threads = (max_threads == 0) ? 1 : max_threads;
-        std::size_t buf_elems = 0;
+        std::size_t slot_elems = 0;
         std::size_t total_needed = 0;
-        if (!mf_checked_mul(dofs_per_entity, lane_width, buf_elems) ||
-            !mf_checked_mul(buffers_per_thread, buf_elems, out_slot_elems) ||
-            !mf_checked_mul(out_slot_elems, eff_threads, total_needed)) {
-            return MatrixFreeCheckStatus::overflow;
+        const auto st = compute_loop_scratch_layout_checked(
+            buffers_per_thread, dofs_per_entity, lane_width, max_threads, slot_elems, total_needed
+        );
+        if (st != MatrixFreeCheckStatus::ok) {
+            return st;
         }
+        out_slot_elems = slot_elems;
         if (available_elems < total_needed) {
             return MatrixFreeCheckStatus::size_too_small;
         }
@@ -293,8 +307,8 @@ namespace keisan::matrix_free::detail {
         }
         (void)max_idx;
 
-        const std::size_t half_rows = (n_out + 1) / 2;
-        const std::size_t half_cols = (n_in + 1) / 2;
+        const std::size_t half_rows = (n_out / 2) + (n_out & std::size_t{1});
+        const std::size_t half_cols = (n_in / 2) + (n_in & std::size_t{1});
         const bool odd_rows = (n_out % 2) != 0;
 
         for (std::size_t i = 0; i < half_rows; ++i) {

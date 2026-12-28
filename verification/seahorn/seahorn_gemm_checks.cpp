@@ -87,8 +87,11 @@ int main() {
                 sassert(layout.nc >= 1 && layout.nc <= n);
                 sassert(layout.mc_pad >= layout.mc);
                 sassert(layout.nc_pad >= layout.nc);
+                sassert((layout.mc_pad - layout.mc) < layout.mr);
+                sassert((layout.nc_pad - layout.nc) < layout.nr);
                 sassert((layout.mc_pad & (layout.mr - 1)) == 0);
                 sassert((layout.nc_pad & (layout.nr - 1)) == 0);
+                sassert(layout.total_elems == layout.pack_a_elems + layout.pack_b_elems);
                 sassert(layout.total_elems >= layout.pack_a_elems);
                 sassert(layout.total_elems >= layout.pack_b_elems);
                 const std::size_t avail = nd_size_t();
@@ -117,7 +120,9 @@ int main() {
             sassert(k_idx < kc);
             sassert(r_idx < mr);
             sassert(panel_i < mc_pad);
+            sassert((mc_pad & (mr - 1)) == 0);
             sassert((panel_i & (mr - 1)) == 0);
+            sassert(panel_i <= mc_pad - mr);
             sassert(off_a == keisan::detail::packed_panel_offset_a(panel_i, kc, k_idx, r_idx, mr));
         }
         std::size_t off_b = 0;
@@ -127,7 +132,9 @@ int main() {
             sassert(k_idx < kc);
             sassert(c_idx < nr);
             sassert(panel_j < nc_pad);
+            sassert((nc_pad & (nr - 1)) == 0);
             sassert((panel_j & (nr - 1)) == 0);
+            sassert(panel_j <= nc_pad - nr);
             sassert(off_b == keisan::detail::packed_panel_offset_b(panel_j, kc, k_idx, c_idx, nr));
         }
     }

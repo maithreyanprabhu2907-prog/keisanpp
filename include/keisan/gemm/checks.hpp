@@ -181,6 +181,33 @@ namespace keisan::detail {
             : GemmCheckStatus::ok;
     }
 
+    [[nodiscard]] constexpr GemmCheckStatus packed_panel_offset_checked(
+        std::size_t panel_start,
+        std::size_t kc,
+        std::size_t k_idx,
+        std::size_t lane_idx,
+        std::size_t tile,
+        std::size_t padded_extent,
+        std::size_t& out_offset
+    ) noexcept {
+        out_offset = 0;
+        if (tile == 0 || k_idx >= kc || lane_idx >= tile ||
+            panel_start >= padded_extent ||
+            (padded_extent % tile) != 0 || (panel_start % tile) != 0) {
+            return GemmCheckStatus::invalid_dimension;
+        }
+        std::size_t base = 0;
+        std::size_t k_off = 0;
+        std::size_t sum = 0;
+        if (!gemm_checked_mul(panel_start, kc, base) ||
+            !gemm_checked_mul(k_idx, tile, k_off) ||
+            !gemm_checked_add(base, k_off, sum) ||
+            !gemm_checked_add(sum, lane_idx, out_offset)) {
+            return GemmCheckStatus::overflow;
+        }
+        return GemmCheckStatus::ok;
+    }
+
     // Offset within a packed A buffer for micro-panel starting at row panel_i
     // (a multiple of mr), column k_idx within the KC slice, and lane r_idx in [0, mr).
     [[nodiscard]] constexpr std::size_t packed_panel_offset_a(
@@ -202,20 +229,7 @@ namespace keisan::detail {
         std::size_t mc_pad,
         std::size_t& out_offset
     ) noexcept {
-        out_offset = 0;
-        if (mr == 0 || k_idx >= kc || r_idx >= mr || panel_i >= mc_pad || (panel_i % mr) != 0) {
-            return GemmCheckStatus::invalid_dimension;
-        }
-        std::size_t base = 0;
-        std::size_t k_off = 0;
-        std::size_t sum = 0;
-        if (!gemm_checked_mul(panel_i, kc, base) ||
-            !gemm_checked_mul(k_idx, mr, k_off) ||
-            !gemm_checked_add(base, k_off, sum) ||
-            !gemm_checked_add(sum, r_idx, out_offset)) {
-            return GemmCheckStatus::overflow;
-        }
-        return GemmCheckStatus::ok;
+        return packed_panel_offset_checked(panel_i, kc, k_idx, r_idx, mr, mc_pad, out_offset);
     }
 
     // Offset within a packed B buffer for micro-panel starting at col panel_j
@@ -239,20 +253,7 @@ namespace keisan::detail {
         std::size_t nc_pad,
         std::size_t& out_offset
     ) noexcept {
-        out_offset = 0;
-        if (nr == 0 || k_idx >= kc || c_idx >= nr || panel_j >= nc_pad || (panel_j % nr) != 0) {
-            return GemmCheckStatus::invalid_dimension;
-        }
-        std::size_t base = 0;
-        std::size_t k_off = 0;
-        std::size_t sum = 0;
-        if (!gemm_checked_mul(panel_j, kc, base) ||
-            !gemm_checked_mul(k_idx, nr, k_off) ||
-            !gemm_checked_add(base, k_off, sum) ||
-            !gemm_checked_add(sum, c_idx, out_offset)) {
-            return GemmCheckStatus::overflow;
-        }
-        return GemmCheckStatus::ok;
+        return packed_panel_offset_checked(panel_j, kc, k_idx, c_idx, nr, nc_pad, out_offset);
     }
 
 } // namespace keisan::detail
