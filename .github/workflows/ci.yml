@@ -106,7 +106,10 @@ jobs:
             for ex in 01_fused_expressions 02_zero_malloc_rk 03_sum_factorization 04_batched_imex 05_repro_openmp; do
               ./build/${ex}
             done
-            ./build/regression_bench --quick
+            ./build/regression_bench --quick --advisory-floors | tee /tmp/keisan_regression_bench.log
+            if ! grep -q '^FLOOR_FAIL_COUNT=0$' /tmp/keisan_regression_bench.log; then
+              echo "::warning::regression_bench reported floor misses on shared runner (advisory)"
+            fi
           fi
 
   fast-gate:

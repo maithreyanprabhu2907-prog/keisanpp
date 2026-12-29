@@ -15,11 +15,11 @@ if(NOT TARGET Eigen3::Eigen)
     set(EIGEN_BUILD_PKGCONFIG OFF CACHE BOOL "Build Eigen pkgconfig" FORCE)
     set(BUILD_TESTING OFF CACHE BOOL "Build testing" FORCE)
 
-    # SHA256 verified against https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
+    # SHA256 verified against https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz
     FetchContent_Declare(
         Eigen3
-        URL https://gitlab.com/libeigen/eigen/-/archive/5.0.0/eigen-5.0.0.tar.gz
-        URL_HASH SHA256=315c881e19e17542a7d428c5aa37d113c89b9500d350c433797b730cd449c056
+        URL https://gitlab.com/libeigen/eigen/-/archive/5.0.1/eigen-5.0.1.tar.gz
+        URL_HASH SHA256=e9c326dc8c05cd1e044c71f30f1b2e34a6161a3b6ecf445d56b53ff1669e3dec
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_MakeAvailable(Eigen3)

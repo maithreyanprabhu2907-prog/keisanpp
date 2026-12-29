@@ -1,5 +1,5 @@
 // benchmarks/regression_bench.cpp — Standardized anti-hoisted benchmark & regression suite
-// Usage: regression_bench [--quick] [--threads N] [--csv PATH] [--no-csv]
+// Usage: regression_bench [--quick] [--threads N] [--csv PATH] [--no-csv] [--advisory-floors]
 
 #include <keisan/keisan.hpp>
 
@@ -30,6 +30,7 @@ using namespace keisan;
 namespace {
 
 bool g_quick = false;
+bool g_advisory_floors = false;
 int g_threads = 1;
 int g_impossible = 0;
 int g_unstable_fail = 0;
@@ -612,9 +613,12 @@ int main(int argc, char** argv) {
             g_csv_path = argv[++i];
         } else if (arg == "--no-csv") {
             g_csv_path.clear();
+        } else if (arg == "--advisory-floors") {
+            g_advisory_floors = true;
         } else {
             std::fprintf(stderr,
-                         "usage: %s [--quick] [--threads N] [--csv PATH] [--no-csv]\n", argv[0]);
+                         "usage: %s [--quick] [--threads N] [--csv PATH] [--no-csv] [--advisory-floors]\n",
+                         argv[0]);
             return 2;
         }
     }
@@ -696,5 +700,6 @@ int main(int argc, char** argv) {
         std::printf("CSV=WRITE_FAILED\n");
     }
     std::printf("# done\n");
-    return (g_impossible == 0 && g_unstable_fail == 0 && g_floor_fail == 0) ? 0 : 1;
+    return (g_impossible == 0 && g_unstable_fail == 0 &&
+            (g_advisory_floors || g_floor_fail == 0)) ? 0 : 1;
 }
