@@ -13,6 +13,7 @@ REPORT_FILE="${GIT_DIR}/keisan-prepush-last-report.md"
 LOG_FILE="${CACHE_DIR}/last_prepush.log"
 
 mkdir -p "${CACHE_DIR}"
+JOBS="$(nproc 2>/dev/null || echo 4)"
 
 write_push_failure() {
     local gate_name="$1"
@@ -70,9 +71,9 @@ if [[ ! -f "${GCC_REL_DIR}/CMakeCache.txt" ]]; then
         -DKEISAN_ENABLE_AVX2=ON > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 1: GCC Release Configure" "${REPRO_GCC_REL}"
 fi
-cmake --build "${GCC_REL_DIR}" > "${LOG_FILE}" 2>&1 || \
+cmake --build "${GCC_REL_DIR}" -j "${JOBS}" > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 1: GCC Release Build" "${REPRO_GCC_REL}"
-ctest --test-dir "${GCC_REL_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+ctest --test-dir "${GCC_REL_DIR}" -j "${JOBS}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 1: GCC Release Tests" "${REPRO_GCC_REL}"
 
 # 2. Differential Optimization Oracle (-O0 vs -O3 vs -O3 no-alias via GoogleTest property suite)
@@ -89,9 +90,9 @@ if [[ ! -f "${DIFF_O0}/CMakeCache.txt" ]]; then
         -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 2: Differential -O0 Configure" "${REPRO_DIFF}"
 fi
-cmake --build "${DIFF_O0}" --target keisan_property_contracts_test > "${LOG_FILE}" 2>&1 || \
+cmake --build "${DIFF_O0}" -j "${JOBS}" --target keisan_property_contracts_test > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 2: Differential -O0 Build" "${REPRO_DIFF}"
-ctest --test-dir "${DIFF_O0}" -R '^keisan_property_contracts_test$' --output-on-failure > "${LOG_FILE}" 2>&1 || \
+ctest --test-dir "${DIFF_O0}" -j "${JOBS}" -R '^keisan_property_contracts_test$' --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 2: Differential -O0 Tests" "${REPRO_DIFF}"
 
 if [[ ! -f "${DIFF_NOALIAS}/CMakeCache.txt" ]]; then
@@ -104,9 +105,9 @@ if [[ ! -f "${DIFF_NOALIAS}/CMakeCache.txt" ]]; then
         -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 2: Differential -O3 no-alias Configure" "${REPRO_DIFF}"
 fi
-cmake --build "${DIFF_NOALIAS}" --target keisan_property_contracts_test > "${LOG_FILE}" 2>&1 || \
+cmake --build "${DIFF_NOALIAS}" -j "${JOBS}" --target keisan_property_contracts_test > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 2: Differential -O3 no-alias Build" "${REPRO_DIFF}"
-ctest --test-dir "${DIFF_NOALIAS}" -R '^keisan_property_contracts_test$' --output-on-failure > "${LOG_FILE}" 2>&1 || \
+ctest --test-dir "${DIFF_NOALIAS}" -j "${JOBS}" -R '^keisan_property_contracts_test$' --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 2: Differential -O3 no-alias Tests" "${REPRO_DIFF}"
 
 # 3. Eigen 5.0.0 Comparison Suite (tests/differential/eigen/)
@@ -120,26 +121,26 @@ if [[ ! -f "${EIGEN_DIR}/CMakeCache.txt" ]]; then
         -DKEISAN_BUILD_BENCHMARKS=OFF > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 3: Eigen 5.0.0 Configure" "${REPRO_EIGEN}"
 fi
-cmake --build "${EIGEN_DIR}" --target keisan_gtest_targets > "${LOG_FILE}" 2>&1 || \
+cmake --build "${EIGEN_DIR}" -j "${JOBS}" --target keisan_gtest_targets > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 3: Eigen 5.0.0 Build" "${REPRO_EIGEN}"
-ctest --test-dir "${EIGEN_DIR}" -R '^keisan_eigen_' --output-on-failure > "${LOG_FILE}" 2>&1 || \
+ctest --test-dir "${EIGEN_DIR}" -j "${JOBS}" -R '^keisan_eigen_' --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 3: Eigen 5.0.0 Tests" "${REPRO_EIGEN}"
 
 # 4. ASan + UBSan + LSan + pointer-compare + fuzz_replay (from pre-commit cache)
 ASAN_DIR="${PRECOMMIT_CACHE}/asan-ubsan"
 if [[ -f "${ASAN_DIR}/CMakeCache.txt" ]]; then
-    cmake --build "${ASAN_DIR}" > "${LOG_FILE}" 2>&1 || \
+    cmake --build "${ASAN_DIR}" -j "${JOBS}" > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 4: ASan+UBSan+LSan Build" "cmake --build ${ASAN_DIR}"
-    ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=1 ctest --test-dir "${ASAN_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    ASAN_OPTIONS=detect_leaks=1:detect_invalid_pointer_pairs=1 ctest --test-dir "${ASAN_DIR}" -j "${JOBS}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 4: ASan+UBSan+LSan Tests" "ctest --test-dir ${ASAN_DIR} --output-on-failure"
 fi
 
 # 5. Full 18-target Macro-Matrix
 MATRIX_DIR="${PRECOMMIT_CACHE}/macro-matrix"
 if [[ -f "${MATRIX_DIR}/CMakeCache.txt" ]]; then
-    cmake --build "${MATRIX_DIR}" > "${LOG_FILE}" 2>&1 || \
+    cmake --build "${MATRIX_DIR}" -j "${JOBS}" > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 5: Macro-Matrix Build" "cmake --build ${MATRIX_DIR}"
-    ctest --test-dir "${MATRIX_DIR}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
+    ctest --test-dir "${MATRIX_DIR}" -j "${JOBS}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
         write_push_failure "Pre-Push 5: Macro-Matrix Tests" "ctest --test-dir ${MATRIX_DIR} --output-on-failure"
 fi
 

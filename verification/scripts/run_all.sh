@@ -39,13 +39,23 @@ fi
 
 # 3. CMake + CTest (Macro Matrix + 256-bit MPFR + Fuzz Replay)
 BUILD_DIR="${ROOT_DIR}/build-assurance"
+JOBS="$(nproc 2>/dev/null || echo 4)"
+GTEST_CACHE_ARGS=()
+for _gtest_src in \
+  "${ROOT_DIR}/build/_deps/googletest-src" \
+  "${ROOT_DIR}/.git/keisan-prepush-cache/gcc-release/_deps/googletest-src"; do
+  if [[ -f "${_gtest_src}/CMakeLists.txt" ]]; then
+    GTEST_CACHE_ARGS=("-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${_gtest_src}")
+    break
+  fi
+done
 if cmake -B "${BUILD_DIR}" -S "${ROOT_DIR}" -G Ninja \
   -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release \
   -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON \
   -DKEISAN_BUILD_MPFR_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF \
-  -DKEISAN_BUILD_EXAMPLES=OFF > "${REPORT_DIR}/cmake_configure.log" 2>&1 && \
-  cmake --build "${BUILD_DIR}" > "${REPORT_DIR}/cmake_build.log" 2>&1 && \
-  ctest --test-dir "${BUILD_DIR}" --output-on-failure > "${REPORT_DIR}/ctest.log" 2>&1; then
+  -DKEISAN_BUILD_EXAMPLES=OFF "${GTEST_CACHE_ARGS[@]}" > "${REPORT_DIR}/cmake_configure.log" 2>&1 && \
+  cmake --build "${BUILD_DIR}" -j "${JOBS}" > "${REPORT_DIR}/cmake_build.log" 2>&1 && \
+  ctest --test-dir "${BUILD_DIR}" -j "${JOBS}" --output-on-failure > "${REPORT_DIR}/ctest.log" 2>&1; then
   status_ctest="Tested"
   if grep -q "keisan_mpfr_oracle_gtest .*Passed" "${REPORT_DIR}/ctest.log"; then
     status_mpfr="Round-Off Bounded"
