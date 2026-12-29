@@ -17,6 +17,20 @@ HEADERS_DIR = ROOT / "include/keisan"
 MARKER = "include/keisan/"
 VALID_SCOPES = {"file", "branches"}
 
+# Map post-split internal header subdirectories onto their public umbrella header.
+SUBDIR_TO_UMBRELLA = {
+    "config": "include/keisan/ksimd.hpp",
+    "core": "include/keisan/kcore.hpp",
+    "mem": "include/keisan/kmem.hpp",
+    "reduce": "include/keisan/kreduce.hpp",
+    "simd": "include/keisan/ksimd.hpp",
+    "sparse": "include/keisan/sparse.hpp",
+    "tensor": "include/keisan/ktensor.hpp",
+    "views": "include/keisan/views.hpp",
+}
+# Subdirectories whose umbrella headers are currently file-excluded pending §3.3 coverage baselines.
+EXCLUDED_SUBDIRS = {"gemm", "matrix_free"}
+
 
 def fail(msg: str) -> None:
     raise SystemExit(f"coverage check failed: {msg}")
@@ -30,6 +44,12 @@ def normalize_header_path(raw: str) -> str | None:
     rel = normalized[idx:]
     if not rel.endswith(".hpp"):
         return None
+    parts = rel.split("/")
+    if len(parts) >= 4:
+        subdir = parts[2]
+        if subdir in EXCLUDED_SUBDIRS:
+            return None
+        return SUBDIR_TO_UMBRELLA.get(subdir, rel)
     return rel
 
 

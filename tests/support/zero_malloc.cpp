@@ -35,8 +35,15 @@ inline void* alloc_aligned(std::size_t size, std::align_val_t al) noexcept {
 }
 
 [[noreturn]] inline void throw_or_abort() {
-#if defined(KEISAN_NO_EXCEPTIONS) || (defined(__clang__) && !__has_feature(cxx_exceptions)) || \
-    (defined(__GNUC__) && !defined(__EXCEPTIONS))
+#if defined(KEISAN_NO_EXCEPTIONS)
+    std::abort();
+#elif defined(__clang__)
+#if !__has_feature(cxx_exceptions)
+    std::abort();
+#else
+    throw std::bad_alloc{};
+#endif
+#elif defined(__GNUC__) && !defined(__EXCEPTIONS)
     std::abort();
 #else
     throw std::bad_alloc{};

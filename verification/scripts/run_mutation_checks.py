@@ -31,7 +31,7 @@ class Mutant:
 MUTANTS: list[Mutant] = [
     Mutant(
         name="strided_span_stride_guard",
-        header="include/keisan/kmem.hpp",
+        header="include/keisan/mem/strided_span.hpp",
         target='KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: StridedSpan stride must be > 0 when size > 0");',
         replacement="(void)stride_;",
         test_src="tests/contracts/views_kmem_contract_test.cpp",
@@ -39,7 +39,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="soa_batch_view_null_guard",
-        header="include/keisan/ktensor.hpp",
+        header="include/keisan/tensor/batched_soa.hpp",
         target='KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: SoaBatchView null data pointer");',
         replacement="(void)data_;",
         test_src="tests/contracts/views_kmem_contract_test.cpp",
@@ -47,7 +47,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="spmv_alias_guard",
-        header="include/keisan/sparse.hpp",
+        header="include/keisan/sparse/spmv.hpp",
         target='KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: spmv input_vec and output_vec must not alias");',
         replacement="(void)x_bytes;",
         test_src="tests/contracts/sparse_contract_test.cpp",
@@ -55,7 +55,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="csr_row_ptr_base_guard",
-        header="include/keisan/sparse.hpp",
+        header="include/keisan/sparse/validation.hpp",
         target="if (row_ptr[0] != IndexT{0}) {",
         replacement="if (false) {",
         test_src="tests/contracts/sparse_contract_test.cpp",
@@ -63,7 +63,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="cg_scratch_overflow_guard",
-        header="include/keisan/sparse.hpp",
+        header="include/keisan/sparse/krylov/cg_gmres.hpp",
         target='return detail::checked_mul_size(3, n, "keisan: cg_scratch_size overflow");',
         replacement="return 3 * n;",
         test_src="tests/contracts/sparse_contract_test.cpp",
@@ -71,7 +71,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="batched_lu_pivot_singularity_guard",
-        header="include/keisan/ktensor.hpp",
+        header="include/keisan/tensor/batched_soa.hpp",
         target="const M is_sing = is_sing_base || inv_ovf;",
         replacement="const M is_sing = is_sing_base;",
         test_src="tests/contracts/tensor_contract_test.cpp",
@@ -79,7 +79,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="ilu0_stale_pattern_guard",
-        header="include/keisan/sparse.hpp",
+        header="include/keisan/sparse/preconditioners.hpp",
         target='KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: Ilu0Preconditioner::factorize matrix sparsity pattern does not match analyzed pattern");',
         replacement="(void)a_col_idx;",
         test_src="tests/contracts/sparse_contract_test.cpp",
@@ -87,7 +87,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="gather_negative_index_guard",
-        header="include/keisan/ktensor.hpp",
+        header="include/keisan/tensor/gather_scatter.hpp",
         target='KEISAN_THROW_OR_ABORT(std::out_of_range, neg_msg);\n                        return false;',
         replacement="(void)neg_msg;",
         test_src="tests/contracts/tensor_contract_test.cpp",
@@ -95,7 +95,7 @@ MUTANTS: list[Mutant] = [
     ),
     Mutant(
         name="workspace_arena_commit_order_guard",
-        header="include/keisan/kmem.hpp",
+        header="include/keisan/mem/workspace_arena.hpp",
         target="T* ptr = ::new (static_cast<void*>(buffer_ + aligned_offset)) T[count];\n#endif\n            // Commit the bump offset only after element lifetime/construction succeeds.\n            offset_ = plan.next_offset;",
         replacement="offset_ = plan.next_offset;\n            T* ptr = ::new (static_cast<void*>(buffer_ + aligned_offset)) T[count];\n#endif",
         test_src="tests/contracts/views_kmem_contract_ext_test.cpp",
