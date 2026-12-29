@@ -5,6 +5,9 @@
 #include "aliasing.hpp"
 
 #include <cstring>
+#if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_EXCEPTIONS)
+#include <charconv>
+#endif
 
 namespace keisan {
 
@@ -100,10 +103,23 @@ namespace keisan {
         struct can_eval_simd<OwnedVecLeaf<Vec>, V>
             : std::bool_constant<std::is_same_v<std::remove_const_t<typename OwnedVecLeaf<Vec>::value_type>, typename V::value_type>> {};
 
+        template<typename T, typename S>
+        consteval bool scalar_compound_uses_lane_type() noexcept {
+            if constexpr (std::is_same_v<T, S>) {
+                return true;
+            } else if constexpr (std::is_arithmetic_v<T> && std::is_arithmetic_v<S>) {
+                return std::is_same_v<std::common_type_t<T, S>, T>;
+            } else {
+                return false;
+            }
+        }
+
         template<typename S, typename V>
         struct can_eval_simd<ScalarVal<S>, V>
             : std::bool_constant<
-                (std::is_arithmetic_v<S> && !std::is_same_v<S, bool>) ||
+                (std::is_arithmetic_v<S> && !std::is_same_v<S, bool> &&
+                 (scalar_compound_uses_lane_type<typename V::value_type, S>() ||
+                  is_complex_v<typename V::value_type>)) ||
                 (is_complex_v<typename V::value_type> && is_complex_v<S>)
             > {};
 
@@ -328,17 +344,6 @@ namespace keisan {
     }
 
     namespace detail {
-        template<typename T, typename S>
-        consteval bool scalar_compound_uses_lane_type() noexcept {
-            if constexpr (std::is_same_v<T, S>) {
-                return true;
-            } else if constexpr (std::is_arithmetic_v<T> && std::is_arithmetic_v<S>) {
-                return std::is_same_v<std::common_type_t<T, S>, T>;
-            } else {
-                return false;
-            }
-        }
-
         template<typename T, Scalar S, typename CompoundFn>
         KEISAN_HOST_DEVICE_INLINE void apply_scalar_inplace_ptr(T* KEISAN_RESTRICT p, std::size_t n, const S& scalar, CompoundFn fn) noexcept {
             if constexpr (!scalar_compound_uses_lane_type<T, S>()) {
@@ -608,12 +613,53 @@ namespace keisan {
             }
         }
 
+        KEISAN_NOINLINE inline void throw_capacity_error(
+            const char* ctx,
+            std::size_t capacity,
+            std::size_t required
+        ) {
+#if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_EXCEPTIONS)
+            char buf[192];
+            char* cur = buf;
+            char* const end = buf + sizeof(buf) - 1;
+            auto append_str = [&](const char* s) noexcept {
+                while (s != nullptr && *s != '\0' && cur < end) {
+                    *cur++ = *s++;
+                }
+            };
+            auto append_size = [&](std::size_t v) noexcept {
+                auto [ptr, ec] = std::to_chars(cur, end, v);
+                if (ec == std::errc{}) {
+                    cur = ptr;
+                }
+            };
+            append_str("keisan: ");
+            append_str(ctx);
+            append_str(": destination capacity ");
+            append_size(capacity);
+            append_str(" < source size ");
+            append_size(required);
+            append_str("; call dst.reserve(");
+            append_size(required);
+            append_str(") first");
+            *cur = '\0';
+            throw std::length_error(buf);
+#else
+            (void)ctx;
+            (void)capacity;
+            (void)required;
+            KEISAN_THROW_OR_ABORT(
+                std::length_error,
+                "keisan: destination capacity < source size; call dst.reserve(n) first"
+            );
+#endif
+        }
+
         template<typename T, typename Alloc, VectorOperand Src>
         KEISAN_FORCE_INLINE void assign_zero_malloc(std::vector<T, Alloc>& dst, const Src& src) {
             const std::size_t n = src.size();
             if (dst.capacity() < n) [[unlikely]] {
-                KEISAN_THROW_OR_ABORT(std::length_error,
-                                      "keisan: destination capacity < source size (zero-malloc invariant violated)");
+                detail::throw_capacity_error("assign", dst.capacity(), n);
                 return;
             }
             if (n < dst.size()) {
@@ -629,8 +675,7 @@ namespace keisan {
         inline void assign_zero_malloc(std::vector<T, Alloc>& dst, const Src& src, WorkspaceArena& arena) {
             const std::size_t n = src.size();
             if (dst.capacity() < n) [[unlikely]] {
-                KEISAN_THROW_OR_ABORT(std::length_error,
-                                      "keisan: destination capacity < source size (zero-malloc invariant violated)");
+                detail::throw_capacity_error("assign(arena)", dst.capacity(), n);
                 return;
             }
             if (n < dst.size()) {
@@ -807,8 +852,7 @@ namespace keisan {
         KEISAN_FORCE_INLINE void assign_noalias(std::vector<T, Alloc>& dst, const Src& src) {
             const std::size_t n = src.size();
             if (dst.capacity() < n) [[unlikely]] {
-                KEISAN_THROW_OR_ABORT(std::length_error,
-                                      "keisan: destination capacity < source size (zero-malloc invariant violated)");
+                detail::throw_capacity_error("noalias assign", dst.capacity(), n);
                 return;
             }
             if (n < dst.size()) {

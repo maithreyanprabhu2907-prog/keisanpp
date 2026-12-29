@@ -572,7 +572,7 @@ symbols:
   - include/keisan/kcore.hpp
   - include/keisan/views.hpp
   primary_line: 2520
-  declaration_count: 7
+  declaration_count: 8 # +2-arg std::array<T, N>& overload in include/keisan/core/operators.hpp (canonical umbrella: include/keisan/kcore.hpp)
   declarations:
   - header: include/keisan/kcore.hpp
     line: 2520

@@ -15,7 +15,7 @@ Combine `+`, `*`, `fma`, and `clamp` into one SIMD loop without allocating tempo
 #include <keisan/keisan.hpp>
 
 int main() {
-    using namespace keisan::ops;
+    using namespace keisan::ops; // required: ADL does not find operators for STL containers/scalars
 
     keisan::aligned_vector<double> a(1024, 2.0), b(1024, 3.0), c(1024, 1.5), out(1024);
 

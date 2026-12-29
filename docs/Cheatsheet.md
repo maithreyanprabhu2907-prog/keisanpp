@@ -43,7 +43,7 @@
 |---|---|---|
 | [`ReductionPolicy`](kreduce.md#reductionpolicy) | `FAST` / `REPRODUCIBLE` | Choose max speed or bit-identical floating-point order |
 | [`sum`](kreduce.md#sum) | `sum(expr, policy)` | Sum all elements (`sum_reproducible`, `sum_parallel`, `sum_deterministic`) |
-| [`dot` / `dot_conj`](kreduce.md#dot) | `dot(a, b, policy)` / `u \| v` | Dot product and conjugate dot product (`dot_reproducible`, `dot_parallel`, `dot_deterministic`) |
+| [`dot` / `dot_conj`](kreduce.md#dot) | `dot(a, b, policy)` / `dot_conj(a, b)` | Dot product and conjugate dot product (preferred over `u \| v`: `\|` conjugates its left operand and has lower precedence than `+ - * /`) |
 | [`norm_l2` / `norm_l2_squared`](kreduce.md#norms) | `norm_l2(expr)` / `norm_l2_squared(expr)` | Euclidean length ($\|x\|_2$) and squared length (`norm` alias kept) |
 | [`norm_l1` / `norm_inf`](kreduce.md#norms) | `norm_l1(expr)` / `norm_inf(expr)` | Sum of `|x|` and max `|x|` (`NaN`-safe) |
 | [`reduce_min` / `reduce_max`](kreduce.md#reduce_min--reduce_max) | `reduce_min(expr)` / `reduce_max(expr)` | Smallest / largest element |

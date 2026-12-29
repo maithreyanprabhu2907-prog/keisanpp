@@ -8,7 +8,7 @@ Reductions over vectors, strided spans, and expressions, with an explicit accura
 |---|---|
 | [`ReductionPolicy`](#reductionpolicy) | `FAST`, `REPRODUCIBLE`, or `COMPENSATED` ordering |
 | [`sum`](#sum) | Element sum and its reproducible/compensated/parallel variants |
-| [`dot` / `dot_conj`](#dot) | Dot product, conjugate dot product, and `u \| v` |
+| [`dot` / `dot_conj`](#dot) | Dot product, conjugate dot product (prefer over `u \| v`) |
 | [Norms](#norms) | `norm_l2`, `norm_l2_squared`, `norm_l1`, `norm_inf` |
 | [`reduce_min` / `reduce_max`](#reduce_min--reduce_max) | Extremal values, including NaN-safe handling |
 
@@ -24,7 +24,7 @@ Reductions over vectors, strided spans, and expressions, with an explicit accura
 
 ## `dot`
 
-`dot(lhs, rhs, policy)` and `dot_conj(lhs, rhs, policy)` return the real or complex dot product; `u | v` is the operator form. Wrappers: `dot_reproducible`, `dot_compensated`, `dot_deterministic`, `dot_parallel`. Mixed input types are promoted, and `dot<AccT>` selects the accumulator.
+`dot(lhs, rhs, policy)` and `dot_conj(lhs, rhs, policy)` return the real or complex dot product; prefer these named calls over the operator form `u | v`. `operator|` conjugates its left operand for complex inputs and has lower C++ precedence than `+`, `-`, `*`, `/` (always parenthesize, e.g. `(a | b) + c` or `(a + b) | c`). Wrappers: `dot_reproducible`, `dot_compensated`, `dot_deterministic`, `dot_parallel`. Mixed input types are promoted, and `dot<AccT>` selects the accumulator.
 
 ## Norms
 

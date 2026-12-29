@@ -35,7 +35,7 @@ The default constructor, copy/move operations, and hot-path `operator[]`/iterato
 
 ```cpp
 keisan::StridedSpan<double> every_third(ptr, n, 3);
-every_third <<= keisan::ops::sin(every_third);
+every_third <<= keisan::sin(every_third); // sin is in keisan; <<= is found via ADL on StridedSpan
 ```
 
 ---

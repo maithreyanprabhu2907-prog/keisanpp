@@ -8,7 +8,7 @@ Write normal math like `u + 0.5 * f`. `keisan` combines the whole formula into *
 
 | Name | What it does |
 |---|---|
-| [`assign`](#assign) | Compute an expression into a `vector`, `span`, or `StridedSpan` |
+| [`assign`](#assign) | Compute an expression into a `vector`, `array`, `span`, or `StridedSpan` |
 | [`assign_into`](#assign_into) | Compute an expression into a raw pointer (SYCL GPU safe; runtime only) |
 | [`assign_stream`](#assign_stream) | Write huge arrays straight to RAM (skips CPU cache) |
 | [`assign_parallel`](#assign_parallel) | Multi-threaded `assign` using OpenMP |
@@ -37,9 +37,9 @@ keisan::assign(out, u + 0.5 * f);
 <details>
 <summary>Notes</summary>
 
-- Throws `std::length_error` if `dst.capacity() < src.size()`, even when `KEISAN_NO_CHECKS` is defined.
+- Throws `std::length_error` if `dst.capacity() < src.size()` (reporting `destination capacity <cap> < source size <req>; call dst.reserve(<req>) first`), even when `KEISAN_NO_CHECKS` is defined.
 - Safe if `dst` also appears on the right side (e.g. `assign(u, u + 1.0)`). When shrinking, evaluation runs before `resize()`.
-- Overloads also accept `std::span` and `StridedSpan`; `std::array` takes a `WorkspaceArena&` or uses `<<=`.
+- Overloads also accept `std::array`, `std::span`, and `StridedSpan` (each with an optional `WorkspaceArena&` for partial-overlap scratch).
 
 </details>
 
@@ -126,7 +126,7 @@ Returns a lightweight, non-owning, `TriviallyCopyable` `NoAliasProxy<Dst>` for m
 ```cpp
 dst <<= expr;  dst += expr;   dst -= expr;   dst *= expr;   dst /= expr;
 ```
-Assigns or updates `std::vector`, `std::span`, `StridedSpan`, or `std::array` in place in one fused pass. `StridedSpan` assignment evaluates SIMD chunks into a stack buffer and scatters lanes when eligible; strided compound updates use scalar loops. Its overlap path uses the scratch ladder.
+Assigns or updates `std::vector`, `std::span`, `StridedSpan`, or `std::array` in place in one fused pass. `StridedSpan` assignment evaluates SIMD chunks into a stack buffer and scatters lanes when eligible; strided compound updates use scalar loops. Its overlap path uses the scratch ladder. Scalar RHS updates follow native common-type semantics, preserving common-type arithmetic before converting back on store rather than narrowing the scalar before SIMD.
 
 ```cpp
 using namespace keisan::ops;
@@ -141,7 +141,9 @@ u += u * 0.25;     // self-update is safe
 ```cpp
 a + b   a - b   a * b   a / b   -a   +a
 ```
-Available via `using namespace keisan::ops;`. They build a lazy, `constexpr` formula without running a loop or allocating memory until you call `assign`, `assign_into`, `+=`, `sum`, or `dot`. Rvalue `std::array` operands are rejected at compile time. Same-type rvalue `std::vector&&` operations evaluate eagerly in place; mixed-type rvalue vectors build a lazy AST owning the moved buffer.
+Available via `using namespace keisan::ops;`. They build a lazy, `constexpr` formula without running a loop or allocating memory until you call `assign`, `assign_into`, `<<=`, `+=`, `sum`, `dot`, `dot_conj`, or `expr.eval()`. Rvalue `std::array` operands are rejected at compile time. Same-type rvalue `std::vector&&` operations evaluate eagerly in place; mixed-type rvalue vectors build a lazy AST owning the moved buffer.
+
+> **Namespace & sinks:** ADL does not find `keisan::ops` operators for `std::vector`, `std::array`, `std::span`, or scalars, so add `using namespace keisan::ops;` when writing `+`, `-`, `*`, `/`, or `<<=`. Qualified named calls (`keisan::assign`, `keisan::fma`, `keisan::dot`, `keisan::dot_conj`, `keisan::sqrt`) work without it. `out = expr` is not supported for `std::vector` (`operator=` is member-only); use `keisan::assign(out, expr)` or `out <<= expr`.
 
 ```cpp
 using namespace keisan::ops;

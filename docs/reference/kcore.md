@@ -117,6 +117,9 @@ template<typename T, std::size_t Extent, VectorOperand Src>
 inline void assign(std::span<T, Extent> dst, const Src& src, WorkspaceArena& arena);
 
 template<typename T, std::size_t N, VectorOperand Src>
+KEISAN_HOST_DEVICE_INLINE void assign(std::array<T, N>& dst, const Src& src);
+
+template<typename T, std::size_t N, VectorOperand Src>
 inline void assign(std::array<T, N>& dst, const Src& src, WorkspaceArena& arena);
 
 template<typename T, VectorOperand Src>
@@ -128,11 +131,11 @@ template<typename T, VectorOperand Src>
 inline void assign(StridedSpan<T> dst, const Src& src, WorkspaceArena& arena);
 ```
 
-Evaluates `src` into `dst` in one fused loop. There is no public 2-argument `assign(std::array&, src)`; use `dst <<= src` or pass a `WorkspaceArena`.
+Evaluates `src` into `dst` in one fused loop. `std::array` supports both 2-argument `assign(dst, src)` and 3-argument `assign(dst, src, arena)` (as well as `dst <<= src`).
 
 #### `std::vector` behavior
 
-1. **Capacity check (always active):** If `dst.capacity() < src.size()`, throws `std::length_error` (or aborts under `KEISAN_NO_EXCEPTIONS`). `KEISAN_NO_CHECKS` does not disable this check.
+1. **Capacity check (always active):** If `dst.capacity() < src.size()`, throws `std::length_error` reporting `destination capacity <cap> < source size <req>; call dst.reserve(<req>) first` (or aborts under `KEISAN_NO_EXCEPTIONS`). `KEISAN_NO_CHECKS` does not disable this check.
 2. **Resize order (aliasing safety):**
    - If `n < dst.size()`: evaluates `src` into `dst.data()` first, then calls `dst.resize(n)`. A source view into the old `dst` remains valid during evaluation.
    - If `n >= dst.size()`: calls `dst.resize(n)` first (no allocation because capacity is sufficient), then evaluates into `dst.data()`.
@@ -156,7 +159,7 @@ keisan::assign(out, u + 1.0); // out.size() becomes 500, capacity() stays 1024
 #### Span, array & `StridedSpan`
 
 - `std::span` checks `dst.size() == src.size()` through `KEISAN_CHECK_SIZE_EQ` and calls `assign_fixed_extent<Extent>`. Disabled by `KEISAN_NO_CHECKS`, so mismatched sizes become caller responsibility/UB.
-- `std::array` supports `assign(array, src, arena)` and `array <<= src`, with the same size check.
+- `std::array` supports `assign(array, src)`, `assign(array, src, arena)`, and `array <<= src`, with the same size check.
 - `StridedSpan` checks `dst.size() == src.size()`, delegates `stride == 1` to the contiguous fast path, and scatters non-unit strides. When SIMD eligibility holds, non-unit stride assignment evaluates SIMD chunks into a stack buffer and scatters lanes; see [Aliasing & Partial Overlap](#aliasing--partial-overlap).
 
 ---
@@ -258,7 +261,7 @@ Evaluates `src` into `dst` using **non-temporal streaming stores** (`_mm512_stre
 
 #### Behavior
 
-- `std::vector`: capacity check is always active (`std::length_error` if `dst.capacity() < src.size()`, independent of `KEISAN_NO_CHECKS`).
+- `std::vector`: capacity check is always active (`std::length_error` reporting `destination capacity <cap> < source size <req>; call dst.reserve(<req>) first` if `dst.capacity() < src.size()`, independent of `KEISAN_NO_CHECKS`).
 - `std::span`: size check uses `KEISAN_CHECK_SIZE_EQ` and can be disabled by `KEISAN_NO_CHECKS`.
 - **Partial overlap falls back to `assign(dst, src)`.**
 - **Exact aliasing** (`assign_stream(u, u + 1.0)`) does **not** fall back to `assign`; it uses the streaming path without `KEISAN_RESTRICT`, so destination and source are not promised to be disjoint. Prefer a separate output anyway, because streaming stores into lines you also read can serialize memory traffic.
@@ -292,7 +295,7 @@ Multi-threaded evaluation using OpenMP when `_OPENMP` is defined and the target 
 #### Dispatch rules
 
 1. **Capacity/size:**
-   - `std::vector`: only checks `dst.capacity() < n` when `KEISAN_STRICT_ZERO_MALLOC` is defined. Without that macro, `dst.resize(n)` may allocate if `dst` is too small.
+   - `std::vector`: only checks `dst.capacity() < n` when `KEISAN_STRICT_ZERO_MALLOC` is defined (throwing `std::length_error` with `destination capacity <cap> < source size <req>; call dst.reserve(<req>) first`). Without that macro, `dst.resize(n)` may allocate if `dst` is too small.
    - `std::span`: checks size equality through `KEISAN_CHECK_SIZE_EQ`.
 2. **Partial overlap** falls back to `assign(dst, src)`.
 3. **Exact aliasing** keeps the parallel path, compiled without `KEISAN_RESTRICT`.
@@ -330,6 +333,12 @@ keisan::assign(out, a + 0.5 * b);
 ```
 
 Qualified `keisan::assign`, `keisan::sqrt`, `keisan::fma`, etc. work without the `using` directive, but any naked operators inside their arguments still need `keisan::ops` visible.
+
+#### Troubleshooting operator lookup
+
+- **No matching `operator+` / `*` / `<<=`:** Add `using namespace keisan::ops;` in the enclosing scope. Because `std::vector`, `std::array`, `std::span`, and scalars are not declared in `keisan`, ADL does not search `keisan::ops`.
+- **`out = expr` fails to compile:** `std::vector::operator=` is a member function in `namespace std` and cannot accept a lazy `keisan` expression template. Use `keisan::assign(out, expr)` or `out <<= expr` instead.
+- **Prefer no `using` directive?** Use qualified named calls (`keisan::assign`, `keisan::fma`, `keisan::dot`, `keisan::dot_conj`, `keisan::sqrt`), which work directly without importing `keisan::ops`.
 
 ---
 
@@ -443,6 +452,12 @@ keisan::assign(out, eager + lazy_mixed); // materializes into one output loop
 
 ### Inner Product (`|`)
 
+Prefer the named calls `keisan::dot(lhs, rhs)` and `keisan::dot_conj(lhs, rhs)` as the primary API.
+
+> **Warning — precedence & left conjugation:**
+> - `operator|` conjugates its **left** operand for complex inputs (`dot_conj(lhs, rhs)`).
+> - C++ bitwise-OR `|` has **lower** precedence than `+`, `-`, `*`, and `/`. Always parenthesize expressions mixing `|` with arithmetic (e.g., `(a + b) | c` or `(a | b) + 1.0`).
+
 ```cpp
 template<VectorOperand Lhs, VectorOperand Rhs>
 [[nodiscard]] constexpr auto operator|(const Lhs& lhs, const Rhs& rhs);
@@ -450,14 +465,14 @@ template<VectorOperand Lhs, VectorOperand Rhs>
 
 Equivalent to `keisan::dot_conj(lhs, rhs)` with the default `FAST` policy (for real operands this is the ordinary dot product; for complex operands it conjugates the left operand). It fuses expressions into the reduction loop with zero temporary allocation.
 
-**Precedence trap:** `|` has lower precedence than arithmetic operators.
-
 ```cpp
 using namespace keisan::ops;
 
-double ok = a + b | c;          // parses as (a + b) | c
-double trap = a | b + 1.0;      // parses as a | (b + 1.0), NOT dot_conj(a, b) + 1.0
-double fixed = (a | b) + 1.0;   // intended: dot_conj(a, b) + 1.0
+double dot_real = keisan::dot(a, b);           // primary API
+double dot_herm = keisan::dot_conj(a, b);      // explicit conjugate dot product
+double fused    = (a + b) | c;                 // parenthesized: dot_conj(a + b, c)
+double fixed    = (a | b) + 1.0;               // intended: dot_conj(a, b) + 1.0
+double trap     = a | b + 1.0;                 // TRAP: parses as a | (b + 1.0), NOT dot_conj(a, b) + 1.0
 ```
 
 ---

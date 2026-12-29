@@ -361,7 +361,8 @@ contracts:
   - keisan::real_of_t
   - keisan::is_sycl_compatible_v
   validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
-    constrained with no writes before validation.
+    constrained with no writes before validation; mutable, const, and volatile rvalue std::array operands are rejected for
+    unary, binary, and elementwise math overloads.
   supported_modes:
   - default
   - no_checks
@@ -631,7 +632,8 @@ contracts:
   - keisan::real_of_t
   - keisan::is_sycl_compatible_v
   validation_semantics: Documented boundary extents, layout conversions, type mixes, lifetimes, and overloads produce the
-    specified outputs and diagnostics.
+    specified outputs and diagnostics; scalar RHS compound assignments follow native common-type semantics (no pre-arithmetic
+    narrowing and no spurious integer /= divide-by-zero).
   supported_modes:
   - default
   - no_checks
@@ -712,7 +714,9 @@ contracts:
   - keisan::real_of_t
   - keisan::is_sycl_compatible_v
   validation_semantics: Invalid metadata, sizes, strides, extents, indices, concepts, or non-finite values are rejected or
-    constrained with no writes before validation.
+    constrained with no writes before validation; std::vector capacity shortfalls throw std::length_error reporting
+    destination capacity, required source size, and a dst.reserve(<req>) hint (including assign_parallel under
+    KEISAN_STRICT_ZERO_MALLOC), and 2-arg assign(std::array<T, N>&, src) enforces the same size check as <<=.
   supported_modes:
   - default
   - no_checks

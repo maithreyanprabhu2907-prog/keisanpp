@@ -26,16 +26,20 @@ Allocation scope is explicit: pre-sized destinations, caller-provided scratch sp
 #include <iostream>
 
 int main() {
-    using namespace keisan::ops;
+    using namespace keisan::ops; // enables +, -, *, /, <<= on std::vector/span/array/scalars
 
     keisan::aligned_vector<double> u(1024, 1.0), f(1024, 2.0), out(1024);
-    keisan::assign(out, keisan::fma(0.5, f, u)); // single fused SIMD loop, 0 allocations
+    keisan::assign(out, u + 0.5 * f); // single fused SIMD loop, 0 allocations (or: out <<= u + 0.5 * f)
 
+    // Qualified named calls work without `using namespace keisan::ops;`
+    // (e.g. keisan::assign(out, keisan::fma(0.5, f, u))).
     double energy = keisan::dot(out, out);              // portable SIMD/FMA reduction
     double repro  = keisan::sum_reproducible(out);      // bit-identical pairwise tree sum
     std::cout << "energy=" << energy << " repro=" << repro << "\n";
 }
 ```
+
+> **Note:** `out = expr` is not supported for `std::vector` (`operator=` is member-only); use `keisan::assign(out, expr)` or `out <<= expr`.
 
 ### Build & Test with CMake + CTest
 ```bash

@@ -4,7 +4,7 @@
 
 **Fast, zero-allocation hot-loop C++20 vector, small-matrix, and sparse math** in modular header-only form: umbrella [`include/keisan/keisan.hpp`](../include/keisan/keisan.hpp) includes [`kcore.hpp`](../include/keisan/kcore.hpp), [`kmem.hpp`](../include/keisan/kmem.hpp), [`ksimd.hpp`](../include/keisan/ksimd.hpp), [`kreduce.hpp`](../include/keisan/kreduce.hpp), [`gemm.hpp`](../include/keisan/gemm.hpp), [`ktensor.hpp`](../include/keisan/ktensor.hpp), [`views.hpp`](../include/keisan/views.hpp), [`matrix_free.hpp`](../include/keisan/matrix_free.hpp), and [`sparse.hpp`](../include/keisan/sparse.hpp).
 
-Write normal math like `out = a + 0.5 * b`. It runs in one SIMD loop without hidden allocation as long as outputs are pre-sized or scratch/`WorkspaceArena` storage is provided; owning preconditioner setup/analyze and partial-overlap scratch fallbacks allocate according to the scoped contracts in [sparse.md](sparse.md) and [views.md](views.md), and `KEISAN_STRICT_ZERO_MALLOC` rejects internal fallback allocations. The library works with OpenMP and SYCL.
+Write normal math like `keisan::assign(out, a + 0.5 * b)` (or `out <<= a + 0.5 * b`) with `using namespace keisan::ops;`. It runs in one SIMD loop without hidden allocation as long as outputs are pre-sized or scratch/`WorkspaceArena` storage is provided; owning preconditioner setup/analyze and partial-overlap scratch fallbacks allocate according to the scoped contracts in [sparse.md](sparse.md) and [views.md](views.md), and `KEISAN_STRICT_ZERO_MALLOC` rejects internal fallback allocations. The library works with OpenMP and SYCL.
 
 ![keisan++ Architecture](architecture.svg)
 

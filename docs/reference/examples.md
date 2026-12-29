@@ -59,7 +59,8 @@ int main() {
     dst.reserve(1024);
     dst <<= src * 2.0; // dst.size() becomes 500; 0 heap allocations
 
-    // Fails with std::length_error because capacity() == 0:
+    // Fails with std::length_error:
+    // "keisan: operator<<=: destination capacity 0 < source size 500; call dst.reserve(500) first"
     // keisan::aligned_vector<double> empty;
     // empty <<= src;
 
@@ -156,7 +157,7 @@ int main() {
 ---
 
 ## 6. `operator|` Precedence & Zero-Temp Fused Inner Products
-**The trivial detail:** `u | v` is `keisan::dot_conj(u, v)` (for real vectors, the ordinary dot product; for complex vectors, the left operand is conjugated), and `(a + b) | c` fuses `a + b` into the reduction loop with zero allocations. However, C++'s bitwise-OR `|` has **lower** precedence than `+`, `-`, `*`, `/`.
+**The trivial detail:** `u | v` is `keisan::dot_conj(u, v)` (for real vectors, the ordinary dot product; for complex vectors, the **left** operand is conjugated). Prefer `keisan::dot` / `keisan::dot_conj` for clarity: C++'s bitwise-OR `|` has **lower** precedence than `+`, `-`, `*`, `/`.
 
 ```cpp
 #include <keisan/keisan.hpp>
@@ -166,16 +167,16 @@ int main() {
 
     keisan::aligned_vector<double> a(1024, 1.0), b(1024, 2.0), c(1024, 3.0);
 
-    // Parses as (a + b) | c  -> fused dot_conj(a + b, c) (same as dot for real)
-    double ok = a + b | c;
+    // Preferred: named calls avoid precedence surprises and make conjugation explicit
+    double d_plus_1 = keisan::dot_conj(a, b) + 1.0;
+    double d_fused  = keisan::dot(a + b, c);
 
-    // Parses as a | (b + c)  -> fused dot_conj(a, b + c)
-    double also_ok = a | b + c;
+    // If using `|`, always parenthesize:
+    double paren_lhs = (a | b) + 1.0;   // dot_conj(a, b) + 1.0
+    double paren_sum = (a + b) | c;     // dot_conj(a + b, c)
 
-    // Trap: if you meant dot_conj(a, b) + 1.0:
-    // `a | b + 1.0` parses as `a | (b + 1.0)` == dot_conj(a, b + 1.0), NOT dot_conj(a, b) + 1.0!
-    double wrong = a | b + 1.0;       // dot_conj(a, b + 1.0)
-    double right = (a | b) + 1.0;     // dot_conj(a, b) + 1.0
+    // Trap: `a | b + 1.0` parses as `a | (b + 1.0)` == dot_conj(a, b + 1.0), NOT dot_conj(a, b) + 1.0!
+    double trap = a | b + 1.0;
 }
 ```
 

@@ -139,17 +139,13 @@ namespace keisan {
         template<VectorOperand Arg>
         [[nodiscard]] constexpr auto operator+(const Arg& arg) { return detail::make_unary_expr(detail::OpPos{}, arg); }
 
-        template<typename T, std::size_t N>
-        auto operator-(std::array<T, N>&&) = delete;
+        template<typename Arg>
+            requires detail::is_rvalue_std_array_v<Arg&&>
+        auto operator-(Arg&&) = delete;
 
-        template<typename T, std::size_t N>
-        auto operator+(std::array<T, N>&&) = delete;
-
-        template<typename T, std::size_t N>
-        auto operator-(const std::array<T, N>&&) = delete;
-
-        template<typename T, std::size_t N>
-        auto operator+(const std::array<T, N>&&) = delete;
+        template<typename Arg>
+            requires detail::is_rvalue_std_array_v<Arg&&>
+        auto operator+(Arg&&) = delete;
 
         // Binary +
         template<VectorOperand Lhs, VectorOperand Rhs>
@@ -561,6 +557,11 @@ namespace keisan {
         requires (!std::is_const_v<T>)
     inline void assign(std::span<T, Extent> dst, const Src& src, WorkspaceArena& arena) {
         detail::assign_zero_malloc(dst, src, arena);
+    }
+
+    template<typename T, std::size_t N, VectorOperand Src>
+    KEISAN_HOST_DEVICE_INLINE void assign(std::array<T, N>& dst, const Src& src) {
+        detail::assign_zero_malloc(dst, src);
     }
 
     template<typename T, std::size_t N, VectorOperand Src>
@@ -1052,8 +1053,7 @@ namespace keisan {
     inline void assign_stream(std::vector<T, Alloc>& dst, const Src& src) {
         const std::size_t n = src.size();
         if (dst.capacity() < n) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error,
-                                  "keisan: destination capacity < source size in assign_stream");
+            detail::throw_capacity_error("assign_stream", dst.capacity(), n);
             return;
         }
         if (n == 0) {

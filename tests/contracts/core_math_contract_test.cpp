@@ -11,6 +11,7 @@
 #include <cfenv>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -959,6 +960,8 @@ TEST(CoreMathContract, ExpressionDeletedOverloads) {
     using ArrR = Arr&&;
     using ConstArrL = const Arr&;
     using ConstArrR = const Arr&&;
+    using VolatileArrR = volatile Arr&&;
+    using ConstVolatileArrR = const volatile Arr&&;
 
     static_assert(requires {
         std::declval<ArrL>() + std::declval<ArrL>();
@@ -993,6 +996,10 @@ TEST(CoreMathContract, ExpressionDeletedOverloads) {
     static_assert(requires { +std::declval<ConstArrL>(); });
     static_assert(![]<typename T>() { return requires { -std::declval<T>(); }; }.template operator()<ConstArrR>());
     static_assert(![]<typename T>() { return requires { +std::declval<T>(); }; }.template operator()<ConstArrR>());
+    static_assert(![]<typename T>() { return requires { -std::declval<T>(); }; }.template operator()<VolatileArrR>());
+    static_assert(![]<typename T>() { return requires { +std::declval<T>(); }; }.template operator()<VolatileArrR>());
+    static_assert(![]<typename T>() { return requires { -std::declval<T>(); }; }.template operator()<ConstVolatileArrR>());
+    static_assert(![]<typename T>() { return requires { +std::declval<T>(); }; }.template operator()<ConstVolatileArrR>());
     static_assert(![]<typename L, typename R>() { return requires { std::declval<L>() + std::declval<R>(); }; }.template operator()<double, ArrR>());
     static_assert(![]<typename L, typename R>() { return requires { std::declval<L>() * std::declval<R>(); }; }.template operator()<ArrR, double>());
 
@@ -1056,6 +1063,15 @@ TEST(CoreMathContract, ExpressionDeletedOverloads) {
     }
     EXPECT_DOUBLE_EQ(out[0], 4.0);
     EXPECT_DOUBLE_EQ(out[1], 6.0);
+
+    const std::vector<double> const_vec = {1.5, -2.5};
+    std::vector<double> vec_out(2, 0.0);
+    {
+        ZeroMallocGuard guard("deleted_overloads_const_lval_vec_unary");
+        vec_out <<= -const_vec;
+    }
+    EXPECT_DOUBLE_EQ(vec_out[0], -1.5);
+    EXPECT_DOUBLE_EQ(vec_out[1], 2.5);
 }
 
 TEST(CoreMathContract, ExpressionEmptyExtent) {
@@ -1826,6 +1842,118 @@ TEST(CoreMathContract, OpsCompoundScalarMixedTypeSemantics) {
             EXPECT_FLOAT_EQ(v[i], expected[i]);
         }
     }
+    {
+        std::vector<int> v(17, 3);
+        v += 0.9;
+        for (int x : v) {
+            EXPECT_EQ(x, 3);
+        }
+        v += 1.5;
+        for (int x : v) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        const std::vector<int> base(17, 3);
+        std::vector<int> out(17, 0);
+
+        std::vector<int> v_mul = base;
+        v_mul *= 1.5;
+        keisan::assign(out, base * 1.5);
+        EXPECT_EQ(v_mul, out);
+
+        std::vector<int> v_add = base;
+        v_add += 1.5;
+        keisan::assign(out, base + 1.5);
+        EXPECT_EQ(v_add, out);
+
+        std::vector<int> v_sub = base;
+        v_sub -= 0.9;
+        keisan::assign(out, base - 0.9);
+        EXPECT_EQ(v_sub, out);
+
+        std::vector<int> v_div = base;
+        v_div /= 0.9;
+        keisan::assign(out, base / 0.9);
+        EXPECT_EQ(v_div, out);
+    }
+    {
+        std::vector<int> v(17, 3);
+        {
+            ZeroMallocGuard guard("noalias_compound_scalar_mixed");
+            keisan::noalias(v) *= 1.5;
+        }
+        for (int x : v) {
+            EXPECT_EQ(x, 4);
+        }
+        keisan::noalias(v) /= 0.9;
+        for (int x : v) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        std::vector<std::int32_t> vi32(17, 5);
+        std::vector<std::int32_t> out_i32(17, 0);
+        const std::vector<std::int32_t> base_i32 = vi32;
+        vi32 += std::uint32_t{3};
+        keisan::assign(out_i32, base_i32 + std::uint32_t{3});
+        EXPECT_EQ(vi32, out_i32);
+        for (std::int32_t x : vi32) {
+            EXPECT_EQ(x, 8);
+        }
+    }
+    {
+        std::vector<std::int64_t> vi64(17, 10);
+        std::vector<std::int64_t> out_i64(17, 0);
+        const std::vector<std::int64_t> base_i64 = vi64;
+        vi64 *= 1.5;
+        keisan::assign(out_i64, base_i64 * 1.5);
+        EXPECT_EQ(vi64, out_i64);
+        for (std::int64_t x : vi64) {
+            EXPECT_EQ(x, 15);
+        }
+    }
+    {
+        std::vector<std::int16_t> vi16(17, 3);
+        std::vector<std::int16_t> out_i16(17, 0);
+        const std::vector<std::int16_t> base_i16 = vi16;
+        vi16 += 1.5;
+        keisan::assign(out_i16, base_i16 + 1.5);
+        EXPECT_EQ(vi16, out_i16);
+        for (std::int16_t x : vi16) {
+            EXPECT_EQ(x, 4);
+        }
+    }
+    {
+        const std::vector<std::complex<float>> base_cf(17, {1.0f, 2.0f});
+        std::vector<std::complex<float>> v_cf = base_cf;
+        v_cf *= 1.5;
+        for (const auto& z : v_cf) {
+            EXPECT_FLOAT_EQ(z.real(), 1.5f);
+            EXPECT_FLOAT_EQ(z.imag(), 3.0f);
+        }
+        const std::complex<double> cd{0.5, -1.0};
+        v_cf += cd;
+        for (const auto& z : v_cf) {
+            EXPECT_FLOAT_EQ(z.real(), 2.0f);
+            EXPECT_FLOAT_EQ(z.imag(), 2.0f);
+        }
+        v_cf *= std::complex<double>{0.0, 1.0};
+        for (const auto& z : v_cf) {
+            EXPECT_FLOAT_EQ(z.real(), -2.0f);
+            EXPECT_FLOAT_EQ(z.imag(), 2.0f);
+        }
+        // C++ std::complex<float> binary ops with double/complex<double> are not provided by libstdc++;
+        // verify same-precision binary expr parity with compound assignment for complex<float> * float.
+        std::vector<std::complex<float>> out_cf(17);
+        keisan::assign(out_cf, base_cf * 1.5f);
+        std::vector<std::complex<float>> v_cf_f = base_cf;
+        v_cf_f *= 1.5f;
+        for (std::size_t i = 0; i < v_cf_f.size(); ++i) {
+            EXPECT_FLOAT_EQ(v_cf_f[i].real(), out_cf[i].real());
+            EXPECT_FLOAT_EQ(v_cf_f[i].imag(), out_cf[i].imag());
+        }
+    }
 }
 
 TEST(CoreMathContract, OpsScalarLhs) {
@@ -1991,6 +2119,182 @@ TEST(CoreMathContract, ValidationSizeMismatch) {
         EXPECT_DOUBLE_EQ(lhs[3], 8.0);
     }
 #endif
+}
+
+TEST(CoreMathContract, AssignCapacityAndArrayTwoArg) {
+    KEISAN_CONTRACT("core.validation.size_mismatch");
+
+#if !defined(KEISAN_NO_EXCEPTIONS)
+    {
+        const std::vector<double> src = {1.0, 2.0, 3.0, 4.0, 5.0};
+        WorkspaceArena arena(256);
+
+        auto expect_cap_err = [&](auto&& fn, const char* expected_cap) {
+            bool caught = false;
+            try {
+                fn();
+            } catch (const std::length_error& e) {
+                caught = true;
+                const char* msg = e.what();
+                EXPECT_NE(std::strstr(msg, expected_cap), nullptr) << msg;
+                EXPECT_NE(std::strstr(msg, "5"), nullptr) << msg;
+                EXPECT_NE(std::strstr(msg, "reserve"), nullptr) << msg;
+                EXPECT_NE(std::strstr(msg, "capacity"), nullptr) << msg;
+                EXPECT_NE(std::strstr(msg, "size"), nullptr) << msg;
+            }
+            EXPECT_TRUE(caught);
+        };
+
+        {
+            std::vector<double> empty_dst;
+            expect_cap_err([&]() { empty_dst <<= src; }, "0");
+            expect_cap_err([&]() { keisan::assign(empty_dst, src); }, "0");
+            expect_cap_err([&]() { keisan::assign(empty_dst, src, arena); }, "0");
+            expect_cap_err([&]() { keisan::noalias(empty_dst) <<= src; }, "0");
+            expect_cap_err([&]() { keisan::assign_stream(empty_dst, src); }, "0");
+#if defined(KEISAN_STRICT_ZERO_MALLOC)
+            expect_cap_err([&]() { keisan::assign_parallel(empty_dst, src); }, "0");
+#endif
+            EXPECT_EQ(empty_dst.size(), 0u);
+        }
+        {
+            std::vector<double> small_dst;
+            small_dst.reserve(2);
+            const std::size_t cap = small_dst.capacity();
+            char cap_str[32]{};
+            std::snprintf(cap_str, sizeof(cap_str), "%zu", cap);
+            expect_cap_err([&]() { small_dst <<= src; }, cap_str);
+            expect_cap_err([&]() { keisan::assign(small_dst, src); }, cap_str);
+            expect_cap_err([&]() { keisan::assign(small_dst, src, arena); }, cap_str);
+            expect_cap_err([&]() { keisan::noalias(small_dst) <<= src; }, cap_str);
+            expect_cap_err([&]() { keisan::assign_stream(small_dst, src); }, cap_str);
+#if defined(KEISAN_STRICT_ZERO_MALLOC)
+            expect_cap_err([&]() { keisan::assign_parallel(small_dst, src); }, cap_str);
+#endif
+            EXPECT_EQ(small_dst.size(), 0u);
+            EXPECT_EQ(small_dst.capacity(), cap);
+        }
+    }
+#endif
+
+    {
+        const std::array<double, 5> src5 = {1.0, 2.0, 3.0, 4.0, 5.0};
+        const std::array<double, 8> src8 = {2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0};
+        std::vector<double> out;
+        out.reserve(8);
+        const std::size_t cap = out.capacity();
+        {
+            ZeroMallocGuard guard("prereserved_assign_and_shift");
+            keisan::assign(out, 2.0 * src5);
+            EXPECT_EQ(out.size(), 5u);
+            EXPECT_EQ(out.capacity(), cap);
+            out <<= src8 + 1.0;
+            EXPECT_EQ(out.size(), 8u);
+            EXPECT_EQ(out.capacity(), cap);
+        }
+        for (std::size_t i = 0; i < 8; ++i) {
+            EXPECT_DOUBLE_EQ(out[i], src8[i] + 1.0);
+        }
+    }
+
+    {
+        std::array<double, 4> a = {1.0, 2.0, 3.0, 4.0};
+        const std::array<double, 4> b = {10.0, 20.0, 30.0, 40.0};
+        std::array<double, 4> out{};
+        {
+            ZeroMallocGuard guard("assign_array_two_arg_disjoint");
+            keisan::assign(out, a + b);
+        }
+        EXPECT_DOUBLE_EQ(out[0], 11.0);
+        EXPECT_DOUBLE_EQ(out[3], 44.0);
+
+        {
+            ZeroMallocGuard guard("assign_array_two_arg_exact_overlap");
+            keisan::assign(a, 2.0 * a + 1.0);
+        }
+        EXPECT_DOUBLE_EQ(a[0], 3.0);
+        EXPECT_DOUBLE_EQ(a[1], 5.0);
+        EXPECT_DOUBLE_EQ(a[2], 7.0);
+        EXPECT_DOUBLE_EQ(a[3], 9.0);
+
+        {
+            ZeroMallocGuard guard("assign_array_two_arg_self");
+            keisan::assign(a, a);
+        }
+        EXPECT_DOUBLE_EQ(a[0], 3.0);
+        EXPECT_DOUBLE_EQ(a[3], 9.0);
+
+        // Partial overlap cannot be formed legally on a standalone std::array<double, 4>&;
+        // exercise the same assign_fixed_extent<4> kernel via std::span<double, 4>.
+        std::array<double, 6> buf = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+        std::span<double, 4> dst_view(buf.data() + 1, 4);
+        std::span<const double> src_view(buf.data(), 4);
+        {
+            ZeroMallocGuard guard("assign_fixed_extent_partial_overlap");
+            keisan::assign(dst_view, src_view);
+        }
+        EXPECT_DOUBLE_EQ(buf[0], 1.0);
+        EXPECT_DOUBLE_EQ(buf[1], 1.0);
+        EXPECT_DOUBLE_EQ(buf[2], 2.0);
+        EXPECT_DOUBLE_EQ(buf[3], 3.0);
+        EXPECT_DOUBLE_EQ(buf[4], 4.0);
+        EXPECT_DOUBLE_EQ(buf[5], 6.0);
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+        const std::array<double, 3> wrong = {1.0, 2.0, 3.0};
+        EXPECT_THROW(keisan::assign(out, wrong), std::invalid_argument);
+#endif
+    }
+}
+
+TEST(CoreMathContract, ExpressionValueCategoryMatrix) {
+    KEISAN_CONTRACT("core.expression.rvalue_recycle");
+
+    using VecD = std::vector<double>;
+    using VecF = std::vector<float>;
+    using VecI = std::vector<int>;
+
+    using LL = decltype(std::declval<VecD&>() + std::declval<VecD&>());
+    using RL = decltype(std::declval<VecD&&>() + std::declval<VecD&>());
+    using LR = decltype(std::declval<VecD&>() + std::declval<VecD&&>());
+    using RR = decltype(std::declval<VecD&&>() + std::declval<VecD&&>());
+    using MixedRL = decltype(std::declval<VecF&&>() + std::declval<VecD&>());
+    using MixedFS = decltype(std::declval<VecF&&>() + std::declval<double>());
+    using MixedIS = decltype(std::declval<VecI&&>() + std::declval<double>());
+    using SameDS = decltype(std::declval<VecD&&>() + std::declval<int>());
+
+    static_assert(VectorExpression<LL> && !std::is_same_v<std::remove_cvref_t<LL>, VecD>);
+    static_assert(std::is_same_v<RL, VecD>);
+    static_assert(std::is_same_v<LR, VecD>);
+    static_assert(std::is_same_v<RR, VecD>);
+    static_assert(VectorExpression<MixedRL> && !std::is_same_v<std::remove_cvref_t<MixedRL>, VecF> &&
+                  !std::is_same_v<std::remove_cvref_t<MixedRL>, VecD>);
+    static_assert(VectorExpression<MixedFS> && !std::is_same_v<std::remove_cvref_t<MixedFS>, VecF>);
+    static_assert(VectorExpression<MixedIS> && !std::is_same_v<std::remove_cvref_t<MixedIS>, VecI>);
+    static_assert(std::is_same_v<SameDS, VecD>);
+
+    const std::size_t n = 17;
+    auto make_vec = [&]() {
+        VecD v(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            v[i] = static_cast<double>(i + 1);
+        }
+        return v;
+    };
+    VecD b(n);
+    VecD c(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        b[i] = 0.5 * static_cast<double>(i + 2);
+        c[i] = 1.25 - 0.1 * static_cast<double>(i);
+    }
+    VecD out;
+    out.reserve(n);
+    out <<= make_vec() + b * c;
+    ASSERT_EQ(out.size(), n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double expected = static_cast<double>(i + 1) + b[i] * c[i];
+        EXPECT_DOUBLE_EQ(out[i], expected);
+    }
 }
 
 TEST(CoreMathContract, MathAbsSignbit) {

@@ -90,8 +90,7 @@ namespace keisan {
         const std::size_t n = src.size();
 #if defined(KEISAN_STRICT_ZERO_MALLOC)
         if (dst.capacity() < n) [[unlikely]] {
-            KEISAN_THROW_OR_ABORT(std::length_error,
-                                  "keisan: destination capacity < source size in assign_parallel");
+            detail::throw_capacity_error("assign_parallel", dst.capacity(), n);
             return;
         }
 #endif
