@@ -18,32 +18,128 @@ if [[ -z "${CONTAINER_RT}" ]]; then
   fi
 fi
 
-run_case() {
-  local name="$1"
-  local src="$2"
-  local mode="$3"
-  local extra="$4"
-  local cxx_extra="${5:-}"
+# Default concurrency capped safely at 4 (23 GiB RAM host) to avoid OOM/instability.
+if [[ -n "${KEISAN_SEAHORN_JOBS:-}" ]]; then
+  SEAHORN_JOBS="${KEISAN_SEAHORN_JOBS}"
+else
+  _detected_cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+  if ! [[ "${_detected_cpus}" =~ ^[1-9][0-9]*$ ]]; then
+    _detected_cpus=1
+  fi
+  SEAHORN_JOBS="${_detected_cpus}"
+  if (( SEAHORN_JOBS > 4 )); then
+    SEAHORN_JOBS=4
+  fi
+fi
 
-  echo "[seahorn] Running ${name} (${mode})..."
+if ! [[ "${SEAHORN_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid KEISAN_SEAHORN_JOBS='${SEAHORN_JOBS}'; expected a positive integer." >&2
+  exit 2
+fi
+
+RUN_PREFIX="keisan-seahorn-$$"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${RUN_PREFIX}.XXXXXX")"
+CLEANING_UP=0
+declare -A PID_TO_IDX=()
+
+cleanup_containers() {
+  local cname_file cname
+  for cname_file in "${TMP_DIR}"/*.cname; do
+    [[ -f "${cname_file}" ]] || continue
+    cname="$(<"${cname_file}")"
+    if [[ -n "${cname}" ]]; then
+      "${CONTAINER_RT}" rm -f "${cname}" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
+on_exit() {
+  if [[ -d "${TMP_DIR}" ]]; then
+    rm -rf "${TMP_DIR}"
+  fi
+}
+
+on_signal() {
+  local sig_code="$1"
+  if (( CLEANING_UP )); then
+    return
+  fi
+  CLEANING_UP=1
+  trap '' INT TERM
+
+  local pid
+  for pid in "${!PID_TO_IDX[@]}"; do
+    kill -TERM "${pid}" >/dev/null 2>&1 || true
+  done
+  cleanup_containers
+  for pid in "${!PID_TO_IDX[@]}"; do
+    wait "${pid}" >/dev/null 2>&1 || true
+  done
+  on_exit
+  exit "${sig_code}"
+}
+
+trap on_exit EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
+CASE_NAMES=()
+CASE_SRCS=()
+CASE_MODES=()
+CASE_EXTRAS=()
+CASE_CXX_EXTRAS=()
+
+add_case() {
+  CASE_NAMES+=("$1")
+  CASE_SRCS+=("$2")
+  CASE_MODES+=("$3")
+  CASE_EXTRAS+=("$4")
+  CASE_CXX_EXTRAS+=("${5:-}")
+}
+
+run_case() {
+  local idx="$1"
+  local name="$2"
+  local src="$3"
+  local mode="$4"
+  local extra="$5"
+  local cxx_extra="$6"
+
+  local cname="${RUN_PREFIX}-${name}"
+  local cname_file="${TMP_DIR}/${idx}.cname"
+  local out_file="${TMP_DIR}/${idx}.out"
+  local log_file="${OUT_DIR}/seahorn_${name}.log"
   local t0 t1 elapsed rc=0
+
+  printf '%s\n' "${cname}" > "${cname_file}"
   t0="$(date +%s.%N)"
   "${CONTAINER_RT}" run --rm \
+    --name "${cname}" \
     -v "${ROOT_DIR}:/work:ro" \
     -w /tmp \
     "${IMAGE}" \
     bash -lc "clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness.bc && ${mode} ${extra} /tmp/harness.bc && echo '---VACUITY---' && clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -DKEISAN_VACUITY_CHECK -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness_vac.bc && ${mode} ${extra} /tmp/harness_vac.bc" \
-    > "${OUT_DIR}/seahorn_${name}.log" 2>&1 || rc=$?
+    > "${log_file}" 2>&1 || rc=$?
+  rm -f "${cname_file}"
   t1="$(date +%s.%N)"
   elapsed="$(awk "BEGIN {printf \"%.3f\", ${t1} - ${t0}}")"
 
   if [[ "${rc}" -eq 0 ]] && \
-     awk '/^---VACUITY---$/{exit} {print}' "${OUT_DIR}/seahorn_${name}.log" | grep -qE "^unsat$" && \
-     awk 'found{print} /^---VACUITY---$/{found=1}' "${OUT_DIR}/seahorn_${name}.log" | grep -qE "^sat$"; then
-    echo "  PASS (${name}): unsat + non-vacuous (sat) in ${elapsed}s"
+     awk '
+       !vac && /^---VACUITY---$/ { vac = 1; next }
+       !vac && /^unsat$/ { got_unsat = 1 }
+       vac && /^sat$/ { got_sat = 1 }
+       END { exit !(got_unsat && got_sat) }
+     ' "${log_file}"; then
+    printf '  PASS (%s): unsat + non-vacuous (sat) in %ss\n' "${name}" "${elapsed}" > "${out_file}"
+    return 0
   else
-    echo "  FAIL (${name}): rc=${rc} in ${elapsed}s (see ${OUT_DIR}/seahorn_${name}.log)"
-    cat "${OUT_DIR}/seahorn_${name}.log"
+    {
+      printf '  FAIL (%s): rc=%s in %ss (see %s)\n' "${name}" "${rc}" "${elapsed}" "${log_file}"
+      if [[ -f "${log_file}" ]]; then
+        cat "${log_file}"
+      fi
+    } > "${out_file}"
     return 1
   fi
 }
@@ -52,34 +148,86 @@ run_case() {
 #   kmem, views, kcore, kcore_overlap
 # Bounded-safety BMC checks (sea bpf --bmc=opsem --bound=..., NOT unbounded CHC "Proved"):
 #   views_bv, views_nd, views_nd_offset, views_nd_ops, nd_broadcast, views_noalias_2d/3d/nd/disjoint/signed/reversed, self_adjoint_view, diagonal_view, triangular_view, sparse, noalias, ktensor_bounds, ktensor_lu, sparse_spmv, gemm_checks_{args,layout,offset}, matrix_free_checks_{coloring,bounds,loop_scratch}
-run_case "kmem" "verification/seahorn/seahorn_kmem.cpp" "sea pf" ""
-run_case "views" "verification/seahorn/seahorn_views.cpp" "sea pf" ""
-run_case "views_bv" "verification/seahorn/seahorn_views_bv.cpp" "sea bpf" ""
-run_case "views_nd" "verification/seahorn/seahorn_views_nd.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "views_nd_offset" "verification/seahorn/seahorn_views_nd_offset.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "views_nd_ops" "verification/seahorn/seahorn_views_nd_ops.cpp" "sea bpf" "--inline --with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "nd_broadcast" "verification/seahorn/seahorn_nd_broadcast.cpp" "sea bpf" "--inline --with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "views_noalias_2d" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=0"
-run_case "views_noalias_3d" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=1"
-run_case "views_noalias_nd" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=2"
-run_case "views_noalias_disjoint" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=3"
-run_case "views_noalias_signed" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=4"
-run_case "views_noalias_reversed" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=5"
-run_case "self_adjoint_view" "verification/seahorn/seahorn_self_adjoint_view.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "diagonal_view" "verification/seahorn/seahorn_diagonal_view.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "triangular_view" "verification/seahorn/seahorn_triangular_view.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "sparse" "verification/seahorn/seahorn_sparse.cpp" "sea bpf" "--bmc=opsem --bound=8"
-run_case "kcore" "verification/seahorn/seahorn_kcore.cpp" "sea pf" ""
-run_case "kcore_overlap" "verification/seahorn/seahorn_kcore_overlap.cpp" "sea pf" ""
-run_case "noalias" "verification/seahorn/seahorn_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
-run_case "ktensor_bounds" "verification/seahorn/seahorn_ktensor_bounds.cpp" "sea bpf" "--bmc=opsem --bound=9"
-run_case "ktensor_lu" "verification/seahorn/seahorn_ktensor_lu.cpp" "sea bpf" "--bmc=opsem --bound=9"
-run_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-fno-builtin"
-run_case "gemm_checks_args" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=0"
-run_case "gemm_checks_layout" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=1"
-run_case "gemm_checks_offset" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=2"
-run_case "matrix_free_checks_coloring" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=0"
-run_case "matrix_free_checks_bounds" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=1"
-run_case "matrix_free_checks_loop_scratch" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=2"
+#
+# Scheduled slowest-first (LPT) based on measured per-case timings to minimize tail latency.
+add_case "views_nd" "verification/seahorn/seahorn_views_nd.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "views_nd_ops" "verification/seahorn/seahorn_views_nd_ops.cpp" "sea bpf" "--inline --with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "views_nd_offset" "verification/seahorn/seahorn_views_nd_offset.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "gemm_checks_args" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=0"
+add_case "noalias" "verification/seahorn/seahorn_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "ktensor_bounds" "verification/seahorn/seahorn_ktensor_bounds.cpp" "sea bpf" "--bmc=opsem --bound=9"
+add_case "sparse_spmv" "verification/seahorn/seahorn_sparse_spmv.cpp" "sea bpf" "--bound=9" "-fno-builtin"
+add_case "views_noalias_3d" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=1"
+add_case "sparse" "verification/seahorn/seahorn_sparse.cpp" "sea bpf" "--bmc=opsem --bound=8"
+add_case "nd_broadcast" "verification/seahorn/seahorn_nd_broadcast.cpp" "sea bpf" "--inline --with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "views_noalias_2d" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=0"
+add_case "self_adjoint_view" "verification/seahorn/seahorn_self_adjoint_view.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "views_noalias_nd" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=2"
+add_case "triangular_view" "verification/seahorn/seahorn_triangular_view.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "gemm_checks_offset" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=2"
+add_case "ktensor_lu" "verification/seahorn/seahorn_ktensor_lu.cpp" "sea bpf" "--bmc=opsem --bound=9"
+add_case "views" "verification/seahorn/seahorn_views.cpp" "sea pf" ""
+add_case "diagonal_view" "verification/seahorn/seahorn_diagonal_view.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
+add_case "views_bv" "verification/seahorn/seahorn_views_bv.cpp" "sea bpf" ""
+add_case "views_noalias_reversed" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=5"
+add_case "views_noalias_disjoint" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=3"
+add_case "kcore" "verification/seahorn/seahorn_kcore.cpp" "sea pf" ""
+add_case "kcore_overlap" "verification/seahorn/seahorn_kcore_overlap.cpp" "sea pf" ""
+add_case "views_noalias_signed" "verification/seahorn/seahorn_views_noalias.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_VIEWS_NOALIAS_CASE=4"
+add_case "kmem" "verification/seahorn/seahorn_kmem.cpp" "sea pf" ""
+add_case "gemm_checks_layout" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=1"
+add_case "matrix_free_checks_loop_scratch" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=2"
+add_case "matrix_free_checks_coloring" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=0"
+add_case "matrix_free_checks_bounds" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=1"
 
-echo "[seahorn] All 29 SeaHorn verification suites passed (unsat + non-vacuous sat)."
+TOTAL_CASES="${#CASE_NAMES[@]}"
+FAILED_NAMES=()
+
+reap_one() {
+  local done_pid=""
+  local case_rc=0
+  local idx name out_file
+
+  wait -n -p done_pid "${!PID_TO_IDX[@]}" || case_rc=$?
+  if [[ -z "${done_pid}" ]]; then
+    return 0
+  fi
+
+  idx="${PID_TO_IDX[${done_pid}]}"
+  unset 'PID_TO_IDX[${done_pid}]'
+  name="${CASE_NAMES[${idx}]}"
+  out_file="${TMP_DIR}/${idx}.out"
+
+  if [[ -f "${out_file}" ]]; then
+    cat "${out_file}"
+  else
+    printf '  FAIL (%s): rc=%s (no buffered output)\n' "${name}" "${case_rc}"
+  fi
+
+  if [[ "${case_rc}" -ne 0 ]]; then
+    FAILED_NAMES+=("${name}")
+  fi
+}
+
+echo "[seahorn] Running ${TOTAL_CASES} SeaHorn verification suites (jobs=${SEAHORN_JOBS}, runtime=${CONTAINER_RT})..."
+
+for (( i = 0; i < TOTAL_CASES; i++ )); do
+  while (( ${#PID_TO_IDX[@]} >= SEAHORN_JOBS )); do
+    reap_one
+  done
+
+  echo "[seahorn] Starting ${CASE_NAMES[i]} (${CASE_MODES[i]})..."
+  run_case "${i}" "${CASE_NAMES[i]}" "${CASE_SRCS[i]}" "${CASE_MODES[i]}" "${CASE_EXTRAS[i]}" "${CASE_CXX_EXTRAS[i]}" &
+  PID_TO_IDX["$!"]="${i}"
+done
+
+while (( ${#PID_TO_IDX[@]} > 0 )); do
+  reap_one
+done
+
+if (( ${#FAILED_NAMES[@]} > 0 )); then
+  echo "[seahorn] ${#FAILED_NAMES[@]}/${TOTAL_CASES} SeaHorn verification suites failed: ${FAILED_NAMES[*]}"
+  exit 1
+fi
+
+echo "[seahorn] All ${TOTAL_CASES} SeaHorn verification suites passed (unsat + non-vacuous sat)."
