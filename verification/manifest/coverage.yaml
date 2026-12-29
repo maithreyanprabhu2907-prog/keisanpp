@@ -183,6 +183,14 @@ numeric_coverage:
       scope: file
       owner: maithreyanprabhu2907-prog
       reason: "Umbrella header containing only #include directives and documentation comments (0/0 executable lines and branches)."
+    - path: include/keisan/gemm.hpp
+      scope: file
+      owner: maithreyanprabhu2907-prog
+      reason: "Umbrella header containing only #include directives and documentation comments (0/0 executable lines and branches); implementation lives in include/keisan/gemm/*.hpp (covered under §3.3 tickets)."
+    - path: include/keisan/matrix_free.hpp
+      scope: file
+      owner: maithreyanprabhu2907-prog
+      reason: "Umbrella header containing only #include directives and documentation comments (0/0 executable lines and branches); implementation lives in include/keisan/matrix_free/*.hpp (covered under §3.3 tickets)."
     - path: include/keisan/kcore.hpp
       scope: branches
       owner: maithreyanprabhu2907-prog
