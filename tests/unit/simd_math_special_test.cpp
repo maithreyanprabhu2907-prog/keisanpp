@@ -370,3 +370,323 @@ TEST(SimdMathSpecialTest, FusedExpressionsAndSimdDispatch) {
         }
     }
 }
+
+// ============================================================================
+// Comprehensive Cold-Path Coverage for special.hpp / pow.hpp / hyp.hpp / trig.hpp
+// ============================================================================
+
+namespace {
+
+    template<typename T, typename Fn>
+    void for_each_special_chunk(const std::vector<T>& vals, Fn&& fn) {
+        using V = keisan::simd::SimdVec<T>;
+        constexpr std::size_t W = V::width;
+        if (vals.empty()) return;
+        for (std::size_t base = 0; base < vals.size(); base += W) {
+            alignas(64) T chunk[W];
+            for (std::size_t lane = 0; lane < W; ++lane) {
+                chunk[lane] = vals[(base + lane) < vals.size() ? (base + lane) : 0];
+            }
+            const std::size_t valid = (base + W <= vals.size()) ? W : (vals.size() - base);
+            fn(V::loadu(chunk), chunk, valid);
+        }
+    }
+
+    template<typename T, typename Fn>
+    void for_each_special_pair_chunk(const std::vector<T>& xs, const std::vector<T>& ys, Fn&& fn) {
+        using V = keisan::simd::SimdVec<T>;
+        constexpr std::size_t W = V::width;
+        ASSERT_EQ(xs.size(), ys.size());
+        if (xs.empty()) return;
+        for (std::size_t base = 0; base < xs.size(); base += W) {
+            alignas(64) T cx[W], cy[W];
+            for (std::size_t lane = 0; lane < W; ++lane) {
+                const std::size_t idx = (base + lane) < xs.size() ? (base + lane) : 0;
+                cx[lane] = xs[idx];
+                cy[lane] = ys[idx];
+            }
+            const std::size_t valid = (base + W <= xs.size()) ? W : (xs.size() - base);
+            fn(V::loadu(cx), V::loadu(cy), cx, cy, valid);
+        }
+    }
+
+} // namespace
+
+TEST(SimdMathSpecialTest, LgammaTgammaColdPathsFullDomain) {
+    auto test_gamma = []<typename T>() {
+        using V = keisan::simd::SimdVec<T>;
+        using L = std::numeric_limits<T>;
+        constexpr std::size_t W = V::width;
+        const T inf = L::infinity();
+        const T qnan = L::quiet_NaN();
+        const T den = L::denorm_min();
+        const T tiny = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e-10f;
+            else return 1e-20;
+        }();
+        const T lg_big = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e20f;
+            else return 1e100;
+        }();
+        const T lg_ov = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 5e36f;
+            else return 1e306;
+        }();
+        const T tg_ov = std::is_same_v<T, float> ? T{35.5f} : T{172.0};
+        const T tg_df1 = std::is_same_v<T, float> ? T{-10.5f} : T{-15.5};
+        const T tg_df2 = std::is_same_v<T, float> ? T{-20.5f} : T{-50.5};
+        const T tg_df3 = std::is_same_v<T, float> ? T{-35.5f} : T{-171.5};
+        const T tg_df4 = std::is_same_v<T, float> ? T{-40.5f} : T{-178.5};
+        const T tg_unf_even = std::is_same_v<T, float> ? T{-44.5f} : T{-186.5};
+        const T tg_unf_odd = std::is_same_v<T, float> ? T{-43.5f} : T{-185.5};
+        const T tg_unf_far = std::is_same_v<T, float> ? T{-100.5f} : T{-300.5};
+
+        // lgamma: fast all-Stirling, fast mixed with roots, fast no-root, and comprehensive cold vectors
+        const std::vector<T> lg_inputs = {
+            // Fast all-Stirling (no shifts needed)
+            T{10.0}, T{12.0}, T{15.0}, T{20.0}, T{25.0}, T{30.0}, T{40.0}, T{50.0},
+            // Fast mixed with roots near 1 and 2
+            T{0.5}, T{0.95}, T{1.0}, T{1.05}, T{1.95}, T{2.0}, T{2.05}, T{10.0},
+            // Fast no-root (< cutoff)
+            T{0.5}, T{1.5}, T{2.5}, T{3.5}, T{0.25}, T{0.75}, T{1.25}, T{3.25},
+            // Cold positive branches (tiny <= 0.25, tiny in (0.25, 0.75), near1, recurrence, stirling, big, ov)
+            T{0.1}, T{0.5}, T{0.9}, T{1.0}, T{3.5}, T{7.5}, T{11.5}, T{-0.5},
+            T{15.0}, lg_big, lg_ov, -lg_ov, T{0.0}, -T{0.0}, inf, -inf,
+            // Cold negative branches (subnormal, irrational roots, large negative non-int, int poles, nan)
+            -den, -L::min() / T{2}, T{-2.457}, T{-3.48}, T{-4.49}, T{-10.5}, T{-50.5}, T{-100.25},
+            T{-1000.25}, T{-1.0}, T{-2.0}, T{-10.0}, qnan, -qnan, T{2.0}, T{1.0},
+        };
+        for_each_special_chunk(lg_inputs, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::lgamma<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::lgamma(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i])) << "lgamma x=" << xa[i];
+                } else if (std::isinf(ref)) {
+                    EXPECT_TRUE(std::isinf(out[i]) && !std::signbit(out[i])) << "lgamma x=" << xa[i];
+                } else if (std::abs(xa[i]) > T{1e15}) {
+                    EXPECT_TRUE(std::isfinite(out[i])) << "lgamma big x=" << xa[i];
+                } else {
+                    EXPECT_TRUE(std::isfinite(out[i])) << "lgamma x=" << xa[i];
+                    const T tol = std::is_same_v<T, float> ? T{2e-4f} : T{1e-11};
+                    EXPECT_NEAR(out[i], ref, tol * (T{1} + std::abs(ref))) << "lgamma x=" << xa[i];
+                }
+            }
+        });
+
+        // tgamma: fast all-Stirling, fast mixed, and comprehensive cold vectors
+        const std::vector<T> tg_inputs = {
+            // Fast all-Stirling
+            T{10.0}, T{12.0}, T{15.0}, T{20.0}, T{22.0}, T{25.0}, T{28.0}, T{30.0},
+            // Fast mixed
+            T{0.5}, T{1.5}, T{2.5}, T{3.5}, T{8.0}, T{12.0}, T{15.0}, T{20.0},
+            // Cold positive branches (tiny, <2, [2,3), [3,cutoff), >=cutoff, >max_x)
+            tiny, den, T{0.1}, T{1.5}, T{2.5}, T{3.5}, T{10.0}, tg_ov,
+            // Cold negative branches (tiny, moderate, DF Stirling, underflow even/odd, poles, zero, inf, nan)
+            -tiny, -den, T{-0.5}, T{-1.5}, T{-2.5}, T{-5.5}, tg_df1, tg_df2,
+            tg_df3, tg_df4, tg_unf_even, tg_unf_odd, tg_unf_far, T{-1.0}, T{-2.0}, T{-50.0},
+            T{0.0}, -T{0.0}, inf, -inf, qnan, -qnan, T{1.0}, T{2.0},
+        };
+        for_each_special_chunk(tg_inputs, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::tgamma<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::tgamma(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i])) << "tgamma x=" << xa[i];
+                } else if (std::isinf(ref)) {
+                    EXPECT_TRUE(std::isinf(out[i]) && std::signbit(out[i]) == std::signbit(ref))
+                        << "tgamma inf x=" << xa[i];
+                } else if (ref == T{0}) {
+                    EXPECT_EQ(out[i], T{0}) << "tgamma zero x=" << xa[i];
+                    EXPECT_EQ(std::signbit(out[i]), std::signbit(ref)) << "tgamma s0 x=" << xa[i];
+                } else if (std::abs(ref) < L::min()) {
+                    EXPECT_TRUE(std::isfinite(out[i])) << "tgamma subnormal x=" << xa[i];
+                    EXPECT_EQ(std::signbit(out[i]), std::signbit(ref)) << "tgamma subnormal sign x=" << xa[i];
+                } else {
+                    EXPECT_TRUE(std::isfinite(out[i])) << "tgamma x=" << xa[i];
+                    const T tol = std::is_same_v<T, float> ? T{2e-4f} : T{1e-10};
+                    EXPECT_NEAR(out[i], ref, tol * std::abs(ref)) << "tgamma x=" << xa[i];
+                }
+            }
+        });
+    };
+    test_gamma.template operator()<float>();
+    test_gamma.template operator()<double>();
+}
+
+TEST(SimdMathSpecialTest, ErfErfcPowAtan2HypTanColdPaths) {
+    auto test_all = []<typename T>() {
+        using V = keisan::simd::SimdVec<T>;
+        using L = std::numeric_limits<T>;
+        constexpr std::size_t W = V::width;
+        const T inf = L::infinity();
+        const T qnan = L::quiet_NaN();
+
+        // erf: fast all-finite and mixed non-finite
+        const std::vector<T> erf_vals = {
+            T{0.0}, -T{0.0}, T{0.25}, T{-0.25}, T{1.5}, T{-1.5}, T{8.0}, T{-8.0},
+            T{0.5}, T{1.0}, T{2.0}, T{10.0}, inf, -inf, qnan, -qnan,
+        };
+        for_each_special_chunk(erf_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::erf<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::erf(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 3u) << "erf x=" << xa[i];
+                }
+            }
+        });
+
+        // erfc: fast path and cold path incl. subnormal tail & saturation
+        const T tail1 = std::is_same_v<T, float> ? T{9.5f} : T{26.5};
+        const T tail2 = std::is_same_v<T, float> ? T{10.0f} : T{27.0};
+        const T sat = std::is_same_v<T, float> ? T{10.5f} : T{27.5};
+        const std::vector<T> erfc_vals = {
+            T{0.1}, -T{0.1}, T{0.5}, -T{0.5}, T{1.5}, -T{1.5}, T{3.0}, -T{3.0},
+            T{0.0}, -T{0.0}, T{0.25}, -T{0.25}, tail1, -tail1, tail2, sat,
+            -sat, inf, -inf, qnan, -qnan, T{1.0}, -T{1.0}, T{4.0},
+        };
+        for_each_special_chunk(erfc_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::erfc<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::erfc(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 3u) << "erfc x=" << xa[i];
+                }
+            }
+        });
+
+        // pow: y_is_huge, p_ovf/p_unf in pow_cold, and second hot-path bailout (|p.hi| > log2_fast_lim)
+        const T y_huge = std::is_same_v<T, float> ? T{0x1p+34f} : T{0x1p+66};
+        const T x_big = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e20f;
+            else return 1e100;
+        }();
+        const T x_small = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e-20f;
+            else return 1e-100;
+        }();
+        const T y_ov = std::is_same_v<T, float> ? T{150.0f} : T{1050.0};
+        const T y_un = std::is_same_v<T, float> ? T{-160.0f} : T{-1100.0};
+        const std::vector<T> pb = {
+            T{0.5}, T{0.5}, T{2.0}, T{2.0}, T{1.0}, T{-1.0}, T{-2.0}, T{2.0},
+            T{2.0}, T{2.0}, x_big, x_small, T{2.0}, T{2.0}, T{0.0}, -T{0.0},
+        };
+        const std::vector<T> pe = {
+            y_huge, -y_huge, y_huge, -y_huge, y_huge, y_huge, y_huge, y_ov,
+            y_un, T{0.0}, T{10.0}, T{10.0}, T{1.0}, T{0.5}, T{-1.0}, T{-1.0},
+        };
+        for_each_special_pair_chunk(pb, pe, [&](const V& bv, const V& ev, const T* ba, const T* ea, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::pow<T>(bv, ev).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::pow(ba[i], ea[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else if (std::isinf(ref)) {
+                    EXPECT_TRUE(std::isinf(out[i]) && std::signbit(out[i]) == std::signbit(ref));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 3u) << "pow b=" << ba[i] << " e=" << ea[i];
+                }
+            }
+        });
+
+        // atan2: up/dn scaling and r_lo_ok branches
+        const T tiny1 = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e-25f;
+            else return 1e-280;
+        }();
+        const T tiny2 = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e-24f;
+            else return 1e-279;
+        }();
+        const T tiny3 = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e-30f;
+            else return 1e-300;
+        }();
+        const T huge1 = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 1e38f;
+            else return 1e308;
+        }();
+        const T huge2 = []() constexpr -> T {
+            if constexpr (std::is_same_v<T, float>) return 2e38f;
+            else return 1.5e308;
+        }();
+        const std::vector<T> ay = {tiny1, tiny2, tiny3, huge1, huge2, T{0}, inf, qnan};
+        const std::vector<T> ax = {tiny2, tiny1, T{1.0}, huge2, huge1, -T{0}, -inf, T{1.0}};
+        for_each_special_pair_chunk(ay, ax, [&](const V& yv, const V& xv, const T* ya, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::atan2<T>(yv, xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::atan2(ya[i], xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 2u) << "atan2 y=" << ya[i] << " x=" << xa[i];
+                }
+            }
+        });
+
+        // sinh / cosh: cold paths spanning small, mid, overflow-safe window, overflow, inf, nan
+        const T hi1 = std::is_same_v<T, float> ? T{15.0f} : T{25.0};
+        const T hi2 = std::is_same_v<T, float> ? T{88.9f} : T{710.0};
+        const T hi3 = std::is_same_v<T, float> ? T{89.5f} : T{711.0};
+        const std::vector<T> h_vals = {
+            T{0.0}, -T{0.0}, T{0.5}, -T{0.5}, T{2.0}, -T{2.0}, hi1, -hi1,
+            hi2, -hi2, hi3, -hi3, inf, -inf, qnan, -qnan,
+        };
+        for_each_special_chunk(h_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T so[W], co[W];
+            keisan::simd::sinh<T>(xv).storeu(so);
+            keisan::simd::cosh<T>(xv).storeu(co);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T rs = std::sinh(xa[i]);
+                const T rc = std::cosh(xa[i]);
+                if (std::isnan(rs)) {
+                    EXPECT_TRUE(std::isnan(so[i]));
+                } else if (std::isinf(rs)) {
+                    EXPECT_TRUE(std::isinf(so[i]) && std::signbit(so[i]) == std::signbit(rs));
+                } else {
+                    EXPECT_LE(ulp_distance(so[i], rs), 3u) << "sinh x=" << xa[i];
+                }
+                if (std::isnan(rc)) {
+                    EXPECT_TRUE(std::isnan(co[i]));
+                } else if (std::isinf(rc)) {
+                    EXPECT_TRUE(std::isinf(co[i]) && !std::signbit(co[i]));
+                } else {
+                    EXPECT_LE(ulp_distance(co[i], rc), 3u) << "cosh x=" << xa[i];
+                }
+            }
+        });
+
+        // tan: cold path with non-finite + odd/even quadrants + huge angles
+        const std::vector<T> t_vals = {
+            T{0.0}, -T{0.0}, T{0.25}, T{1.57}, T{3.14}, T{4.71}, T{39000.0}, T{1e12},
+            L::max(), -L::max(), inf, -inf, qnan, -qnan, T{1.0}, T{-1.0},
+        };
+        for_each_special_chunk(t_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::tan<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                if (!std::isfinite(xa[i])) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else if (xa[i] == T{0}) {
+                    EXPECT_EQ(out[i], T{0});
+                    EXPECT_EQ(std::signbit(out[i]), std::signbit(xa[i]));
+                } else {
+                    EXPECT_FALSE(std::isnan(out[i]));
+                }
+            }
+        });
+    };
+    test_all.template operator()<float>();
+    test_all.template operator()<double>();
+}

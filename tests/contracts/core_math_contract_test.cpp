@@ -3036,3 +3036,1023 @@ TEST(CoreMathContract, ApiConfigNoExceptions) {
 #endif
 #endif
 }
+
+TEST(CoreMathContract, AliasingHelpersComprehensive) {
+    KEISAN_CONTRACT("core.expression.aliasing");
+
+    using keisan::detail::AliasPreconditionStatus;
+    using keisan::detail::OverlapKind;
+    using keisan::detail::OwnedVecLeaf;
+    using keisan::detail::ScalarVal;
+    using keisan::detail::VecRef;
+    using keisan::detail::ViewSpanStatus;
+    using keisan::detail::assert_expr_no_alias;
+    using keisan::detail::check_disjoint_range;
+    using keisan::detail::check_nd_views_disjoint;
+    using keisan::detail::check_view_disjoint;
+    using keisan::detail::checked_tensor_elements;
+    using keisan::detail::classify_overlap;
+    using keisan::detail::combine_overlap;
+    using keisan::detail::has_partial_overlap;
+    using keisan::detail::strided_span_byte_size_checked;
+    using keisan::detail::view_byte_span_2d_checked;
+    using keisan::detail::view_byte_span_3d_checked;
+    using keisan::detail::view_byte_span_nd_checked;
+    using keisan::detail::view_signed_byte_range_nd_checked;
+
+    constexpr std::size_t kMaxSz = std::numeric_limits<std::size_t>::max();
+    constexpr std::uintptr_t kMaxAddr = std::numeric_limits<std::uintptr_t>::max();
+    constexpr std::ptrdiff_t kMinDiff = std::numeric_limits<std::ptrdiff_t>::min();
+
+    // checked_tensor_elements
+    {
+        std::size_t total = 999;
+        EXPECT_TRUE(checked_tensor_elements(0, kMaxSz, kMaxSz, total));
+        EXPECT_EQ(total, 0u);
+        EXPECT_TRUE(checked_tensor_elements(kMaxSz, 0, kMaxSz, total));
+        EXPECT_EQ(total, 0u);
+        EXPECT_TRUE(checked_tensor_elements(kMaxSz, kMaxSz, 0, total));
+        EXPECT_EQ(total, 0u);
+        EXPECT_TRUE(checked_tensor_elements(2, 3, 4, total));
+        EXPECT_EQ(total, 24u);
+        EXPECT_FALSE(checked_tensor_elements(kMaxSz / 2 + 1, 2, 1, total));
+        EXPECT_FALSE(checked_tensor_elements(2, 2, kMaxSz / 2 + 1, total));
+    }
+
+    // check_disjoint_range
+    {
+        EXPECT_EQ(check_disjoint_range(0, 16, 100, 16), AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_disjoint_range(100, 16, 0, 16), AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_disjoint_range(100, 0, 100, 16), AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_disjoint_range(100, 16, 100, 0), AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_disjoint_range(kMaxAddr - 4, 8, 100, 8), AliasPreconditionStatus::overflow);
+        EXPECT_EQ(check_disjoint_range(100, 8, kMaxAddr - 4, 8), AliasPreconditionStatus::overflow);
+        EXPECT_EQ(check_disjoint_range(100, 16, 116, 16), AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_disjoint_range(100, 16, 200, 16), AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_disjoint_range(100, 16, 100, 16), AliasPreconditionStatus::overlap);
+        EXPECT_EQ(check_disjoint_range(100, 16, 108, 16), AliasPreconditionStatus::overlap);
+        EXPECT_EQ(check_disjoint_range(108, 16, 100, 16), AliasPreconditionStatus::overlap);
+    }
+
+    // check_view_disjoint
+    {
+        EXPECT_EQ(check_view_disjoint(0, 16, ViewSpanStatus::overflow, 100, 16, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::ok, 0, 16, ViewSpanStatus::negative_stride),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_view_disjoint(100, 0, ViewSpanStatus::ok, 100, 16, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::ok, 100, 0, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::overflow, 200, 16, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::overflow);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::ok, 200, 16, ViewSpanStatus::overflow),
+                  AliasPreconditionStatus::overflow);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::negative_stride, 200, 16, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::overlap);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::ok, 200, 16, ViewSpanStatus::negative_stride),
+                  AliasPreconditionStatus::overlap);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::ok, 116, 16, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_view_disjoint(100, 16, ViewSpanStatus::ok, 108, 16, ViewSpanStatus::ok),
+                  AliasPreconditionStatus::overlap);
+    }
+
+    // view_byte_span_2d_checked
+    {
+        std::size_t bytes = 99;
+        EXPECT_EQ(view_byte_span_2d_checked(0, 4, 4, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_2d_checked(4, 0, 4, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_2d_checked(4, 4, 4, 0, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_2d_checked(1, 5, 0, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 40u);
+        EXPECT_EQ(view_byte_span_2d_checked(3, 4, 6, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 16u * 8u);
+        EXPECT_EQ(view_byte_span_2d_checked(2, 4, 0, 8, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(bytes, kMaxSz);
+        EXPECT_EQ(view_byte_span_2d_checked(kMaxSz / 2 + 2, 1, 2, 1, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_2d_checked(2, kMaxSz, 1, 1, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_2d_checked(2, 2, kMaxSz / 4 + 1, 8, bytes), ViewSpanStatus::overflow);
+    }
+
+    // view_byte_span_3d_checked
+    {
+        std::size_t bytes = 99;
+        EXPECT_EQ(view_byte_span_3d_checked(0, 2, 2, 4, 8, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 0, 2, 4, 8, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 2, 0, 4, 8, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 2, 2, 4, 8, 0, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_3d_checked(3, 1, 1, 0, 0, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 24u);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 3, 4, 5, 20, 4, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, (2u * 5u + 3u * 20u + 2u) * 4u);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 2, 1, 0, 0, 8, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_3d_checked(2, kMaxSz / 2 + 2, 1, 2, 0, 1, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 1, 2, 0, 0, 8, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 1, kMaxSz / 2 + 2, 0, 2, 1, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_3d_checked(1, 2, 2, kMaxSz - 2, 10, 1, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_3d_checked(10, 2, 2, kMaxSz - 5, 1, 1, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_3d_checked(2, 2, 2, kMaxSz / 8, 1, 8, bytes), ViewSpanStatus::overflow);
+    }
+
+    // view_byte_span_nd_checked
+    {
+        std::size_t bytes = 99;
+        const std::array<std::size_t, 2> sh2 = {3, 4};
+        const std::array<std::ptrdiff_t, 1> st1 = {1};
+        const std::array<std::ptrdiff_t, 2> st2_pos = {8, 2};
+        const std::array<std::ptrdiff_t, 2> st2_neg = {-4, 1};
+        const std::array<std::ptrdiff_t, 2> st2_zero_one = {0, 0};
+        const std::array<std::size_t, 2> sh2_zero = {3, 0};
+        const std::array<std::size_t, 2> sh2_one = {4, 1};
+        const std::array<std::ptrdiff_t, 2> st2_big = {static_cast<std::ptrdiff_t>(kMaxSz / 4), 1};
+        const std::array<std::size_t, 2> sh2_ov = {4, 2};
+
+        EXPECT_EQ(view_byte_span_nd_checked(sh2, st1, 8, bytes), ViewSpanStatus::overflow);
+        EXPECT_EQ(view_byte_span_nd_checked(sh2, st2_pos, 0, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_zero, st2_neg, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_one, st2_neg, 8, bytes), ViewSpanStatus::negative_stride);
+        EXPECT_EQ(bytes, kMaxSz);
+        EXPECT_EQ(view_byte_span_nd_checked(sh2, st2_zero_one, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 8u);
+        EXPECT_EQ(view_byte_span_nd_checked(sh2, st2_pos, 4, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, (2u * 8u + 3u * 2u + 1u) * 4u);
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_ov, st2_big, 8, bytes), ViewSpanStatus::overflow);
+
+        const std::array<std::size_t, 2> sh2_ov2 = {2, 2};
+        const std::array<std::ptrdiff_t, 2> st2_maxp = {std::numeric_limits<std::ptrdiff_t>::max(), 1};
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_ov2, st2_maxp, 4, bytes), ViewSpanStatus::overflow);
+        const std::array<std::ptrdiff_t, 2> st2_pair_max = {
+            std::numeric_limits<std::ptrdiff_t>::max(),
+            std::numeric_limits<std::ptrdiff_t>::max()
+        };
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_ov2, st2_pair_max, 1, bytes),
+                  ViewSpanStatus::ok);
+        const std::array<std::size_t, 2> sh2_ov3 = {3, 2};
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_ov3, st2_maxp, 1, bytes), ViewSpanStatus::overflow);
+        const std::array<std::size_t, 2> sh2_1d = {1, 1};
+        EXPECT_EQ(view_byte_span_nd_checked(sh2_1d, st2_neg, 8, bytes), ViewSpanStatus::ok);
+        EXPECT_EQ(bytes, 8u);
+    }
+
+    // view_signed_byte_range_nd_checked
+    {
+        std::uintptr_t beg = 99;
+        std::size_t bytes = 99;
+        const std::array<std::size_t, 2> sh2 = {3, 4};
+        const std::array<std::ptrdiff_t, 1> st1 = {1};
+        const std::array<std::ptrdiff_t, 2> st2_mixed = {-4, 2};
+        const std::array<std::size_t, 2> sh2_zero = {0, 4};
+        const std::array<std::size_t, 2> sh2_one = {1, 1};
+        const std::array<std::ptrdiff_t, 2> st2_zero = {0, 0};
+
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh2, st1, 8, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+        EXPECT_EQ(view_signed_byte_range_nd_checked(0, sh2, st2_mixed, 8, beg, bytes),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(beg, 0u);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh2, st2_mixed, 0, beg, bytes),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(beg, 0u);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh2_zero, st2_mixed, 8, beg, bytes),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(beg, 0u);
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh2_one, st2_mixed, 8, beg, bytes),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(beg, 1000u);
+        EXPECT_EQ(bytes, 8u);
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh2, st2_zero, 8, beg, bytes),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(beg, 1000u);
+        EXPECT_EQ(bytes, 8u);
+
+        // Mixed positive and negative strides: neg_sum = 2*4 = 8, pos_sum = 3*2 = 6, total = 15 elems
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh2, st2_mixed, 4, beg, bytes),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(beg, 1000u - 32u);
+        EXPECT_EQ(bytes, 60u);
+
+        // Underflow below address 0
+        EXPECT_EQ(view_signed_byte_range_nd_checked(16, sh2, st2_mixed, 4, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+
+        // Overflow past kMaxAddr
+        EXPECT_EQ(view_signed_byte_range_nd_checked(kMaxAddr - 8, sh2, st2_mixed, 4, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+
+        // PTRDIFF_MIN stride without signed overflow UB
+        const std::array<std::size_t, 1> sh_min = {2};
+        const std::array<std::ptrdiff_t, 1> st_min = {kMinDiff};
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh_min, st_min, 2, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+
+        // Multiplication overflow on pos_sum and neg_sum
+        const std::array<std::size_t, 1> sh_big = {4};
+        const std::array<std::ptrdiff_t, 1> st_pos_big = {std::numeric_limits<std::ptrdiff_t>::max()};
+        const std::array<std::ptrdiff_t, 1> st_neg_big = {-std::numeric_limits<std::ptrdiff_t>::max()};
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh_big, st_pos_big, 1, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh_big, st_neg_big, 1, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+
+        // neg_sum + pos_sum overflow
+        const std::array<std::size_t, 2> sh_sum_ov = {2, 3};
+        const std::array<std::ptrdiff_t, 2> st_sum_ov = {std::numeric_limits<std::ptrdiff_t>::max(), kMinDiff};
+        EXPECT_EQ(view_signed_byte_range_nd_checked(1000, sh_sum_ov, st_sum_ov, 1, beg, bytes),
+                  AliasPreconditionStatus::overflow);
+    }
+
+    // check_nd_views_disjoint
+    {
+        std::array<double, 32> buf{};
+        const std::array<std::size_t, 2> sh = {2, 3};
+        const std::array<std::ptrdiff_t, 2> st_pos = {3, 1};
+        const std::array<std::ptrdiff_t, 2> st_neg = {-3, 1};
+        const std::array<std::ptrdiff_t, 1> bad_st = {1};
+
+        EXPECT_EQ(check_nd_views_disjoint(buf.data(), sh, bad_st, sizeof(double),
+                                          buf.data() + 16, sh, st_pos, sizeof(double)),
+                  AliasPreconditionStatus::overflow);
+        EXPECT_EQ(check_nd_views_disjoint(buf.data(), sh, st_pos, sizeof(double),
+                                          buf.data() + 16, sh, bad_st, sizeof(double)),
+                  AliasPreconditionStatus::overflow);
+        EXPECT_EQ(check_nd_views_disjoint(buf.data(), sh, st_pos, sizeof(double),
+                                          buf.data() + 16, sh, st_pos, sizeof(double)),
+                  AliasPreconditionStatus::ok);
+        EXPECT_EQ(check_nd_views_disjoint(buf.data(), sh, st_pos, sizeof(double),
+                                          buf.data() + 2, sh, st_pos, sizeof(double)),
+                  AliasPreconditionStatus::overlap);
+        EXPECT_EQ(check_nd_views_disjoint(buf.data() + 10, sh, st_neg, sizeof(double),
+                                          buf.data() + 7, sh, st_pos, sizeof(double)),
+                  AliasPreconditionStatus::overlap);
+        EXPECT_EQ(check_nd_views_disjoint(buf.data() + 10, sh, st_neg, sizeof(double),
+                                          buf.data() + 20, sh, st_pos, sizeof(double)),
+                  AliasPreconditionStatus::ok);
+    }
+
+    // strided_span_byte_size_checked
+    {
+        std::size_t bytes = 99;
+        EXPECT_TRUE(strided_span_byte_size_checked(0, 4, 8, bytes));
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_TRUE(strided_span_byte_size_checked(4, 4, 0, bytes));
+        EXPECT_EQ(bytes, 0u);
+        EXPECT_TRUE(strided_span_byte_size_checked(5, 0, 8, bytes));
+        EXPECT_EQ(bytes, 8u);
+        EXPECT_TRUE(strided_span_byte_size_checked(4, 3, 8, bytes));
+        EXPECT_EQ(bytes, 10u * 8u);
+        EXPECT_FALSE(strided_span_byte_size_checked(kMaxSz / 2 + 2, 2, 1, bytes));
+        EXPECT_FALSE(strided_span_byte_size_checked(2, kMaxSz, 1, bytes));
+        EXPECT_FALSE(strided_span_byte_size_checked(2, kMaxSz / 4 + 1, 8, bytes));
+    }
+
+    // combine_overlap, classify_overlap, has_partial_overlap, assert_expr_no_alias
+    {
+        EXPECT_EQ(combine_overlap(OverlapKind::None, OverlapKind::None), OverlapKind::None);
+        EXPECT_EQ(combine_overlap(OverlapKind::None, OverlapKind::Exact), OverlapKind::Exact);
+        EXPECT_EQ(combine_overlap(OverlapKind::Exact, OverlapKind::None), OverlapKind::Exact);
+        EXPECT_EQ(combine_overlap(OverlapKind::Exact, OverlapKind::Exact), OverlapKind::Exact);
+        EXPECT_EQ(combine_overlap(OverlapKind::None, OverlapKind::Partial), OverlapKind::Partial);
+        EXPECT_EQ(combine_overlap(OverlapKind::Exact, OverlapKind::Partial), OverlapKind::Partial);
+        EXPECT_EQ(combine_overlap(OverlapKind::Partial, OverlapKind::None), OverlapKind::Partial);
+
+        std::array<double, 16> a{};
+        std::array<double, 16> b{};
+        const char* dst_beg = reinterpret_cast<const char*>(a.data());
+        const char* dst_end = dst_beg + 8 * sizeof(double);
+
+        ScalarVal<double> sv(2.0);
+        EXPECT_EQ(classify_overlap(sv, dst_beg, dst_end, sizeof(double)), OverlapKind::None);
+
+        VecRef<std::array<double, 16>> ref_empty(nullptr, 0);
+        EXPECT_EQ(classify_overlap(ref_empty, dst_beg, dst_end, sizeof(double)), OverlapKind::None);
+
+        VecRef<std::array<double, 16>> ref_disjoint(b.data(), 8);
+        EXPECT_EQ(classify_overlap(ref_disjoint, dst_beg, dst_end, sizeof(double)), OverlapKind::None);
+
+        VecRef<std::array<double, 16>> ref_exact(a.data(), 8);
+        EXPECT_EQ(classify_overlap(ref_exact, dst_beg, dst_end, sizeof(double)), OverlapKind::Exact);
+        EXPECT_EQ(classify_overlap(ref_exact, dst_beg, dst_end, sizeof(float)), OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(ref_exact, dst_beg, dst_end, sizeof(double), 2), OverlapKind::Partial);
+
+        VecRef<std::array<double, 16>> ref_shifted(a.data() + 1, 8);
+        EXPECT_EQ(classify_overlap(ref_shifted, dst_beg, dst_end, sizeof(double)), OverlapKind::Partial);
+
+        OwnedVecLeaf<std::vector<double>> owned(std::vector<double>(8, 1.0));
+        EXPECT_EQ(classify_overlap(owned, dst_beg, dst_end, sizeof(double)), OverlapKind::None);
+
+        StridedSpan<double> ss_empty;
+        EXPECT_EQ(classify_overlap(ss_empty, dst_beg, dst_end, sizeof(double)), OverlapKind::None);
+
+        StridedSpan<double> ss_disjoint(b.data(), 4, 2);
+        EXPECT_EQ(classify_overlap(ss_disjoint, dst_beg, dst_end, sizeof(double), 2), OverlapKind::None);
+
+        StridedSpan<double> ss_exact(a.data(), 4, 2);
+        EXPECT_EQ(classify_overlap(ss_exact, dst_beg, dst_end, sizeof(double), 2), OverlapKind::Exact);
+        EXPECT_EQ(classify_overlap(ss_exact, dst_beg, dst_end, sizeof(double), 1), OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(ss_exact, dst_beg, dst_end, sizeof(float), 2), OverlapKind::Partial);
+
+        StridedSpan<double> ss_shifted(a.data() + 1, 4, 2);
+        EXPECT_EQ(classify_overlap(ss_shifted, dst_beg, dst_end, sizeof(double), 2), OverlapKind::Partial);
+
+        // BinExpr / UnaryExpr / TernaryExpr overlap classification
+        const std::span<const double> a8(a.data(), 8);
+        const std::span<const double> a_shift(a.data() + 1, 8);
+        const std::span<const double> b8(b.data(), 8);
+
+        EXPECT_EQ(classify_overlap(a_shift + b8, dst_beg, dst_end, sizeof(double)), OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(a8 + a_shift, dst_beg, dst_end, sizeof(double)), OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(a8 + b8, dst_beg, dst_end, sizeof(double)), OverlapKind::Exact);
+        EXPECT_EQ(classify_overlap(b8 + b8, dst_beg, dst_end, sizeof(double)), OverlapKind::None);
+        EXPECT_TRUE(has_partial_overlap(-a_shift, dst_beg, dst_end, sizeof(double)));
+        EXPECT_FALSE(has_partial_overlap(-a8, dst_beg, dst_end, sizeof(double)));
+
+        EXPECT_EQ(classify_overlap(keisan::fma(a_shift, b8, b8), dst_beg, dst_end, sizeof(double)),
+                  OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(keisan::fma(a8, a_shift, b8), dst_beg, dst_end, sizeof(double)),
+                  OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(keisan::fma(b8, b8, a_shift), dst_beg, dst_end, sizeof(double)),
+                  OverlapKind::Partial);
+        EXPECT_EQ(classify_overlap(keisan::fma(a8, b8, b8), dst_beg, dst_end, sizeof(double)),
+                  OverlapKind::Exact);
+        EXPECT_EQ(classify_overlap(keisan::fma(b8, b8, b8), dst_beg, dst_end, sizeof(double)),
+                  OverlapKind::None);
+
+        // assert_expr_no_alias on disjoint expressions
+        assert_expr_no_alias(sv, a.data(), 8 * sizeof(double));
+        assert_expr_no_alias(owned, a.data(), 8 * sizeof(double));
+        assert_expr_no_alias(ref_disjoint, a.data(), 8 * sizeof(double));
+        assert_expr_no_alias(ss_disjoint, a.data(), 8 * sizeof(double));
+        StridedSpan<double> ss_disjoint8(b.data(), 8, 2);
+        assert_expr_no_alias(b8 + ss_disjoint8, a.data(), 8 * sizeof(double));
+        assert_expr_no_alias(-b8, a.data(), 8 * sizeof(double));
+        assert_expr_no_alias(keisan::fma(b8, b8, b8), a.data(), 8 * sizeof(double));
+    }
+}
+
+TEST(CoreMathContract, AstEvalTraitsAndFmaFusion) {
+    KEISAN_CONTRACT("core.expression.fused.reference");
+
+    using keisan::detail::OwnedVecLeaf;
+    using keisan::detail::ScalarVal;
+    using keisan::detail::VecRef;
+    using keisan::detail::addr_ranges_overlap;
+    using keisan::detail::checked_size_add;
+    using keisan::detail::checked_size_mul;
+    using keisan::detail::combine_eval_alignment;
+    using keisan::detail::compute_eval_unroll;
+    using keisan::detail::memory_ranges_overlap;
+
+    constexpr std::size_t kMaxSz = std::numeric_limits<std::size_t>::max();
+    constexpr std::uintptr_t kMaxAddr = std::numeric_limits<std::uintptr_t>::max();
+
+    // AST utility helpers
+    {
+        std::size_t out = 0;
+        EXPECT_TRUE(checked_size_add(10, 20, out));
+        EXPECT_EQ(out, 30u);
+        EXPECT_FALSE(checked_size_add(kMaxSz, 1, out));
+        EXPECT_TRUE(checked_size_mul(6, 7, out));
+        EXPECT_EQ(out, 42u);
+        EXPECT_FALSE(checked_size_mul(kMaxSz / 2 + 1, 2, out));
+    }
+
+    EXPECT_TRUE(addr_ranges_overlap(10, 20, 15, 25));
+    EXPECT_FALSE(addr_ranges_overlap(10, 20, 20, 30));
+    int dummy_a = 0;
+    int dummy_b = 0;
+    EXPECT_FALSE(memory_ranges_overlap(nullptr, 4, &dummy_b, 4));
+    EXPECT_FALSE(memory_ranges_overlap(&dummy_a, 0, &dummy_b, 4));
+    EXPECT_TRUE(memory_ranges_overlap(&dummy_a, sizeof(int), &dummy_a, sizeof(int)));
+    EXPECT_FALSE(memory_ranges_overlap(&dummy_a, sizeof(int), &dummy_b, sizeof(int)));
+    // Overflow-clamping branch near kMaxAddr
+    const void* hi_ptr = reinterpret_cast<const void*>(kMaxAddr - 4);
+    EXPECT_TRUE(memory_ranges_overlap(hi_ptr, 16, hi_ptr, 16));
+
+    // combine_eval_alignment & compute_eval_unroll
+    static_assert(combine_eval_alignment(0, 16) == 16);
+    static_assert(combine_eval_alignment(16, 0) == 16);
+    static_assert(combine_eval_alignment(8, 64) == 8);
+    static_assert(combine_eval_alignment(64, 8) == 8);
+    static_assert(compute_eval_unroll(false, true, 1) == 1);
+    static_assert(compute_eval_unroll(true, false, 1) == 1);
+    static_assert(compute_eval_unroll(true, true, 4) == 4);
+    static_assert(compute_eval_unroll(true, true, 6) == 2);
+    static_assert(compute_eval_unroll(true, true, 12) == 1);
+
+    // evaluator_traits static verification
+    static_assert(evaluator_traits<ScalarVal<double>>::cost_hint == 0);
+    static_assert(evaluator_traits<VecRef<std::array<double, 4>>>::is_contiguous);
+    static_assert(evaluator_traits<VecRef<aligned_vector<double>>>::alignment == 64);
+    static_assert(evaluator_traits<OwnedVecLeaf<std::vector<double>>>::is_contiguous);
+    static_assert(!evaluator_traits<StridedSpan<double>>::is_contiguous);
+    static_assert(evaluator_traits<StridedSpan<double>>::unroll_hint == 1);
+    static_assert(evaluator_traits<double>::is_contiguous);
+    static_assert(evaluator_traits<std::vector<double>>::is_contiguous);
+    static_assert(evaluator_traits<std::array<double, 4>>::static_extent == 4);
+    static_assert(evaluator_traits<std::span<double, 8>>::static_extent == 8);
+
+    // Default ctors of VecRef / OwnedVecLeaf / ScalarVal
+    VecRef<std::array<double, 4>> default_ref;
+    EXPECT_EQ(default_ref.size(), 0u);
+    EXPECT_EQ(default_ref.data(), nullptr);
+    OwnedVecLeaf<std::vector<double>> default_leaf;
+    EXPECT_EQ(default_leaf.size(), 0u);
+    ScalarVal<double> default_sv;
+    EXPECT_DOUBLE_EQ(default_sv[0], 0.0);
+
+    // eval() and explicit operator std::vector() on BinExpr, UnaryExpr, TernaryExpr
+    aligned_vector<double> a(33);
+    aligned_vector<double> b(33);
+    aligned_vector<double> c(33);
+    for (std::size_t i = 0; i < 33; ++i) {
+        a[i] = 0.5 * static_cast<double>(i + 1);
+        b[i] = 1.25 - 0.05 * static_cast<double>(i);
+        c[i] = 2.0 + 0.1 * static_cast<double>(i);
+    }
+
+    const auto bin_expr = a + b;
+    const auto bin_vec = bin_expr.eval();
+    const auto bin_cast = static_cast<std::vector<double>>(bin_expr);
+    const auto bin_aligned = bin_expr.eval(aligned_allocator<double, 64>{});
+    ASSERT_EQ(bin_vec.size(), 33u);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(bin_aligned.data()) % 64u, 0u);
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_DOUBLE_EQ(bin_vec[i], a[i] + b[i]);
+        EXPECT_DOUBLE_EQ(bin_cast[i], a[i] + b[i]);
+        EXPECT_DOUBLE_EQ(bin_aligned[i], a[i] + b[i]);
+    }
+
+    const auto un_expr = -a;
+    const auto un_vec = un_expr.eval();
+    const auto un_cast = static_cast<std::vector<double>>(un_expr);
+    ASSERT_EQ(un_vec.size(), 33u);
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_DOUBLE_EQ(un_vec[i], -a[i]);
+        EXPECT_DOUBLE_EQ(un_cast[i], -a[i]);
+    }
+
+    const auto tern_expr = keisan::fma(a, b, c);
+    const auto tern_vec = tern_expr.eval();
+    const auto tern_cast = static_cast<std::vector<double>>(tern_expr);
+    ASSERT_EQ(tern_vec.size(), 33u);
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_DOUBLE_EQ(tern_vec[i], std::fma(a[i], b[i], c[i]));
+        EXPECT_DOUBLE_EQ(tern_cast[i], std::fma(a[i], b[i], c[i]));
+    }
+
+    // FMA fusion branches in BinExpr::eval_simd_impl: all 4 patterns, aligned & unaligned
+    aligned_vector<double> dst_aligned(33, 0.0);
+    std::vector<double> dst_unaligned_buf(34, 0.0);
+    std::span<double> dst_unaligned(dst_unaligned_buf.data() + 1, 33);
+    std::span<const double> a_un(a.data() + 1, 32);
+    std::span<const double> b_un(b.data() + 1, 32);
+    std::span<const double> c_un(c.data() + 1, 32);
+
+    // 1. (a * b) + c  -> fma
+    dst_aligned <<= (a * b) + c;
+    dst_unaligned <<= (a * b) + c;
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_NEAR(dst_aligned[i], std::fma(a[i], b[i], c[i]), 1e-12);
+        EXPECT_NEAR(dst_unaligned[i], std::fma(a[i], b[i], c[i]), 1e-12);
+    }
+    // 2. c + (a * b)  -> fma
+    dst_aligned <<= c + (a * b);
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_NEAR(dst_aligned[i], std::fma(a[i], b[i], c[i]), 1e-12);
+    }
+    // 3. c - (a * b)  -> fnma
+    dst_aligned <<= c - (a * b);
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_NEAR(dst_aligned[i], std::fma(-a[i], b[i], c[i]), 1e-12);
+    }
+    // 4. (a * b) - c  -> fms
+    dst_aligned <<= (a * b) - c;
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_NEAR(dst_aligned[i], std::fma(a[i], b[i], -c[i]), 1e-12);
+    }
+    // Also exercise unaligned-src -> aligned-dst and aligned-src -> unaligned-dst
+    std::span<double> dst_a32(dst_aligned.data(), 32);
+    std::span<double> dst_u32(dst_unaligned_buf.data() + 1, 32);
+    dst_a32 <<= (a_un * b_un) + c_un;
+    dst_u32 <<= c_un - (a_un * b_un);
+    dst_u32 <<= (a_un * b_un) - c_un;
+    for (std::size_t i = 0; i < 32; ++i) {
+        EXPECT_NEAR(dst_a32[i], std::fma(a_un[i], b_un[i], c_un[i]), 1e-12);
+        EXPECT_NEAR(dst_u32[i], std::fma(a_un[i], b_un[i], -c_un[i]), 1e-12);
+    }
+
+    // TernaryExpr::size() with scalar first / scalar first+second
+    const auto tern_s1 = keisan::fma(2.0, a, c);
+    EXPECT_EQ(tern_s1.size(), 33u);
+    const auto tern_s12 = keisan::fma(2.0, 3.0, c);
+    EXPECT_EQ(tern_s12.size(), 33u);
+    dst_aligned <<= tern_s12;
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_DOUBLE_EQ(dst_aligned[i], 6.0 + c[i]);
+    }
+    // Moderate & heavy unroll hints (Unroll == 2 and Unroll == 1) in compound assign
+    aligned_vector<double> acc(65, 1.0);
+    aligned_vector<double> x65(65, 2.0);
+    aligned_vector<double> y65(65, 3.0);
+    aligned_vector<double> z65(65, 0.5);
+    acc += (x65 + y65) + z65; // cost = 1+1+1+1+1 = 5 -> unroll 2
+    acc += keisan::sqrt(x65) + keisan::exp(z65) + keisan::log(y65); // heavy -> unroll 1
+    acc += 1.5; // hits 4x unrolled scalar inplace loop
+    for (std::size_t i = 0; i < 65; ++i) {
+        const double expected = 1.0 + 5.5 + (std::sqrt(2.0) + std::exp(0.5) + std::log(3.0)) + 1.5;
+        EXPECT_NEAR(acc[i], expected, 1e-11);
+    }
+
+    // OwnedVecLeaf alignment & eval_simd paths via mixed-type rvalue vector
+    std::vector<float> vf(33, 2.0f);
+    std::vector<double> vd_out(33, 0.0);
+    vd_out <<= std::move(vf) + a;
+    for (std::size_t i = 0; i < 33; ++i) {
+        EXPECT_DOUBLE_EQ(vd_out[i], 2.0 + a[i]);
+    }
+
+#if !defined(KEISAN_NO_EXCEPTIONS)
+    std::array<double, 4> m4 = {1.0, 2.0, 3.0, 4.0};
+    std::array<double, 3> m3 = {1.0, 2.0, 3.0};
+    EXPECT_THROW((void)keisan::fma(2.0, m4, m3), std::invalid_argument);
+    EXPECT_THROW((void)keisan::fma(m4, 2.0, m3), std::invalid_argument);
+    EXPECT_THROW((void)keisan::fma(m4, m3, 2.0), std::invalid_argument);
+#endif
+}
+
+TEST(CoreMathContract, AssignNoAliasAndOverlapScratchExtended) {
+    KEISAN_CONTRACT("core.assign_parallel.reference");
+
+    // NoAliasProxy across container, span, array, and StridedSpan (stride 1 & 2)
+    {
+        aligned_vector<double> dst(33, 0.0);
+        aligned_vector<double> src(33, 0.0);
+        aligned_vector<double> aux(33, 0.0);
+        for (std::size_t i = 0; i < 33; ++i) {
+            src[i] = static_cast<double>(i + 1);
+            aux[i] = 0.5 * static_cast<double>(i + 2);
+        }
+
+        // vector same-type memcpy path & shrink/grow
+        dst.reserve(64);
+        keisan::noalias(dst) <<= src;
+        for (std::size_t i = 0; i < 33; ++i) {
+            EXPECT_DOUBLE_EQ(dst[i], src[i]);
+        }
+        std::span<const double> src16(src.data(), 16);
+        keisan::noalias(dst) <<= src16; // shrink branch
+        EXPECT_EQ(dst.size(), 16u);
+        keisan::noalias(dst) <<= src; // grow branch
+        EXPECT_EQ(dst.size(), 33u);
+
+        keisan::noalias(dst) <<= src + aux;
+        keisan::noalias(dst) += aux;
+        keisan::noalias(dst) += 1.0;
+        keisan::noalias(dst) -= aux;
+        keisan::noalias(dst) -= 1.0;
+        keisan::noalias(dst) *= 2.0;
+        keisan::noalias(dst) /= 2.0;
+        for (std::size_t i = 0; i < 33; ++i) {
+            EXPECT_NEAR(dst[i], src[i] + aux[i], 1e-12);
+        }
+
+        // vector *= and /= vec
+        keisan::noalias(dst) *= aux;
+        keisan::noalias(dst) /= aux;
+        for (std::size_t i = 0; i < 33; ++i) {
+            EXPECT_NEAR(dst[i], src[i] + aux[i], 1e-11);
+        }
+
+        // span & array
+        std::span<double> dst_sp(dst);
+        std::span<const double> src_sp(src);
+        keisan::noalias(dst_sp) <<= src_sp * 2.0;
+        keisan::noalias(dst_sp) += src_sp;
+        for (std::size_t i = 0; i < 33; ++i) {
+            EXPECT_DOUBLE_EQ(dst[i], 3.0 * src[i]);
+        }
+
+        std::array<double, 8> arr_dst{};
+        const std::array<double, 8> arr_src = {1, 2, 3, 4, 5, 6, 7, 8};
+        keisan::noalias(arr_dst) <<= arr_src + 1.0;
+        keisan::noalias(arr_dst) += arr_src;
+        for (std::size_t i = 0; i < 8; ++i) {
+            EXPECT_DOUBLE_EQ(arr_dst[i], 2.0 * arr_src[i] + 1.0);
+        }
+
+        // StridedSpan stride == 1 and stride == 2
+        std::array<double, 16> sbuf{};
+        std::array<double, 8> srhs = {1, 2, 3, 4, 5, 6, 7, 8};
+        StridedSpan<double> ss1(sbuf.data(), 8, 1);
+        keisan::noalias(ss1) <<= srhs;
+        keisan::noalias(ss1) += srhs;
+        for (std::size_t i = 0; i < 8; ++i) {
+            EXPECT_DOUBLE_EQ(sbuf[i], 2.0 * srhs[i]);
+        }
+
+        sbuf.fill(0.0);
+        StridedSpan<double> ss2(sbuf.data(), 8, 2);
+        keisan::noalias(ss2) <<= srhs;
+        keisan::noalias(ss2) += srhs;
+        keisan::noalias(ss2) *= 2.0;
+        for (std::size_t i = 0; i < 8; ++i) {
+            EXPECT_DOUBLE_EQ(sbuf[2 * i], 4.0 * srhs[i]);
+        }
+
+        // Non-SIMD mixed type noalias path (double dst, float src)
+        std::array<float, 8> fsrc = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+        std::array<double, 8> ddst{};
+        keisan::noalias(ddst) <<= fsrc;
+        keisan::noalias(ddst) += fsrc;
+        for (std::size_t i = 0; i < 8; ++i) {
+            EXPECT_DOUBLE_EQ(ddst[i], 2.0 * static_cast<double>(fsrc[i]));
+        }
+
+        // Non-SIMD StridedSpan assign (stride == 1 and stride == 2)
+        sbuf.fill(0.0);
+        keisan::assign(ss1, fsrc);
+        keisan::assign(ss2, fsrc);
+        for (std::size_t i = 0; i < 8; ++i) {
+            EXPECT_DOUBLE_EQ(sbuf[2 * i], static_cast<double>(fsrc[i]));
+        }
+
+        // StridedSpan compound assign with partial overlap
+        std::array<double, 16> ovbuf{};
+        for (std::size_t i = 0; i < 16; ++i) {
+            ovbuf[i] = static_cast<double>(i + 1);
+        }
+        const auto ovorig = ovbuf;
+        StridedSpan<double> ov_dst(ovbuf.data(), 4, 2);
+        std::span<const double> ov_src(ovbuf.data() + 1, 4);
+        ov_dst += ov_src;
+        for (std::size_t i = 0; i < 4; ++i) {
+            EXPECT_DOUBLE_EQ(ovbuf[2 * i], ovorig[2 * i] + ovorig[1 + i]);
+        }
+
+        // assign(..., arena) on span, array, StridedSpan, vector (shrink + grow)
+        WorkspaceArena arena(4096);
+        keisan::assign(dst_sp, src_sp + 2.0, arena);
+        keisan::assign(arr_dst, arr_src * 2.0, arena);
+        keisan::assign(ss2, srhs, arena);
+        keisan::assign(dst, src16, arena); // shrink
+        EXPECT_EQ(dst.size(), 16u);
+        keisan::assign(dst, src, arena); // grow
+        EXPECT_EQ(dst.size(), 33u);
+    }
+
+    // Large partial overlap (count > 1024) exercising with_overlap_scratch branches
+    {
+        constexpr std::size_t kBigN = 1050;
+        std::vector<double> big(kBigN + 2);
+        for (std::size_t i = 0; i < big.size(); ++i) {
+            big[i] = static_cast<double>(i + 1);
+        }
+        const std::vector<double> orig = big;
+
+        // With explicit scratch buffer
+        std::vector<double> scratch(kBigN);
+        keisan::assign_into(big.data() + 1, kBigN,
+                            std::span<const double>(big.data(), kBigN) * 2.0,
+                            std::span<double>(scratch));
+        for (std::size_t i = 0; i < kBigN; ++i) {
+            EXPECT_DOUBLE_EQ(big[i + 1], 2.0 * orig[i]);
+        }
+
+        // With WorkspaceArena
+        big = orig;
+        WorkspaceArena big_arena(kBigN * sizeof(double) + 128);
+        keisan::assign_into(big.data() + 1, kBigN,
+                            std::span<const double>(big.data(), kBigN) + 3.0,
+                            big_arena);
+        for (std::size_t i = 0; i < kBigN; ++i) {
+            EXPECT_DOUBLE_EQ(big[i + 1], orig[i] + 3.0);
+        }
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+        // Scratch too small
+        std::vector<double> tiny_scratch(8);
+        EXPECT_THROW(
+            keisan::assign_into(big.data() + 1, kBigN,
+                                std::span<const double>(big.data(), kBigN) + 1.0,
+                                std::span<double>(tiny_scratch)),
+            std::invalid_argument
+        );
+#endif
+
+#if !defined(KEISAN_STRICT_ZERO_MALLOC)
+        // Default heap fallback path
+        big = orig;
+        keisan::assign_into(big.data() + 1, kBigN,
+                            std::span<const double>(big.data(), kBigN) * 3.0);
+        for (std::size_t i = 0; i < kBigN; ++i) {
+            EXPECT_DOUBLE_EQ(big[i + 1], 3.0 * orig[i]);
+        }
+#elif !defined(KEISAN_NO_EXCEPTIONS)
+        EXPECT_THROW(
+            keisan::assign_into(big.data() + 1, kBigN,
+                                std::span<const double>(big.data(), kBigN) * 3.0),
+            std::bad_alloc
+        );
+#endif
+    }
+
+    // assign_stream for float, double (aligned/unaligned/expr/strided/exact/partial/int)
+    {
+        constexpr std::size_t kN = 37;
+        std::vector<float> fb(kN + 4, 0.0f);
+        std::vector<float> fa(kN + 4, 0.0f);
+        std::vector<double> db(kN + 4, 0.0);
+        std::vector<double> da(kN + 4, 0.0);
+        std::vector<int> ia(kN, 0);
+        std::vector<int> ib(kN, 0);
+        for (std::size_t i = 0; i < kN; ++i) {
+            fa[i] = static_cast<float>(i + 1);
+            da[i] = static_cast<double>(i + 1);
+            ia[i] = static_cast<int>(i + 1);
+        }
+
+        // Unaligned destination pointer exercises prologue loop
+        std::span<float> fdst_un(fb.data() + 1, kN);
+        std::span<const float> fsrc(fa.data(), kN);
+        keisan::assign_stream(fdst_un, fsrc);
+        keisan::assign_stream(fdst_un, 2.0f * fsrc + 1.0f);
+        for (std::size_t i = 0; i < kN; ++i) {
+            EXPECT_FLOAT_EQ(fdst_un[i], 2.0f * fa[i] + 1.0f);
+        }
+
+        // Mixed-type source -> non-SIMD stream path
+        std::span<const double> dsrc(da.data(), kN);
+        keisan::assign_stream(fdst_un, dsrc);
+        for (std::size_t i = 0; i < kN; ++i) {
+            EXPECT_FLOAT_EQ(fdst_un[i], static_cast<float>(da[i]));
+        }
+
+        std::span<double> ddst_un(db.data() + 1, kN);
+        keisan::assign_stream(ddst_un, dsrc);
+        keisan::assign_stream(ddst_un, 2.0 * dsrc + 1.0);
+        keisan::assign_stream(ddst_un, fsrc);
+        for (std::size_t i = 0; i < kN; ++i) {
+            EXPECT_DOUBLE_EQ(ddst_un[i], static_cast<double>(fa[i]));
+        }
+
+        // Exact overlap on span & vector
+        std::span<double> dself(da.data(), kN);
+        keisan::assign_stream(dself, 2.0 * dself);
+        for (std::size_t i = 0; i < kN; ++i) {
+            EXPECT_DOUBLE_EQ(dself[i], 2.0 * static_cast<double>(i + 1));
+        }
+
+        // Integer stream path
+        keisan::assign_stream(ib, std::span<const int>(ia) * 2);
+        for (std::size_t i = 0; i < kN; ++i) {
+            EXPECT_EQ(ib[i], 2 * ia[i]);
+        }
+
+        // Exact overlap on vector in assign_stream
+        std::vector<double> dvec_self(kN);
+        for (std::size_t i = 0; i < kN; ++i) {
+            dvec_self[i] = static_cast<double>(i + 1);
+        }
+        keisan::assign_stream(dvec_self, 2.0 * dvec_self);
+        for (std::size_t i = 0; i < kN; ++i) {
+            EXPECT_DOUBLE_EQ(dvec_self[i], 2.0 * static_cast<double>(i + 1));
+        }
+
+        // Vector partial overlap in assign_stream falls back to assign
+        std::vector<double> ov(20);
+        for (std::size_t i = 0; i < ov.size(); ++i) {
+            ov[i] = static_cast<double>(i + 1);
+        }
+        const std::vector<double> ov_orig = ov;
+        std::span<const double> ov_src(ov.data() + 1, 16);
+        keisan::assign_stream(ov, ov_src);
+        EXPECT_EQ(ov.size(), 16u);
+        for (std::size_t i = 0; i < 16; ++i) {
+            EXPECT_DOUBLE_EQ(ov[i], ov_orig[i + 1]);
+        }
+    }
+}
+
+TEST(CoreMathContract, MathExtendedAndSincosAndComplexAccessors) {
+    KEISAN_CONTRACT("math.elementwise.reference");
+
+    constexpr std::size_t kN = 19;
+    std::array<double, kN> x{};
+    std::array<double, kN> pos{};
+    std::array<double, kN> unit{};
+    std::array<double, kN> out{};
+    for (std::size_t i = 0; i < kN; ++i) {
+        x[i] = -0.8 + 0.08 * static_cast<double>(i);
+        pos[i] = 0.25 + 0.2 * static_cast<double>(i);
+        unit[i] = -0.9 + 0.09 * static_cast<double>(i);
+    }
+
+    // All previously uncovered core/math.hpp wrappers
+    out <<= keisan::exp2(x);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::exp2(x[i]); }, 1e-12);
+
+    out <<= keisan::log2(pos);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::log2(pos[i]); }, 1e-12);
+
+    out <<= keisan::asin(unit);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::asin(unit[i]); }, 1e-12);
+
+    out <<= keisan::acos(unit);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::acos(unit[i]); }, 1e-12);
+
+    out <<= keisan::atan(x);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::atan(x[i]); }, 1e-12);
+
+    out <<= keisan::sinh(x);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::sinh(x[i]); }, 1e-12);
+
+    out <<= keisan::cosh(x);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::cosh(x[i]); }, 1e-12);
+
+    out <<= keisan::erf(x);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::erf(x[i]); }, 1e-12);
+
+    out <<= keisan::erfc(x);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::erfc(x[i]); }, 1e-12);
+
+    out <<= keisan::lgamma(pos);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::lgamma(pos[i]); }, 1e-11);
+
+    out <<= keisan::tgamma(pos);
+    expect_near_n(out, kN, [&](std::size_t i) { return std::tgamma(pos[i]); }, 1e-11);
+
+    // Complex accessors: real, imag, arg, mag2
+    std::array<std::complex<double>, 8> z = {{
+        {3.0, 4.0}, {-1.0, 2.0}, {0.0, -5.0}, {2.0, 0.0},
+        {-3.0, -4.0}, {1.5, -0.5}, {0.0, 0.0}, {-2.5, 1.5}
+    }};
+    std::array<double, 8> zout{};
+    zout <<= keisan::real(z);
+    for (std::size_t i = 0; i < 8; ++i) EXPECT_DOUBLE_EQ(zout[i], std::real(z[i]));
+    zout <<= keisan::imag(z);
+    for (std::size_t i = 0; i < 8; ++i) EXPECT_DOUBLE_EQ(zout[i], std::imag(z[i]));
+    zout <<= keisan::arg(z);
+    for (std::size_t i = 0; i < 8; ++i) EXPECT_NEAR(zout[i], std::arg(z[i]), 1e-12);
+    zout <<= keisan::mag2(z);
+    for (std::size_t i = 0; i < 8; ++i) EXPECT_DOUBLE_EQ(zout[i], std::norm(z[i]));
+
+    // sincos: disjoint float/double, zero-size, exact overlap, partial overlap,
+    // output overlap, StridedSpan dst, and mixed-type fallback
+    std::array<double, kN> s_out{};
+    std::array<double, kN> c_out{};
+    keisan::sincos(x, s_out, c_out);
+    expect_near_n(s_out, kN, [&](std::size_t i) { return std::sin(x[i]); }, 1e-12);
+    expect_near_n(c_out, kN, [&](std::size_t i) { return std::cos(x[i]); }, 1e-12);
+
+    std::array<double, 0> empty_in{};
+    std::array<double, 0> empty_s{};
+    std::array<double, 0> empty_c{};
+    keisan::sincos(empty_in, empty_s, empty_c);
+
+    // Float SIMD path
+    std::array<float, kN> xf{};
+    std::array<float, kN> sf{};
+    std::array<float, kN> cf{};
+    for (std::size_t i = 0; i < kN; ++i) xf[i] = static_cast<float>(x[i]);
+    keisan::sincos(xf, sf, cf);
+    expect_near_n(sf, kN, [&](std::size_t i) { return std::sin(xf[i]); }, 1e-5);
+    expect_near_n(cf, kN, [&](std::size_t i) { return std::cos(xf[i]); }, 1e-5);
+
+    // Mixed-type scalar fallback (float input -> double outputs)
+    keisan::sincos(xf, s_out, c_out);
+    expect_near_n(s_out, kN, [&](std::size_t i) { return std::sin(xf[i]); }, 1e-12);
+    expect_near_n(c_out, kN, [&](std::size_t i) { return std::cos(xf[i]); }, 1e-12);
+
+    // Overlapping outputs (s_out and c_out overlap)
+    std::array<double, 12> ov_buf{};
+    std::span<const double> in8(x.data(), 8);
+    std::span<double> s_ov(ov_buf.data(), 8);
+    std::span<double> c_ov(ov_buf.data() + 4, 8);
+    keisan::sincos(in8, s_ov, c_ov);
+    for (std::size_t i = 0; i < 8; ++i) {
+        EXPECT_NEAR(ov_buf[4 + i], std::cos(x[i]), 1e-12);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        EXPECT_NEAR(ov_buf[i], std::sin(x[i]), 1e-12);
+    }
+
+    // Partial overlap with input
+    std::array<double, 12> io_buf{};
+    for (std::size_t i = 0; i < 12; ++i) io_buf[i] = 0.1 * static_cast<double>(i);
+    const auto io_orig = io_buf;
+    std::span<const double> io_in(io_buf.data(), 8);
+    std::span<double> io_s(io_buf.data() + 1, 8);
+    std::array<double, 8> io_c{};
+    keisan::sincos(io_in, io_s, io_c);
+    for (std::size_t i = 0; i < 8; ++i) {
+        EXPECT_NEAR(io_buf[i + 1], std::sin(io_orig[i]), 1e-12);
+        EXPECT_NEAR(io_c[i], std::cos(io_orig[i]), 1e-12);
+    }
+
+    // StridedSpan targets
+    std::array<double, 16> str_s{};
+    std::array<double, 16> str_c{};
+    StridedSpan<double> ss_s(str_s.data(), 8, 2);
+    StridedSpan<double> ss_c(str_c.data(), 8, 2);
+    keisan::sincos(in8, ss_s, ss_c);
+    for (std::size_t i = 0; i < 8; ++i) {
+        EXPECT_NEAR(str_s[2 * i], std::sin(x[i]), 1e-12);
+        EXPECT_NEAR(str_c[2 * i], std::cos(x[i]), 1e-12);
+    }
+
+    // Mixed-type rvalue std::vector binary and scalar operators
+    {
+        std::vector<double> vd(8, 2.0);
+        auto make_f = []() { return std::vector<float>(8, 1.5f); };
+        auto make_d = []() { return std::vector<double>(8, 4.0); };
+        std::vector<double> res(8, 0.0);
+
+        res <<= make_f() + vd;
+        EXPECT_DOUBLE_EQ(res[0], 3.5);
+        res <<= vd + make_f();
+        EXPECT_DOUBLE_EQ(res[0], 3.5);
+        res <<= make_f() - vd;
+        EXPECT_DOUBLE_EQ(res[0], -0.5);
+        res <<= vd - make_f();
+        EXPECT_DOUBLE_EQ(res[0], 0.5);
+        res <<= make_f() * vd;
+        EXPECT_DOUBLE_EQ(res[0], 3.0);
+        res <<= vd * make_f();
+        EXPECT_DOUBLE_EQ(res[0], 3.0);
+        res <<= make_f() / vd;
+        EXPECT_DOUBLE_EQ(res[0], 0.75);
+        res <<= vd / make_f();
+        EXPECT_NEAR(res[0], 2.0 / 1.5, 1e-12);
+
+        // mixed rvalue + rvalue
+        res <<= make_f() + make_d();
+        EXPECT_DOUBLE_EQ(res[0], 5.5);
+        res <<= make_f() - make_d();
+        EXPECT_DOUBLE_EQ(res[0], -2.5);
+        res <<= make_f() * make_d();
+        EXPECT_DOUBLE_EQ(res[0], 6.0);
+        res <<= make_f() / make_d();
+        EXPECT_DOUBLE_EQ(res[0], 0.375);
+
+        // mixed scalar + rvalue
+        res <<= make_f() + 2.0;
+        EXPECT_DOUBLE_EQ(res[0], 3.5);
+        res <<= 2.0 + make_f();
+        EXPECT_DOUBLE_EQ(res[0], 3.5);
+        res <<= make_f() - 2.0;
+        EXPECT_DOUBLE_EQ(res[0], -0.5);
+        res <<= 2.0 - make_f();
+        EXPECT_DOUBLE_EQ(res[0], 0.5);
+        res <<= make_f() * 2.0;
+        EXPECT_DOUBLE_EQ(res[0], 3.0);
+        res <<= 2.0 * make_f();
+        EXPECT_DOUBLE_EQ(res[0], 3.0);
+        res <<= make_f() / 2.0;
+        EXPECT_DOUBLE_EQ(res[0], 0.75);
+        res <<= 3.0 / make_f();
+        EXPECT_DOUBLE_EQ(res[0], 2.0);
+
+        // same-type rvalue remaining overloads
+        std::vector<double> r1 = make_d() + make_d();
+        EXPECT_DOUBLE_EQ(r1[0], 8.0);
+        std::vector<double> r2 = make_d() - make_d();
+        EXPECT_DOUBLE_EQ(r2[0], 0.0);
+        std::vector<double> r3 = make_d() / make_d();
+        EXPECT_DOUBLE_EQ(r3[0], 1.0);
+        std::vector<double> r4 = vd - make_d();
+        EXPECT_DOUBLE_EQ(r4[0], -2.0);
+        std::vector<double> r5 = vd * make_d();
+        EXPECT_DOUBLE_EQ(r5[0], 8.0);
+        std::vector<double> r6 = vd / make_d();
+        EXPECT_DOUBLE_EQ(r6[0], 0.5);
+        std::vector<double> r7 = 1.0 + make_d();
+        EXPECT_DOUBLE_EQ(r7[0], 5.0);
+        std::vector<double> r8 = make_d() + 1.0;
+        EXPECT_DOUBLE_EQ(r8[0], 5.0);
+        std::vector<double> r9 = make_d() - 1.0;
+        EXPECT_DOUBLE_EQ(r9[0], 3.0);
+        std::vector<double> r10 = make_d() / 2.0;
+        EXPECT_DOUBLE_EQ(r10[0], 2.0);
+        std::vector<double> r11 = 2.0 * make_d();
+        EXPECT_DOUBLE_EQ(r11[0], 8.0);
+
+        // aligned unary -std::vector&&
+        aligned_vector<double> av(17, 3.0);
+        aligned_vector<double> av_neg = -std::move(av);
+        EXPECT_DOUBLE_EQ(av_neg[0], -3.0);
+        EXPECT_DOUBLE_EQ(av_neg[16], -3.0);
+    }
+}

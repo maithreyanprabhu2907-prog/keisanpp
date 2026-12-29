@@ -431,3 +431,377 @@ TEST(SimdMathElementaryTest, ElementaryOpsDispatchViaSimd) {
     EXPECT_EQ((keisan::detail::can_eval_simd_v<VecRefD, V>), keisan::simd::is_supported_v<double>);
     EXPECT_EQ((keisan::detail::can_eval_simd_v<SpanRefD, V>), keisan::simd::is_supported_v<double>);
 }
+
+// ============================================================================
+// Direct SIMD Coverage: trig_reduce_pi_2 (Payne-Hanek), exp_scaled_pow2, cold paths
+// ============================================================================
+
+namespace {
+
+    template<typename T, typename Fn>
+    void for_each_simd_chunk(const std::vector<T>& vals, Fn&& fn) {
+        using V = keisan::simd::SimdVec<T>;
+        constexpr std::size_t W = V::width;
+        if (vals.empty()) return;
+        for (std::size_t base = 0; base < vals.size(); base += W) {
+            alignas(64) T chunk[W];
+            for (std::size_t lane = 0; lane < W; ++lane) {
+                chunk[lane] = vals[(base + lane) < vals.size() ? (base + lane) : 0];
+            }
+            const std::size_t valid = (base + W <= vals.size()) ? W : (vals.size() - base);
+            fn(V::loadu(chunk), chunk, valid);
+        }
+    }
+
+    template<typename T, typename Fn>
+    void for_each_simd_pair_chunk(const std::vector<T>& xs, const std::vector<T>& ys, Fn&& fn) {
+        using V = keisan::simd::SimdVec<T>;
+        constexpr std::size_t W = V::width;
+        ASSERT_EQ(xs.size(), ys.size());
+        if (xs.empty()) return;
+        for (std::size_t base = 0; base < xs.size(); base += W) {
+            alignas(64) T cx[W];
+            alignas(64) T cy[W];
+            for (std::size_t lane = 0; lane < W; ++lane) {
+                const std::size_t idx = (base + lane) < xs.size() ? (base + lane) : 0;
+                cx[lane] = xs[idx];
+                cy[lane] = ys[idx];
+            }
+            const std::size_t valid = (base + W <= xs.size()) ? W : (xs.size() - base);
+            fn(V::loadu(cx), V::loadu(cy), cx, cy, valid);
+        }
+    }
+
+} // namespace
+
+TEST(SimdMathElementaryTest, TrigReducePi2PayneHanekFullDomain) {
+    constexpr double kPi4 = 0.785398163397448309616;
+
+    auto verify_reduce = [&]<typename T>(const std::vector<T>& inputs, double eps) {
+        using V = keisan::simd::SimdVec<T>;
+        constexpr std::size_t W = V::width;
+        for_each_simd_chunk(inputs, [&](const V& xv, const T* x_arr, std::size_t valid) {
+            const auto res = keisan::simd::trig_reduce_pi_2<T>(xv);
+            alignas(64) T rh[W], rl[W], qv[W];
+            res.r_hi.storeu(rh);
+            res.r_lo.storeu(rl);
+            res.q.storeu(qv);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T x = x_arr[i];
+                if (std::isfinite(x)) {
+                    EXPECT_TRUE(std::isfinite(rh[i])) << "x=" << x;
+                    EXPECT_TRUE(std::isfinite(rl[i])) << "x=" << x;
+                    const double r = static_cast<double>(rh[i]) + static_cast<double>(rl[i]);
+                    EXPECT_LE(std::abs(r), kPi4 + eps) << "x=" << x << " r=" << r;
+                    EXPECT_TRUE(qv[i] == T{0} || qv[i] == T{1} || qv[i] == T{2} || qv[i] == T{3})
+                        << "x=" << x << " q=" << qv[i];
+                    if (x == T{0}) {
+                        EXPECT_EQ(rh[i], T{0});
+                        // Note: callers (sincos/tan) restore -0.0 signbit via select(is_zero(x), x, s);
+                        // trig_reduce_pi_2's Cody-Waite fast path only guarantees zero magnitude.
+                    }
+                }
+            }
+        });
+    };
+
+    const float fmax = std::numeric_limits<float>::max();
+    const float finf = std::numeric_limits<float>::infinity();
+    const float fqnan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> f_vals = {
+        // Non-finite only vector (covers !any_of(slow) in trig_reduce_pi_2_cold)
+        finf, -finf, fqnan, -fqnan, 0.0f, -0.0f, 0.5f, -0.5f,
+        // Pure hot Cody-Waite vector
+        0.0f, 0.25f, 1.0f, 1.57f, -1.57f, 10.0f, -100.0f, 379.0f,
+        // Mixed hot + cold + Payne-Hanek angles covering all quadrants, frac >= 0.5, sh == 0,
+        // base_idx < 0, prod_lsb > 1, prod_lsb + 56 < -192, and worst-case near-multiples of pi/2
+        381.0f, -381.0f, 400.0f, -400.0f, 1000.0f, -1000.0f, 1001.6f, -1001.6f,
+        1003.2f, -1003.2f, 1004.8f, -1004.8f, 39000.0f, 39001.0f, -39001.0f, 0x1.0p+32f,
+        1e6f, -1e6f, 1e12f, -1e12f, 1e20f, -1e20f, 1e38f, -1e38f,
+        fmax, -fmax, 0x1.5c0e66p+73f, -0x1.5c0e66p+73f, 0x1.f37c8ap+95f, -0x1.f37c8ap+95f, 0.0f, -0.0f,
+    };
+    verify_reduce.template operator()<float>(f_vals, 1e-6);
+
+    const double dmax = std::numeric_limits<double>::max();
+    const double dinf = std::numeric_limits<double>::infinity();
+    const double dqnan = std::numeric_limits<double>::quiet_NaN();
+    const std::vector<double> d_vals = {
+        // Non-finite only + zero/small vector (covers !any_of(slow) in trig_reduce_pi_2_cold)
+        dinf, -dinf, dqnan, -dqnan,
+        0.0, -0.0, 0.5, -0.5,
+        // Pure hot Cody-Waite vector
+        0.25, 1.57, -1.57, 6399.0,
+        // Huge angles covering all quadrants, frac_neg, j_start == 0 / > 0, sh == 0,
+        // m_lo == 0, base_idx < 0, and worst-case near-multiples of pi/2 (top >= 1)
+        6401.0, -6401.0, 6500.0, -6500.0,
+        10000.0, -10000.0, 10001.6, -10001.6,
+        10003.2, -10003.2, 10004.8, -10004.8,
+        39000.0, 39001.0, -39001.0, 0x1.0p+84,
+        1e6, -1e6, 1e12, -1e12,
+        1e20, -1e20, 1e100, -1e100,
+        1e300, -1e300, dmax, -dmax,
+        0x1.ae04fdb542be8p+113, -0x1.ae04fdb542be8p+113,
+        0x1.e7e44a78ac18cp+197, -0x1.e7e44a78ac18cp+197,
+    };
+    verify_reduce.template operator()<double>(d_vals, 1e-14);
+
+    // Verify sin/cos/sincos/tan through direct SIMD calls on huge angles.
+    auto verify_trig_huge = [&]<typename T>(const std::vector<T>& inputs) {
+        using V = keisan::simd::SimdVec<T>;
+        constexpr std::size_t W = V::width;
+        const T tol = std::is_same_v<T, float> ? T{1e-5f} : T{1e-12};
+        for_each_simd_chunk(inputs, [&](const V& xv, const T* x_arr, std::size_t valid) {
+            const auto sc = keisan::simd::sincos<T>(xv);
+            const auto tv = keisan::simd::tan<T>(xv);
+            alignas(64) T sv[W], cv[W], tanv[W];
+            sc.sin.storeu(sv);
+            sc.cos.storeu(cv);
+            tv.storeu(tanv);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T x = x_arr[i];
+                if (std::isfinite(x)) {
+                    EXPECT_TRUE(std::isfinite(sv[i]) && std::abs(sv[i]) <= T{1} + tol) << "sin x=" << x;
+                    EXPECT_TRUE(std::isfinite(cv[i]) && std::abs(cv[i]) <= T{1} + tol) << "cos x=" << x;
+                    const T pyth = sv[i] * sv[i] + cv[i] * cv[i];
+                    EXPECT_NEAR(pyth, T{1}, tol) << "pyth x=" << x;
+                    if (std::abs(x) <= T{1e6}) {
+                        EXPECT_NEAR(sv[i], std::sin(x), tol) << "sin vs std x=" << x;
+                        EXPECT_NEAR(cv[i], std::cos(x), tol) << "cos vs std x=" << x;
+                        if (std::abs(cv[i]) > T{0.05}) {
+                            EXPECT_NEAR(tanv[i], std::tan(x), tol * (T{1} + std::abs(tanv[i]))) << "tan vs std x=" << x;
+                        }
+                    }
+                } else {
+                    EXPECT_TRUE(std::isnan(sv[i])) << "sin nonfin x=" << x;
+                    EXPECT_TRUE(std::isnan(cv[i])) << "cos nonfin x=" << x;
+                    EXPECT_TRUE(std::isnan(tanv[i])) << "tan nonfin x=" << x;
+                }
+            }
+        });
+    };
+    verify_trig_huge.template operator()<float>(f_vals);
+    verify_trig_huge.template operator()<double>(d_vals);
+}
+
+TEST(SimdMathElementaryTest, ExpScaledPow2AndColdPaths) {
+    // 1. exp_scaled_pow2<float> & <double> including exp_scaled_pow2_huge_scalar branches.
+    {
+        const float inf = std::numeric_limits<float>::infinity();
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const std::vector<float> fx = {
+            1.0f, 89.0f, -89.0f, 200.0f, -200.0f, inf, -inf, qnan,
+            inf, -inf, 1.0f, 1.0f, 1.0f, 0x1.0p+22f, -0x1.0p+22f, 0.0f,
+        };
+        const std::vector<float> fs = {
+            0.0f, -1.0f, 1.0f, 0.0f, 0.0f, -inf, inf, 0.0f,
+            0.0f, 0.0f, inf, -inf, qnan, -0x1.715476p+22f, 0x1.715476p+22f, 0.0f,
+        };
+        for_each_simd_pair_chunk(fx, fs, [&](const auto& xv, const auto& sv, const float* xa, const float* sa, std::size_t valid) {
+            alignas(64) float out[keisan::simd::SimdVec<float>::width];
+            keisan::simd::exp_scaled_pow2<float>(xv, sv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                if (std::isnan(xa[i]) || std::isnan(sa[i]) ||
+                    (std::isinf(xa[i]) && std::isinf(sa[i]) && std::signbit(xa[i]) != std::signbit(sa[i]))) {
+                    EXPECT_TRUE(std::isnan(out[i])) << "f32 x=" << xa[i] << " s=" << sa[i];
+                } else {
+                    EXPECT_FALSE(std::isnan(out[i])) << "f32 x=" << xa[i] << " s=" << sa[i];
+                    EXPECT_GE(out[i], 0.0f) << "f32 x=" << xa[i] << " s=" << sa[i];
+                }
+            }
+        });
+
+        const double dinf = std::numeric_limits<double>::infinity();
+        const double dqnan = std::numeric_limits<double>::quiet_NaN();
+        const std::vector<double> dx = {
+            1.0, 710.0, -710.0, 1000.0,
+            -1000.0, dinf, -dinf, dqnan,
+            dinf, -dinf, 1.0, 1.0,
+            1.0, 0.0, 0.0, 1.0,
+            // huge_cancel pairs hitting all branches of exp_scaled_pow2_huge_scalar:
+            0x1.0p+33, 0x1.0p+33, -0x1.0p+33, -0x1.0p+33,
+            0x1.db44000000000p+64, 0x1.e0c6000000000p+64, 0x1.d8f2000000000p+64, 0x1.d910000000000p+64,
+            0x1.0p+90, -0x1.0p+90, 0x1.0p+33, 1.0,
+        };
+        const std::vector<double> ds = {
+            0.0, -1.0, 1.0, 0.0,
+            0.0, -dinf, dinf, 0.0,
+            0.0, 0.0, dinf, -dinf,
+            dqnan, 0.0, std::numeric_limits<double>::denorm_min(), 0.0,
+            -0x1.71547652782fep+33, -0x1.71547652f82fep+33, 0x1.71547652f82fep+33, 0x1.71547652782fep+33,
+            -0x1.56d4e8fd74dcep+65, -0x1.5ace02974eaa2p+65, -0x1.55286e002ee53p+65, -0x1.553e11f31dbe0p+65,
+            -0x1.71547652b82fep+90, 0x1.71547652b82fep+90, -0x1.71547652782fep+33, 0.0,
+        };
+        for_each_simd_pair_chunk(dx, ds, [&](const auto& xv, const auto& sv, const double* xa, const double* sa, std::size_t valid) {
+            alignas(64) double out[keisan::simd::SimdVec<double>::width];
+            keisan::simd::exp_scaled_pow2<double>(xv, sv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                if (std::isnan(xa[i]) || std::isnan(sa[i]) ||
+                    (std::isinf(xa[i]) && std::isinf(sa[i]) && std::signbit(xa[i]) != std::signbit(sa[i]))) {
+                    EXPECT_TRUE(std::isnan(out[i])) << "f64 x=" << xa[i] << " s=" << sa[i];
+                } else {
+                    EXPECT_FALSE(std::isnan(out[i])) << "f64 x=" << xa[i] << " s=" << sa[i];
+                    EXPECT_GE(out[i], 0.0) << "f64 x=" << xa[i] << " s=" << sa[i];
+                }
+            }
+        });
+    }
+
+    // 2. Extended-precision helpers: log_df, log2_df, exp_df, exp2_df.
+    auto check_df_helpers = [&]<typename T>() {
+        using V = keisan::simd::SimdVec<T>;
+        using L = std::numeric_limits<T>;
+        constexpr std::size_t W = V::width;
+        const std::vector<T> pos = {
+            T{0.75}, T{0.8}, T{0.9}, T{1.0}, T{1.15}, T{1.3}, T{1.5}, T{1.9},
+            L::denorm_min(), L::min() / T{2}, L::min(), T{2.0}, T{3.0}, T{10.0}, T{100.0}, T{1e10},
+        };
+        for_each_simd_chunk(pos, [&](const V& xv, const T* xa, std::size_t valid) {
+            const auto l1 = keisan::simd::log_df<T>(xv);
+            const auto l2 = keisan::simd::log2_df<T>(xv);
+            alignas(64) T l1h[W], l1l[W], l2h[W], l2l[W];
+            l1.hi.storeu(l1h);
+            l1.lo.storeu(l1l);
+            l2.hi.storeu(l2h);
+            l2.lo.storeu(l2l);
+            const T tol = std::is_same_v<T, float> ? T{1e-5f} : T{1e-12};
+            for (std::size_t i = 0; i < valid; ++i) {
+                EXPECT_NEAR(l1h[i] + l1l[i], std::log(xa[i]), tol * (T{1} + std::abs(std::log(xa[i]))));
+                EXPECT_NEAR(l2h[i] + l2l[i], std::log2(xa[i]), tol * (T{1} + std::abs(std::log2(xa[i]))));
+            }
+        });
+
+        const T ov = std::is_same_v<T, float> ? T{95.0f} : T{720.0};
+        const T un = std::is_same_v<T, float> ? T{-110.0f} : T{-760.0};
+        const T ov2 = std::is_same_v<T, float> ? T{130.0f} : T{1030.0};
+        const T un2 = std::is_same_v<T, float> ? T{-155.0f} : T{-1080.0};
+        const T qnan = L::quiet_NaN();
+        const std::vector<T> eh = {T{0}, T{1.5}, T{-1.5}, ov, un, qnan, T{1}, T{-90}};
+        const std::vector<T> el = {T{0}, T{1e-4}, T{-1e-4}, T{0}, T{0}, T{0}, qnan, T{0}};
+        for_each_simd_pair_chunk(eh, el, [&](const V& hv, const V& lv, const T* ha, const T* la, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::exp_df<T>(keisan::simd::DoubleFloat<T>{hv, lv}).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                if (std::isnan(ha[i]) || std::isnan(la[i])) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else {
+                    EXPECT_FALSE(std::isnan(out[i]));
+                }
+            }
+        });
+        const std::vector<T> e2h = {T{0}, T{1.5}, T{-1.5}, ov2, un2, qnan, T{1}, T{-130}};
+        for_each_simd_pair_chunk(e2h, el, [&](const V& hv, const V& lv, const T* ha, const T* la, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::exp2_df<T>(keisan::simd::DoubleFloat<T>{hv, lv}).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                if (std::isnan(ha[i]) || std::isnan(la[i])) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else {
+                    EXPECT_FALSE(std::isnan(out[i]));
+                }
+            }
+        });
+    };
+    check_df_helpers.template operator()<float>();
+    check_df_helpers.template operator()<double>();
+
+    // 3. Mixed cold+hot and all-small/all-large SIMD lanes for exp, exp2, log, log2, expm1, log1p, tanh.
+    auto check_cold_mix = [&]<typename T>() {
+        using V = keisan::simd::SimdVec<T>;
+        using L = std::numeric_limits<T>;
+        constexpr std::size_t W = V::width;
+        const T qnan = L::quiet_NaN();
+        const T inf = L::infinity();
+        const T ov = std::is_same_v<T, float> ? T{100.0f} : T{720.0};
+        const T un = std::is_same_v<T, float> ? T{-25.0f} : T{-45.0};
+        const T big_pos = std::is_same_v<T, float> ? T{20.0f} : T{40.0};
+        const T big_neg = std::is_same_v<T, float> ? T{-17.5f} : T{-37.5};
+        const T tiny = std::is_same_v<T, float> ? T{1e-9f} : T{1e-17};
+
+        // expm1: all-small, all-large, and mixed cold+hot
+        const std::vector<T> em1_vals = {
+            // all-small block
+            T{0}, -T{0}, T{0.01}, T{-0.01}, T{0.1}, T{-0.1}, T{0.2}, T{-0.2},
+            // all-large block
+            T{1.0}, T{-1.0}, T{2.0}, T{-2.0}, T{10.0}, T{-10.0}, big_pos, big_neg,
+            // mixed cold + hot + small + zero + nan + inf
+            T{0.1}, T{1.0}, big_pos, ov, un, qnan, inf, -inf,
+            -T{0}, T{0}, big_neg, T{-0.2}, T{5.0}, T{-5.0}, ov, un,
+        };
+        for_each_simd_chunk(em1_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::expm1<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::expm1(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else if (std::isinf(ref)) {
+                    EXPECT_TRUE(std::isinf(out[i]) && std::signbit(out[i]) == std::signbit(ref));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 2u) << "expm1 x=" << xa[i];
+                }
+            }
+        });
+
+        // log1p: mixed cold + small + tiny + !small + -1 + <-1 + inf + nan
+        const std::vector<T> l1p_vals = {
+            T{0}, -T{0}, tiny, -tiny, T{0.1}, T{-0.1}, T{0.5}, T{2.0},
+            T{100.0}, T{-0.9}, T{-1.0}, T{-1.5}, inf, -inf, qnan, T{0.25},
+        };
+        for_each_simd_chunk(l1p_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::log1p<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::log1p(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else if (std::isinf(ref)) {
+                    EXPECT_TRUE(std::isinf(out[i]) && std::signbit(out[i]) == std::signbit(ref));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 2u) << "log1p x=" << xa[i];
+                }
+            }
+        });
+
+        // tanh: all-small, all-large, mixed
+        const std::vector<T> th_vals = {
+            T{0}, -T{0}, T{0.01}, T{-0.01}, T{0.25}, T{-0.25}, T{0.5}, T{-0.5},
+            T{1.0}, T{-1.0}, T{2.5}, T{-2.5}, T{10.0}, T{-10.0}, T{30.0}, T{-30.0},
+            T{0.1}, T{2.0}, T{-2.0}, T{50.0}, T{-50.0}, inf, -inf, qnan,
+        };
+        for_each_simd_chunk(th_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T out[W];
+            keisan::simd::tanh<T>(xv).storeu(out);
+            for (std::size_t i = 0; i < valid; ++i) {
+                const T ref = std::tanh(xa[i]);
+                if (std::isnan(ref)) {
+                    EXPECT_TRUE(std::isnan(out[i]));
+                } else {
+                    EXPECT_LE(ulp_distance(out[i], ref), 2u) << "tanh x=" << xa[i];
+                }
+            }
+        });
+
+        // exp/exp2/log/log2 mixed hot+cold vectors
+        const T ov2 = std::is_same_v<T, float> ? T{130.0f} : T{1030.0};
+        const T un2 = std::is_same_v<T, float> ? T{-155.0f} : T{-1080.0};
+        const std::vector<T> el_vals = {
+            T{0}, -T{0}, T{1.0}, T{-1.0}, ov, un, inf, qnan,
+            L::denorm_min(), -L::denorm_min(), T{0.5}, T{2.0}, ov2, un2, -inf, -qnan,
+        };
+        for_each_simd_chunk(el_vals, [&](const V& xv, const T* xa, std::size_t valid) {
+            alignas(64) T eo[W], e2o[W], lo[W], l2o[W];
+            keisan::simd::exp<T>(xv).storeu(eo);
+            keisan::simd::exp2<T>(xv).storeu(e2o);
+            keisan::simd::log<T>(xv).storeu(lo);
+            keisan::simd::log2<T>(xv).storeu(l2o);
+            for (std::size_t i = 0; i < valid; ++i) {
+                EXPECT_EQ(std::isnan(eo[i]), std::isnan(std::exp(xa[i])));
+                EXPECT_EQ(std::isnan(e2o[i]), std::isnan(std::exp2(xa[i])));
+                EXPECT_EQ(std::isnan(lo[i]), std::isnan(std::log(xa[i])));
+                EXPECT_EQ(std::isnan(l2o[i]), std::isnan(std::log2(xa[i])));
+            }
+        });
+    };
+    check_cold_mix.template operator()<float>();
+    check_cold_mix.template operator()<double>();
+}

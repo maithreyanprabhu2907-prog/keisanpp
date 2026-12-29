@@ -1618,3 +1618,220 @@ TEST(ViewsKmemContractExt, ArenaAllocateRollbackOnCtorThrow) {
 #endif
 }
 #endif
+
+namespace {
+struct StridedPoint {
+    double x;
+    double y;
+};
+} // namespace
+
+TEST(ViewsKmemContractExt, StridedSpanIteratorAndSubspanContract) {
+    KEISAN_CONTRACT("views.validation.subview");
+
+    using keisan::StridedSpan;
+    static_assert(std::random_access_iterator<StridedSpan<double>::iterator>);
+    static_assert(std::random_access_iterator<StridedSpan<const double>::iterator>);
+
+    // Default-constructed StridedSpan
+    StridedSpan<double> def;
+    EXPECT_TRUE(def.empty());
+    EXPECT_EQ(def.size(), 0u);
+    EXPECT_EQ(def.stride(), 1u);
+    EXPECT_EQ(def.data(), nullptr);
+    EXPECT_EQ(def.begin(), def.end());
+    EXPECT_EQ(def.end() - def.begin(), 0);
+
+    // Zero-size with null pointer and zero stride is valid.
+    StridedSpan<double> zero_null(nullptr, 0, 0);
+    EXPECT_TRUE(zero_null.empty());
+    EXPECT_EQ(zero_null.size(), 0u);
+    EXPECT_EQ(zero_null.stride(), 0u);
+    EXPECT_EQ(zero_null.data(), nullptr);
+
+    // Default-constructed iterator
+    StridedSpan<double>::iterator default_it;
+    StridedSpan<double>::iterator default_it2;
+    EXPECT_EQ(default_it, default_it2);
+    EXPECT_EQ(default_it - default_it2, 0);
+    EXPECT_EQ(default_it <=> default_it2, std::strong_ordering::equal);
+
+    // Constexpr iterator operations
+    static constexpr std::array<int, 6> cbuf = {10, 11, 20, 21, 30, 31};
+    constexpr StridedSpan<const int> cspan(cbuf.data(), 3, 2);
+    static_assert(!cspan.empty());
+    static_assert(cspan.size() == 3u);
+    static_assert(cspan.stride() == 2u);
+    static_assert(cspan.data() == cbuf.data());
+    static_assert(cspan[0] == 10 && cspan[1] == 20 && cspan[2] == 30);
+    static_assert(*(cspan.begin() + 2) == 30);
+    static_assert(*(2 + cspan.begin()) == 30);
+    static_assert((cspan.end() - cspan.begin()) == 3);
+    static_assert(cspan.subspan(1)[1] == 30);
+    static_assert(cspan.subspan(1, 1).size() == 1u);
+
+    // Full runtime iterator API over stride-2 buffer
+    std::array<double, 10> buf = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
+    StridedSpan<double> ss(buf.data(), 5, 2);
+    EXPECT_FALSE(ss.empty());
+    EXPECT_EQ(ss.size(), 5u);
+    EXPECT_EQ(ss.stride(), 2u);
+    EXPECT_EQ(ss.data(), buf.data());
+
+    auto it = ss.begin();
+    EXPECT_DOUBLE_EQ(*it, 0.0);
+    EXPECT_DOUBLE_EQ(it[0], 0.0);
+    EXPECT_DOUBLE_EQ(it[1], 2.0);
+    EXPECT_DOUBLE_EQ(it[4], 8.0);
+
+    // Pre- and post-increment
+    auto prev = it++;
+    EXPECT_DOUBLE_EQ(*prev, 0.0);
+    EXPECT_DOUBLE_EQ(*it, 2.0);
+    auto& inc_ref = ++it;
+    EXPECT_EQ(&inc_ref, &it);
+    EXPECT_DOUBLE_EQ(*it, 4.0);
+
+    // Pre- and post-decrement
+    auto prev_dec = it--;
+    EXPECT_DOUBLE_EQ(*prev_dec, 4.0);
+    EXPECT_DOUBLE_EQ(*it, 2.0);
+    auto& dec_ref = --it;
+    EXPECT_EQ(&dec_ref, &it);
+    EXPECT_DOUBLE_EQ(*it, 0.0);
+
+    // Compound +=, -=
+    it += 3;
+    EXPECT_DOUBLE_EQ(*it, 6.0);
+    it -= 2;
+    EXPECT_DOUBLE_EQ(*it, 2.0);
+
+    // Binary +, - (both sides for +), and iterator - iterator
+    auto it_plus_r = it + 2;
+    auto it_plus_l = 2 + it;
+    EXPECT_EQ(it_plus_r, it_plus_l);
+    EXPECT_DOUBLE_EQ(*it_plus_r, 6.0);
+    auto it_minus = it_plus_r - 3;
+    EXPECT_EQ(it_minus, ss.begin());
+    EXPECT_DOUBLE_EQ(*it_minus, 0.0);
+    EXPECT_EQ(it_plus_r - it, 2);
+    EXPECT_EQ(it - it_plus_r, -2);
+    EXPECT_EQ(it - it, 0);
+    EXPECT_EQ(ss.end() - ss.begin(), 5);
+
+    // Comparisons (==, <=>)
+    EXPECT_TRUE(ss.begin() < it);
+    EXPECT_TRUE(it > ss.begin());
+    EXPECT_TRUE(ss.begin() <= it);
+    EXPECT_TRUE(it >= ss.begin());
+    EXPECT_FALSE(ss.begin() == it);
+    EXPECT_TRUE(ss.begin() != it);
+    EXPECT_EQ(ss.begin() <=> it, std::strong_ordering::less);
+    EXPECT_EQ(it <=> ss.begin(), std::strong_ordering::greater);
+    EXPECT_EQ(it <=> it, std::strong_ordering::equal);
+
+    // Zero-stride iterator subtraction returns 0 even when pointers differ.
+    StridedSpan<double>::iterator z0(buf.data(), 0);
+    StridedSpan<double>::iterator z1(buf.data() + 4, 0);
+    EXPECT_EQ(z1 - z0, 0);
+    EXPECT_EQ(z0 - z1, 0);
+    EXPECT_DOUBLE_EQ(z0[5], 0.0);
+
+    // operator->()
+    std::array<StridedPoint, 4> pts = {{{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}, {7.0, 8.0}}};
+    StridedSpan<StridedPoint> pt_span(pts.data(), 2, 2);
+    auto pit = pt_span.begin();
+    EXPECT_DOUBLE_EQ(pit->x, 1.0);
+    EXPECT_DOUBLE_EQ(pit->y, 2.0);
+    pit->y = 20.0;
+    EXPECT_DOUBLE_EQ(pts[0].y, 20.0);
+    ++pit;
+    EXPECT_DOUBLE_EQ(pit->x, 5.0);
+    EXPECT_DOUBLE_EQ(pit->y, 6.0);
+
+    // subspan default & explicit counts, including empty tail
+    const auto sub_default = ss.subspan(2);
+    EXPECT_EQ(sub_default.size(), 3u);
+    EXPECT_EQ(sub_default.stride(), 2u);
+    EXPECT_EQ(sub_default.data(), buf.data() + 4);
+    EXPECT_DOUBLE_EQ(sub_default[0], 4.0);
+    EXPECT_DOUBLE_EQ(sub_default[2], 8.0);
+
+    const auto sub_explicit = ss.subspan(1, 2);
+    EXPECT_EQ(sub_explicit.size(), 2u);
+    EXPECT_EQ(sub_explicit.stride(), 2u);
+    EXPECT_EQ(sub_explicit.data(), buf.data() + 2);
+    EXPECT_DOUBLE_EQ(sub_explicit[0], 2.0);
+    EXPECT_DOUBLE_EQ(sub_explicit[1], 4.0);
+
+    const auto sub_empty = ss.subspan(5, 0);
+    EXPECT_TRUE(sub_empty.empty());
+    EXPECT_EQ(sub_empty.size(), 0u);
+    EXPECT_EQ(sub_empty.stride(), 2u);
+
+    const auto sub_empty_default = ss.subspan(5);
+    EXPECT_TRUE(sub_empty_default.empty());
+    EXPECT_EQ(sub_empty_default.size(), 0u);
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+    EXPECT_THROW((void)StridedSpan<double>(nullptr, 2, 1), std::invalid_argument);
+    EXPECT_THROW((void)StridedSpan<double>(buf.data(), 2, 0), std::invalid_argument);
+    EXPECT_THROW((void)StridedSpan<double>(buf.data(), kMaxSize / 2 + 1, 2), std::length_error);
+    EXPECT_THROW((void)ss.subspan(6), std::out_of_range);
+    EXPECT_THROW((void)ss.subspan(6, 0), std::out_of_range);
+    EXPECT_THROW((void)ss.subspan(2, 4), std::out_of_range);
+    EXPECT_THROW((void)ss.subspan(5, 1), std::out_of_range);
+#endif
+
+    // plan_arena_allocate edge branches (elem_size == 0, overflow, offset > capacity, align wrap, capacity_exceeded)
+    {
+        using keisan::detail::ArenaAllocStatus;
+        using keisan::detail::plan_arena_allocate;
+        // Prevent constant-folding so the runtime function body executes under -O0 coverage.
+        const volatile std::size_t vzero = 0;
+        const auto run_plan = [&](std::size_t off, std::size_t cap, std::size_t cnt,
+                                  std::size_t esz, std::size_t align = 64) {
+            return plan_arena_allocate(off + vzero, cap, cnt, esz, align);
+        };
+
+        const auto zero_cnt = run_plan(16, 64, 0, 8);
+        EXPECT_EQ(zero_cnt.status, ArenaAllocStatus::ok);
+        EXPECT_EQ(zero_cnt.aligned_offset, 16u);
+        EXPECT_EQ(zero_cnt.next_offset, 16u);
+
+        const auto zero_elem = run_plan(1, 128, 4, 0);
+        EXPECT_EQ(zero_elem.status, ArenaAllocStatus::ok);
+        EXPECT_EQ(zero_elem.aligned_offset, 64u);
+        EXPECT_EQ(zero_elem.next_offset, 64u);
+
+        const auto ovf = run_plan(0, 128, kMaxSize / 4 + 1, 8);
+        EXPECT_EQ(ovf.status, ArenaAllocStatus::overflow);
+
+        const auto off_gt_cap = run_plan(129, 128, 1, 8);
+        EXPECT_EQ(off_gt_cap.status, ArenaAllocStatus::capacity_exceeded);
+
+        const auto align_wrap = run_plan(kMaxSize - 1, kMaxSize, 1, 8, 64);
+        EXPECT_EQ(align_wrap.status, ArenaAllocStatus::capacity_exceeded);
+
+        const auto aligned_gt_cap = run_plan(1, 32, 1, 8, 64);
+        EXPECT_EQ(aligned_gt_cap.status, ArenaAllocStatus::capacity_exceeded);
+
+        const auto bytes_gt_rem = run_plan(0, 64, 9, 8, 64);
+        EXPECT_EQ(bytes_gt_rem.status, ArenaAllocStatus::capacity_exceeded);
+
+        const auto ok_plan = run_plan(1, 128, 4, 8, 64);
+        EXPECT_EQ(ok_plan.status, ArenaAllocStatus::ok);
+        EXPECT_EQ(ok_plan.aligned_offset, 64u);
+        EXPECT_EQ(ok_plan.next_offset, 96u);
+    }
+
+    // WorkspaceArena move-assignment onto a moved-from (null buffer) arena
+    {
+        keisan::WorkspaceArena a(128);
+        keisan::WorkspaceArena b(128);
+        keisan::WorkspaceArena sink(std::move(a)); // a.buffer_ is now nullptr
+        a = std::move(b);
+        EXPECT_EQ(a.allocated_bytes(), 0u);
+        EXPECT_EQ(sink.allocated_bytes(), 0u);
+    }
+}

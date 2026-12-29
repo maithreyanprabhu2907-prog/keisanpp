@@ -217,6 +217,8 @@ namespace keisan {
                                 }
                                 for (std::size_t i = 0; i < n; ++i) {
                                     sp[i] = s_buf[i];
+                                }
+                                for (std::size_t i = 0; i < n; ++i) {
                                     cp[i] = c_buf[i];
                                 }
                             },
