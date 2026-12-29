@@ -357,7 +357,7 @@ namespace keisan {
         }
 
         template<typename T>
-        KEISAN_NOINLINE inline void contract_nd_direct_zero_alloc(
+        inline void contract_nd_direct_zero_alloc(
             const T* a_data,
             std::span<const std::size_t> shape_a,
             std::span<const std::ptrdiff_t> strides_a,
@@ -380,6 +380,10 @@ namespace keisan {
             const std::size_t fa = free_a.size();
             const std::size_t fb = free_b.size();
             const std::size_t nc = axes_a.size();
+            // Explicitly bound rank counts (callers already cap rank at MAX_STACK_RANK = 32)
+            // so GCC 16 -O3 does not emit -Werror=aggressive-loop-optimizations on span indexing.
+            constexpr std::size_t kMaxRank = 32;
+            if (fa > kMaxRank || fb > kMaxRank || nc > kMaxRank) return;
             (void)shape_c;
 
             for (std::size_t mi = 0; mi < m; ++mi) {
