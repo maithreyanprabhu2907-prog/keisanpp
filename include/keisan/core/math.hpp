@@ -153,6 +153,19 @@ namespace keisan {
         KEISAN_CHECK_SIZE_EQ(n, cos_out.size(), "keisan: cos_out size mismatch in sincos");
         if (n == 0) return;
 
+        // Short-circuit statically empty std::array<T, 0> so GCC does not emit -Werror=type-limits
+        // on the unreachable scalar loop body.
+        constexpr bool kStaticZero = [] {
+            using RawArg = std::remove_cvref_t<Arg>;
+            if constexpr (requires { std::tuple_size<RawArg>::value; }) {
+                return std::tuple_size<RawArg>::value == 0;
+            }
+            return false;
+        }();
+        if constexpr (kStaticZero) {
+            return;
+        } else {
+
         decltype(auto) storage = detail::as_operand_ref(arg);
         using StorageT = std::remove_cvref_t<decltype(storage)>;
         using SinDstT = std::remove_cvref_t<SinDst>;
@@ -160,14 +173,6 @@ namespace keisan {
         using SinT = typename SinDstT::value_type;
         using CosT = typename CosDstT::value_type;
         using ArgT = std::remove_cvref_t<typename StorageT::value_type>;
-
-        auto run_scalar_into = [&](auto& s_dst, auto& c_dst) {
-            for (std::size_t i = 0; i < n; ++i) {
-                const auto sc = detail::OpSincos{}(storage[i]);
-                s_dst[i] = static_cast<SinT>(sc.first);
-                c_dst[i] = static_cast<CosT>(sc.second);
-            }
-        };
 
         if constexpr (detail::is_strided_span_v<SinDstT> || detail::is_strided_span_v<CosDstT>) {
             detail::with_overlap_scratch<SinT, 1024>(
@@ -252,7 +257,12 @@ namespace keisan {
                     return;
                 }
             }
-            run_scalar_into(sin_out, cos_out);
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto sc = detail::OpSincos{}(storage[i]);
+                sin_out[i] = static_cast<SinT>(sc.first);
+                cos_out[i] = static_cast<CosT>(sc.second);
+            }
+        }
         }
     }
 

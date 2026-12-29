@@ -134,7 +134,7 @@ namespace keisan {
         }
 
         template<typename SrcT, typename DstT, typename KernelFn>
-        KEISAN_HOST_DEVICE inline void transpose_mixed_fallback(
+        KEISAN_HOST_DEVICE KEISAN_NOINLINE inline void transpose_mixed_fallback(
             const SrcT* src,
             DstT* dst,
             std::size_t total,
