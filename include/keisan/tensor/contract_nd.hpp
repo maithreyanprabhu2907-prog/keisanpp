@@ -357,7 +357,7 @@ namespace keisan {
         }
 
         template<typename T>
-        inline void contract_nd_direct_zero_alloc(
+        KEISAN_NOINLINE inline void contract_nd_direct_zero_alloc(
             const T* a_data,
             std::span<const std::size_t> shape_a,
             std::span<const std::ptrdiff_t> strides_a,

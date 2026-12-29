@@ -468,6 +468,19 @@ jobs:
           for target in kmem kcore ktensor views sparse; do
             ./build-fuzz/fuzz_${target} -runs=1 tests/fuzz/corpus/${target}
           done
+
+  coverage-arch:
+    name: "Coverage — Arch Clang 23 llvm-cov Branch Ratchet"
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Toolchain (Arch Linux)
+        run: |
+          pacman -Syu --noconfirm --needed base-devel clang llvm compiler-rt openmp mpfr cmake ninja git python python-yaml
       - name: Run llvm-cov Branch Coverage Ratchet (global + sticky per-module baselines)
         env:
           OMP_NUM_THREADS: "2"

@@ -84,7 +84,7 @@ namespace keisan {
         constexpr StridedSpan(T* ptr, std::size_t size, std::size_t stride)
             : ptr_(ptr), size_(size), stride_(stride) {
 #if !defined(KEISAN_NO_CHECKS)
-            if (size > 0) [[unlikely]] {
+            if (!std::is_constant_evaluated() && size > 0) [[unlikely]] {
                 if (ptr == nullptr) {
                     KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: StridedSpan null data pointer");
                     return;
