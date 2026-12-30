@@ -1835,3 +1835,433 @@ TEST(ViewsKmemContractExt, StridedSpanIteratorAndSubspanContract) {
         EXPECT_EQ(sink.allocated_bytes(), 0u);
     }
 }
+
+TEST(ViewsKmemContractExt, MatrixAndTensor3DViewOpsEdgeBranches) {
+    KEISAN_CONTRACT("views.validation.subview");
+
+    // MatrixView static & dynamic edge paths
+    {
+        std::array<double, 16> buf{};
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = static_cast<double>(i + 1);
+
+        MatrixView<double, 2, 3> sm(buf.data());
+        EXPECT_FALSE(sm.empty());
+        EXPECT_TRUE(sm.is_contiguous());
+        EXPECT_EQ(sm.size(), 6u);
+        EXPECT_EQ(sm.span().size(), 6u);
+        EXPECT_DOUBLE_EQ(sm.row(1)[2], 6.0);
+        EXPECT_DOUBLE_EQ(sm.col(2)[1], 6.0);
+        EXPECT_EQ(sm.view_as_nd()(1, 2), 6.0);
+        EXPECT_TRUE(sm.subview(1, 1, 0, 2).empty());
+        EXPECT_EQ(sm.subview(0, 1, 2, 2).row_stride(), 3u);
+
+        MatrixView<double> def;
+        EXPECT_TRUE(def.empty());
+        EXPECT_EQ(def.size(), 0u);
+        EXPECT_TRUE(def.is_contiguous());
+
+        MatrixView<double> padded(buf.data(), 2, 3, 5);
+        EXPECT_FALSE(padded.is_contiguous());
+        EXPECT_DOUBLE_EQ(padded(1, 2), 8.0);
+    }
+
+    // TensorView3D static & dynamic edge paths
+    {
+        std::array<double, 32> buf{};
+        for (std::size_t i = 0; i < buf.size(); ++i) buf[i] = static_cast<double>(i + 1);
+
+        TensorView3D<double, 2, 2, 2> st(buf.data());
+        EXPECT_FALSE(st.empty());
+        EXPECT_TRUE(st.is_contiguous());
+        EXPECT_EQ(st.size(), 8u);
+        EXPECT_EQ(st.span().size(), 8u);
+        EXPECT_DOUBLE_EQ(st(1, 0, 1), 6.0);
+        EXPECT_DOUBLE_EQ(st.slice_z(1)(1, 0), 7.0);
+        EXPECT_DOUBLE_EQ(st.pencil_x(1, 1)[0], 7.0);
+        EXPECT_DOUBLE_EQ(st.pencil_y(1, 1)[1], 8.0);
+        EXPECT_DOUBLE_EQ(st.pencil_z(0, 1)[1], 7.0);
+        EXPECT_EQ(st.view_as_nd()(1, 0, 1), 6.0);
+        EXPECT_TRUE(st.subview(0, 0, 0, 0, 1, 1).empty());
+        EXPECT_TRUE(st.subview(0, 0, 0, 1, 0, 1).empty());
+        EXPECT_TRUE(st.subview(0, 0, 0, 1, 1, 0).empty());
+
+        TensorView3D<double> def;
+        EXPECT_TRUE(def.empty());
+        EXPECT_EQ(def.size(), 0u);
+        EXPECT_TRUE(def.is_contiguous());
+
+        TensorView3D<double> pad_y(buf.data(), 2, 2, 2, 3, 6);
+        EXPECT_FALSE(pad_y.is_contiguous());
+
+        TensorView3D<double> pad_z(buf.data(), 2, 2, 2, 2, 6);
+        EXPECT_FALSE(pad_z.is_contiguous());
+
+        TensorView3D<double> single_z(buf.data(), 2, 2, 1, 2, 10);
+        EXPECT_TRUE(single_z.is_contiguous());
+
+        // Static span constructor
+        std::span<double, 8> exact_sp(buf.data(), 8);
+        TensorView3D<double, 2, 2, 2> st_sp(exact_sp);
+        EXPECT_EQ(st_sp.size(), 8u);
+        EXPECT_EQ(st_sp.span().size(), 8u);
+
+        MatrixView<double, 2, 3> sm_sp(std::span<double, 6>(buf.data(), 6));
+        EXPECT_EQ(sm_sp.size(), 6u);
+    }
+
+    // MatrixView matvec / matvec_transposed: empty, disjoint, aliasing (x==y, A==y), scratch, arena, noalias
+    {
+        std::array<double, 9> a_data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
+        std::array<double, 3> x = {1.0, 0.0, -1.0};
+        std::array<double, 3> y{};
+        std::array<double, 3> scratch{};
+        keisan::WorkspaceArena arena(256);
+
+        MatrixView<const double> dyn_a(a_data.data(), 3, 3);
+        MatrixView<const double, 3, 3> stat_a(a_data.data());
+        MatrixView<const double> empty_a(nullptr, 0, 3);
+
+        // Empty matrix
+        std::array<double, 0> empty_y{};
+        keisan::matvec(empty_a, std::span<const double>(x), std::span<double>(empty_y));
+        keisan::matvec_transposed(MatrixView<const double>(nullptr, 3, 0),
+                                  std::span<const double>(x), std::span<double>(empty_y));
+
+        // Disjoint dynamic & static
+        keisan::matvec(dyn_a, std::span<const double>(x), std::span<double>(y));
+        EXPECT_DOUBLE_EQ(y[0], -2.0);
+        EXPECT_DOUBLE_EQ(y[1], -2.0);
+        EXPECT_DOUBLE_EQ(y[2], -2.0);
+
+        keisan::matvec(stat_a, std::span<const double>(x), keisan::noalias(y));
+        EXPECT_DOUBLE_EQ(y[0], -2.0);
+        keisan::matvec(dyn_a, std::span<const double>(x), keisan::noalias(y));
+        EXPECT_DOUBLE_EQ(y[2], -2.0);
+
+        // Aliasing x == y (default scratch, explicit scratch, arena)
+        std::array<double, 3> xy = x;
+        keisan::matvec(dyn_a, std::span<const double>(xy), std::span<double>(xy));
+        EXPECT_DOUBLE_EQ(xy[0], -2.0);
+        EXPECT_DOUBLE_EQ(xy[1], -2.0);
+        EXPECT_DOUBLE_EQ(xy[2], -2.0);
+
+        xy = x;
+        keisan::matvec(dyn_a, std::span<const double>(xy), std::span<double>(xy), std::span<double>(scratch));
+        EXPECT_DOUBLE_EQ(xy[0], -2.0);
+
+        xy = x;
+        keisan::matvec(dyn_a, std::span<const double>(xy), std::span<double>(xy), arena);
+        EXPECT_DOUBLE_EQ(xy[0], -2.0);
+        arena.reset();
+
+        // Aliasing A overlaps y
+        std::array<double, 9> ay = a_data;
+        MatrixView<double> ay_mat(ay.data(), 3, 3);
+        keisan::matvec(ay_mat, std::span<const double>(x), std::span<double>(ay.data(), 3));
+        EXPECT_DOUBLE_EQ(ay[0], -2.0);
+
+        // matvec_transposed: disjoint, noalias, aliasing x == y, explicit scratch, arena, A overlaps y
+        keisan::matvec_transposed(dyn_a, std::span<const double>(x), std::span<double>(y));
+        EXPECT_DOUBLE_EQ(y[0], -6.0);
+        EXPECT_DOUBLE_EQ(y[1], -6.0);
+        EXPECT_DOUBLE_EQ(y[2], -6.0);
+
+        keisan::matvec_transposed(stat_a, std::span<const double>(x), keisan::noalias(y));
+        EXPECT_DOUBLE_EQ(y[0], -6.0);
+        keisan::matvec_transposed(dyn_a, std::span<const double>(x), keisan::noalias(y));
+        EXPECT_DOUBLE_EQ(y[2], -6.0);
+
+        xy = x;
+        keisan::matvec_transposed(dyn_a, std::span<const double>(xy), std::span<double>(xy));
+        EXPECT_DOUBLE_EQ(xy[0], -6.0);
+
+        xy = x;
+        keisan::matvec_transposed(dyn_a, std::span<const double>(xy), std::span<double>(xy), std::span<double>(scratch));
+        EXPECT_DOUBLE_EQ(xy[0], -6.0);
+
+        xy = x;
+        keisan::matvec_transposed(dyn_a, std::span<const double>(xy), std::span<double>(xy), arena);
+        EXPECT_DOUBLE_EQ(xy[0], -6.0);
+
+        ay = a_data;
+        MatrixView<double> ay_tmat(ay.data(), 3, 3);
+        keisan::matvec_transposed(ay_tmat, std::span<const double>(x), std::span<double>(ay.data(), 3));
+        EXPECT_DOUBLE_EQ(ay[0], -6.0);
+    }
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+    {
+        std::array<double, 16> buf{};
+        EXPECT_THROW(((void)MatrixView<double, 2, 3>(std::span<double>(buf.data(), 5))), std::invalid_argument);
+        EXPECT_THROW(((void)MatrixView<double, 2, 3>(buf.data(), 2, 4)), std::invalid_argument);
+        EXPECT_THROW((void)MatrixView<double>(buf.data(), 2, 3, 5).span(), std::logic_error);
+        EXPECT_THROW((void)MatrixView<double>(buf.data(), 2, 3).subview(1, 0, 2, 2), std::out_of_range);
+
+        EXPECT_THROW(((void)TensorView3D<double, 2, 2, 2>(std::span<double>(buf.data(), 7))), std::invalid_argument);
+        EXPECT_THROW(((void)TensorView3D<double, 2, 2, 2>(buf.data(), 2, 2, 3)), std::invalid_argument);
+        EXPECT_THROW((void)TensorView3D<double>(buf.data(), 2, 2, 2, 3, 6).span(), std::logic_error);
+        EXPECT_THROW((void)TensorView3D<double>(buf.data(), 2, 2, 2).subview(1, 0, 0, 2, 1, 1), std::out_of_range);
+        EXPECT_THROW((void)TensorView3D<double>(nullptr, 2, 2, 2, 2, 4), std::invalid_argument);
+        EXPECT_THROW((void)TensorView3D<double>(buf.data(), kMaxSize / 2 + 1, 2, 1, 0, 0), std::length_error);
+        EXPECT_THROW((void)TensorView3D<double>(buf.data(), 2, 2, 2, 1, 4), std::invalid_argument);
+
+        std::array<double, 9> a_data{};
+        std::array<double, 2> short_v{};
+        std::array<double, 3> v3{};
+        MatrixView<const double> dyn_a(a_data.data(), 3, 3);
+        EXPECT_THROW(keisan::matvec(dyn_a, std::span<const double>(short_v), std::span<double>(v3)), std::invalid_argument);
+        EXPECT_THROW(keisan::matvec(dyn_a, std::span<const double>(v3), std::span<double>(short_v)), std::invalid_argument);
+        EXPECT_THROW(keisan::matvec_transposed(dyn_a, std::span<const double>(short_v), std::span<double>(v3)), std::invalid_argument);
+        EXPECT_THROW(keisan::matvec_transposed(dyn_a, std::span<const double>(v3), std::span<double>(short_v)), std::invalid_argument);
+    }
+#endif
+}
+
+TEST(ViewsKmemContractExt, ViewsBranchCoverageExt) {
+    KEISAN_CONTRACT("views.validation.subview");
+
+    // 1. views/view_ops.hpp: static-extent spans with dynamic & static MatrixView
+    {
+        std::array<double, 9> a_data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
+        std::array<double, 3> x = {1.0, 0.0, -1.0};
+        std::array<double, 3> y{};
+        std::span<const double, 3> sx(x);
+        std::span<double, 3> sy(y);
+        MatrixView<const double> dyn_a(a_data.data(), 3, 3);
+        MatrixView<const double, 3, 3> stat_a(a_data.data());
+
+        keisan::matvec(dyn_a, sx, sy);
+        EXPECT_DOUBLE_EQ(y[0], -2.0);
+        keisan::matvec(stat_a, sx, sy);
+        EXPECT_DOUBLE_EQ(y[1], -2.0);
+        keisan::matvec_transposed(dyn_a, sx, sy);
+        EXPECT_DOUBLE_EQ(y[0], -6.0);
+        keisan::matvec_transposed(stat_a, sx, sy);
+        EXPECT_DOUBLE_EQ(y[1], -6.0);
+    }
+
+    // 2. views/diagonal_view.hpp: empty & strided DiagonalView matvec + noalias + byte-span helpers
+    {
+        std::array<double, 8> d_buf = {2.0, 99.0, 3.0, 99.0, 4.0, 99.0, 5.0, 99.0};
+        std::array<double, 4> x = {1.0, 2.0, 3.0, 4.0};
+        std::array<double, 4> y{};
+        keisan::DiagonalView<const double> strided_d(d_buf.data(), 4, 2);
+        keisan::matvec(strided_d, std::span<const double>(x), keisan::noalias(y));
+        EXPECT_DOUBLE_EQ(y[0], 2.0);
+        EXPECT_DOUBLE_EQ(y[1], 6.0);
+        EXPECT_DOUBLE_EQ(y[2], 12.0);
+        EXPECT_DOUBLE_EQ(y[3], 20.0);
+
+        keisan::DiagonalView<const double> empty_d(nullptr, 0, 1);
+        std::array<double, 0> ex{};
+        std::array<double, 0> ey{};
+        keisan::matvec(empty_d, std::span<const double>(ex), std::span<double>(ey));
+        keisan::matvec(empty_d, std::span<const double>(ex), keisan::noalias(ey));
+
+        std::size_t bytes = 99;
+        EXPECT_TRUE(keisan::detail::diagonal_view_byte_span(empty_d, bytes));
+        EXPECT_EQ(bytes, 0u);
+    }
+
+    // 3. views/triangular_view.hpp: effective_triangular_mode & classify_triangular_access
+    {
+        using keisan::TriangularMode;
+        using keisan::TriangularOp;
+        using keisan::TriangularAccess;
+        using keisan::detail::TriangularCheckStatus;
+        using keisan::detail::classify_triangular_access;
+        using keisan::detail::effective_triangular_mode;
+
+        EXPECT_EQ(effective_triangular_mode(TriangularMode::Lower, TriangularOp::Transpose),
+                  TriangularMode::Upper);
+        EXPECT_EQ(effective_triangular_mode(TriangularMode::Upper, TriangularOp::Transpose),
+                  TriangularMode::Lower);
+        EXPECT_EQ(effective_triangular_mode(TriangularMode::UnitLower, TriangularOp::Transpose),
+                  TriangularMode::UnitUpper);
+        EXPECT_EQ(effective_triangular_mode(TriangularMode::UnitUpper, TriangularOp::Transpose),
+                  TriangularMode::UnitLower);
+        EXPECT_EQ(effective_triangular_mode(TriangularMode::Upper, TriangularOp::None),
+                  TriangularMode::Upper);
+
+        TriangularAccess acc{};
+        EXPECT_EQ(classify_triangular_access(static_cast<TriangularMode>(99), 3, 0, 0, acc),
+                  TriangularCheckStatus::invalid_mode);
+        EXPECT_EQ(classify_triangular_access(TriangularMode::Lower, 3, 3, 0, acc),
+                  TriangularCheckStatus::out_of_bounds);
+        EXPECT_EQ(classify_triangular_access(TriangularMode::Lower, 3, 0, 3, acc),
+                  TriangularCheckStatus::out_of_bounds);
+        EXPECT_EQ(classify_triangular_access(TriangularMode::UnitLower, 3, 1, 1, acc),
+                  TriangularCheckStatus::ok);
+        EXPECT_TRUE(acc.is_unit_diag);
+        EXPECT_EQ(classify_triangular_access(TriangularMode::Upper, 3, 0, 2, acc),
+                  TriangularCheckStatus::ok);
+        EXPECT_TRUE(acc.in_triangle);
+    }
+
+    // 4. views/tensor_view_nd.hpp: DynTensorView empty slice/reverse/permute + error paths
+    {
+        std::array<std::size_t, 2> sh_empty = {0, 3};
+        std::array<std::ptrdiff_t, 2> st_empty = {3, 1};
+        std::array<std::size_t, 2> out_sh{};
+        std::array<std::ptrdiff_t, 2> out_st{};
+        std::array<std::size_t, 1> tiny_sh{};
+        std::array<std::ptrdiff_t, 1> tiny_st{};
+        std::array<std::size_t, 2> perm_swap = {1, 0};
+        std::array<std::size_t, 2> perm_bad = {0, 0};
+
+        keisan::DynTensorView<double> empty_nd(nullptr, sh_empty, st_empty);
+        auto rev_empty = empty_nd.reverse(0, out_sh, out_st);
+        EXPECT_EQ(rev_empty.size(), 0u);
+        auto sl_empty = empty_nd.slice(0, 0, 0, out_sh, out_st);
+        EXPECT_EQ(sl_empty.size(), 0u);
+        auto pm_empty = empty_nd.permute(perm_swap, out_sh, out_st);
+        EXPECT_EQ(pm_empty.size(), 0u);
+
+        std::array<double, 6> nd_buf = {1, 2, 3, 4, 5, 6};
+        std::array<std::size_t, 2> sh = {2, 3};
+        std::array<std::ptrdiff_t, 2> st = {3, 1};
+        keisan::DynTensorView<double> nd(nd_buf.data(), sh, st);
+
+#if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
+        EXPECT_THROW((void)nd.slice(5, 0, 1, out_sh, out_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.slice(0, 0, 1, tiny_sh, out_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.slice(0, 0, 1, out_sh, tiny_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.slice(0, 0, 9, out_sh, out_st), std::out_of_range);
+        EXPECT_THROW((void)nd.reverse(5, out_sh, out_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.reverse(0, tiny_sh, out_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.reverse(0, out_sh, tiny_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.permute(perm_bad, out_sh, out_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.permute(perm_swap, tiny_sh, out_st), std::invalid_argument);
+        EXPECT_THROW((void)nd.permute(perm_swap, out_sh, tiny_st), std::invalid_argument);
+#endif
+        (void)tiny_sh;
+        (void)tiny_st;
+        (void)perm_bad;
+        (void)nd;
+    }
+
+    // 5. views/checks.hpp: runtime-called ND byte-span, alias-range, and contiguous-strides edge branches
+    {
+        using keisan::NDAliasRange;
+        using keisan::NDByteSpan;
+        using keisan::detail::compute_nd_alias_range_checked;
+        using keisan::detail::compute_nd_byte_span_checked;
+        using keisan::detail::compute_nd_contiguous_strides_checked;
+        using keisan::detail::check_matrix_strides;
+
+        constexpr std::size_t kMaxPos = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+        constexpr std::uintptr_t kMaxAddr = std::numeric_limits<std::uintptr_t>::max();
+        const volatile std::size_t v0 = 0;
+
+        // check_matrix_strides overflow branches
+        EXPECT_EQ(check_matrix_strides(2 + v0, 1, kMaxSize), ViewCheckStatus::overflow);
+        EXPECT_EQ(check_matrix_strides(2 + v0, 2, kMaxSize - 1), ViewCheckStatus::overflow);
+
+        // compute_nd_byte_span_checked edge paths
+        NDByteSpan span{};
+        const std::array<std::size_t, 2> sh_2 = {2, 2};
+        const std::array<std::ptrdiff_t, 1> st_1 = {1};
+        EXPECT_EQ(compute_nd_byte_span_checked(sh_2, st_1, 8 + v0, span), ViewCheckStatus::rank_mismatch);
+
+        const std::array<std::ptrdiff_t, 2> st_ok = {2, 1};
+        EXPECT_EQ(compute_nd_byte_span_checked(sh_2, st_ok, 0 + v0, span), ViewCheckStatus::ok);
+        EXPECT_EQ(span.span_bytes, 0u);
+
+        const std::array<std::size_t, 2> sh_zero = {2, 0};
+        EXPECT_EQ(compute_nd_byte_span_checked(sh_zero, st_ok, 8 + v0, span), ViewCheckStatus::ok);
+        EXPECT_EQ(span.span_bytes, 0u);
+
+        const std::array<std::size_t, 1> sh_1 = {2};
+        const std::array<std::ptrdiff_t, 1> st_neg_half = {-static_cast<std::ptrdiff_t>(kMaxPos / 2 + 1)};
+        EXPECT_EQ(compute_nd_byte_span_checked(sh_1, st_neg_half, 4 + v0, span), ViewCheckStatus::overflow);
+
+        const std::array<std::size_t, 2> sh_exact_min = {2, 1};
+        const std::array<std::ptrdiff_t, 2> st_exact_min = {-static_cast<std::ptrdiff_t>(kMaxPos / 2 + 1), 0};
+        EXPECT_EQ(compute_nd_byte_span_checked(sh_exact_min, st_exact_min, 2 + v0, span), ViewCheckStatus::ok);
+        EXPECT_EQ(span.min_byte_offset, std::numeric_limits<std::ptrdiff_t>::min());
+
+        const std::array<std::ptrdiff_t, 2> st_pos_max = {static_cast<std::ptrdiff_t>(kMaxPos), 1};
+        EXPECT_EQ(compute_nd_byte_span_checked(sh_2, st_pos_max, 2 + v0, span), ViewCheckStatus::overflow);
+
+        // compute_nd_alias_range_checked edge paths
+        NDAliasRange range{};
+        EXPECT_EQ(compute_nd_alias_range_checked(1000 + v0, sh_2, st_1, 8, range), ViewCheckStatus::rank_mismatch);
+        EXPECT_EQ(compute_nd_alias_range_checked(1000 + v0, sh_2, st_ok, 0, range), ViewCheckStatus::ok);
+        EXPECT_EQ(range.bytes, 0u);
+        EXPECT_EQ(compute_nd_alias_range_checked(0 + v0, sh_2, st_ok, 8, range), ViewCheckStatus::null_pointer);
+        const std::array<std::ptrdiff_t, 2> st_neg = {-4, 1};
+        EXPECT_EQ(compute_nd_alias_range_checked(8 + v0, sh_2, st_neg, 4, range), ViewCheckStatus::overflow);
+        EXPECT_EQ(compute_nd_alias_range_checked(kMaxAddr - 4 + v0, sh_2, st_ok, 8, range), ViewCheckStatus::overflow);
+
+        // compute_nd_contiguous_strides_checked edge paths
+        std::array<std::ptrdiff_t, 2> out_st2{};
+        std::array<std::ptrdiff_t, 1> out_st1{};
+        std::size_t out_sz = 0;
+        EXPECT_EQ(compute_nd_contiguous_strides_checked(sh_2, out_st1, out_sz), ViewCheckStatus::rank_mismatch);
+        const std::array<std::size_t, 2> sh_ovf = {2, kMaxPos};
+        EXPECT_EQ(compute_nd_contiguous_strides_checked(sh_ovf, out_st2, out_sz), ViewCheckStatus::overflow);
+        const std::array<std::size_t, 1> sh_1_ovf = {kMaxPos + 2};
+        EXPECT_EQ(compute_nd_contiguous_strides_checked(sh_1_ovf, out_st1, out_sz), ViewCheckStatus::overflow);
+        const std::array<std::size_t, 1> sh_1_ok = {kMaxPos + 1};
+        EXPECT_EQ(compute_nd_contiguous_strides_checked(sh_1_ok, out_st1, out_sz), ViewCheckStatus::ok);
+
+        // Additional checks.hpp helpers: row_major_contiguous, reshape, strides_to_mdspan, broadcast, zero_stride
+        using keisan::detail::check_nd_reshape;
+        using keisan::detail::check_nd_row_major_contiguous;
+        using keisan::detail::check_nd_strides_to_mdspan;
+        using keisan::detail::compute_nd_broadcast_strides_checked;
+        using keisan::detail::compute_nd_common_broadcast_shape_checked;
+        using keisan::detail::has_nd_zero_stride_on_multi_extent;
+
+        EXPECT_EQ(check_nd_row_major_contiguous(sh_2, st_1), ViewCheckStatus::rank_mismatch);
+        EXPECT_EQ(check_nd_row_major_contiguous(sh_zero, st_ok), ViewCheckStatus::ok);
+        const std::array<std::size_t, 2> sh_huge_c = {kMaxSize / 2 + 1 + v0, 2};
+        const std::array<std::ptrdiff_t, 2> st_huge_c = {2, 1};
+        EXPECT_EQ(check_nd_row_major_contiguous(sh_huge_c, st_huge_c), ViewCheckStatus::overflow);
+
+        std::size_t out_n = 0;
+        EXPECT_EQ(check_nd_reshape(sh_2, st_1, sh_2, out_n), ViewCheckStatus::rank_mismatch);
+        EXPECT_EQ(check_nd_reshape(sh_huge_c, st_huge_c, sh_2, out_n), ViewCheckStatus::overflow);
+        const std::array<std::size_t, 1> sh_one_el = {1 + v0};
+        const std::array<std::ptrdiff_t, 1> st_one_el = {5};
+        EXPECT_EQ(check_nd_reshape(sh_one_el, st_one_el, sh_one_el, out_n), ViewCheckStatus::ok);
+
+        std::array<std::size_t, 2> md_st2{};
+        std::array<std::size_t, 1> md_st1{};
+        EXPECT_EQ(check_nd_strides_to_mdspan(sh_2, st_1, md_st2), ViewCheckStatus::rank_mismatch);
+        EXPECT_EQ(check_nd_strides_to_mdspan(sh_2, st_ok, md_st1), ViewCheckStatus::rank_mismatch);
+        const std::array<std::ptrdiff_t, 2> st_neg_zero = {-4, -2};
+        EXPECT_EQ(check_nd_strides_to_mdspan(sh_zero, st_neg_zero, md_st2), ViewCheckStatus::ok);
+        EXPECT_EQ(md_st2[0], 0u);
+        EXPECT_EQ(md_st2[1], 0u);
+
+        std::array<std::size_t, 1> bc_sh1{};
+        std::array<std::size_t, 2> bc_sh2{};
+        std::array<std::ptrdiff_t, 2> bc_st2{};
+        EXPECT_EQ(compute_nd_common_broadcast_shape_checked(sh_2, sh_1, bc_sh1, out_n), ViewCheckStatus::rank_mismatch);
+        EXPECT_EQ(compute_nd_common_broadcast_shape_checked(sh_2, sh_2, bc_sh2, out_n), ViewCheckStatus::ok);
+
+        EXPECT_EQ(compute_nd_broadcast_strides_checked(sh_2, st_1, sh_2, bc_st2, out_n), ViewCheckStatus::rank_mismatch);
+        EXPECT_EQ(compute_nd_broadcast_strides_checked(sh_2, st_ok, sh_2, out_st1, out_n), ViewCheckStatus::rank_mismatch);
+        const std::array<std::ptrdiff_t, 2> st_bad_bc = {static_cast<std::ptrdiff_t>(kMaxPos), 1};
+        EXPECT_EQ(compute_nd_broadcast_strides_checked(sh_2, st_bad_bc, sh_2, bc_st2, out_n), ViewCheckStatus::overflow);
+
+        EXPECT_TRUE(has_nd_zero_stride_on_multi_extent(sh_2, st_1));
+        const std::array<std::ptrdiff_t, 2> st_zero_bcast = {0, 1};
+        EXPECT_TRUE(has_nd_zero_stride_on_multi_extent(sh_2, st_zero_bcast));
+        EXPECT_FALSE(has_nd_zero_stride_on_multi_extent(sh_2, st_ok));
+
+        // Additional tensor3d overflow branches in checks.hpp (L207, 210, 213, 214)
+        using keisan::detail::check_tensor3d_mdspan_strides;
+        EXPECT_EQ(check_tensor3d_mdspan_strides(2 + v0, 2, 2, 1, kMaxSize / 2 + 1, kMaxSize / 2 + 1), ViewCheckStatus::overflow);
+        EXPECT_EQ(check_tensor3d_mdspan_strides(2 + v0, 2, 2, 1, 2, kMaxSize / 2 + 1), ViewCheckStatus::overflow);
+    }
+
+    // 6. views/self_adjoint_view.hpp: empty SelfAdjointView to_dense
+    {
+        MatrixView<const double> empty_m(nullptr, 0, 0);
+        MatrixView<double> empty_dst(nullptr, 0, 0);
+        keisan::SelfAdjointView<MatrixView<const double>, keisan::UpLo::Lower> empty_sa(empty_m);
+        keisan::to_dense(empty_sa, empty_dst);
+    }
+}
