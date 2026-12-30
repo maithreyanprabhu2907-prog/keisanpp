@@ -1910,21 +1910,28 @@ TEST(ViewsKmemContractExt, MatrixAndTensor3DViewOpsEdgeBranches) {
     }
 
     // MatrixView matvec / matvec_transposed: empty, disjoint, aliasing (x==y, A==y), scratch, arena, noalias
+    // Use 4x4 so x/y are 32 bytes (full AVX2 lane width), avoiding GCC 15 -Werror=array-bounds=
+    // on the unreachable SIMD path of dynamic-extent matvec.
     {
-        std::array<double, 9> a_data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
-        std::array<double, 3> x = {1.0, 0.0, -1.0};
-        std::array<double, 3> y{};
-        std::array<double, 3> scratch{};
+        std::array<double, 16> a_data = {
+            1.0,  2.0,  3.0,  4.0,
+            5.0,  6.0,  7.0,  8.0,
+            9.0,  10.0, 11.0, 12.0,
+            13.0, 14.0, 15.0, 16.0
+        };
+        std::array<double, 4> x = {1.0, 0.0, -1.0, 0.0};
+        std::array<double, 4> y{};
+        std::array<double, 4> scratch{};
         keisan::WorkspaceArena arena(256);
 
-        MatrixView<const double> dyn_a(a_data.data(), 3, 3);
-        MatrixView<const double, 3, 3> stat_a(a_data.data());
-        MatrixView<const double> empty_a(nullptr, 0, 3);
+        MatrixView<const double> dyn_a(a_data.data(), 4, 4);
+        MatrixView<const double, 4, 4> stat_a(a_data.data());
+        MatrixView<const double> empty_a(nullptr, 0, 4);
 
         // Empty matrix
         std::array<double, 0> empty_y{};
         keisan::matvec(empty_a, std::span<const double>(x), std::span<double>(empty_y));
-        keisan::matvec_transposed(MatrixView<const double>(nullptr, 3, 0),
+        keisan::matvec_transposed(MatrixView<const double>(nullptr, 4, 0),
                                   std::span<const double>(x), std::span<double>(empty_y));
 
         // Disjoint dynamic & static
@@ -1932,18 +1939,20 @@ TEST(ViewsKmemContractExt, MatrixAndTensor3DViewOpsEdgeBranches) {
         EXPECT_DOUBLE_EQ(y[0], -2.0);
         EXPECT_DOUBLE_EQ(y[1], -2.0);
         EXPECT_DOUBLE_EQ(y[2], -2.0);
+        EXPECT_DOUBLE_EQ(y[3], -2.0);
 
         keisan::matvec(stat_a, std::span<const double>(x), keisan::noalias(y));
         EXPECT_DOUBLE_EQ(y[0], -2.0);
         keisan::matvec(dyn_a, std::span<const double>(x), keisan::noalias(y));
-        EXPECT_DOUBLE_EQ(y[2], -2.0);
+        EXPECT_DOUBLE_EQ(y[3], -2.0);
 
         // Aliasing x == y (default scratch, explicit scratch, arena)
-        std::array<double, 3> xy = x;
+        std::array<double, 4> xy = x;
         keisan::matvec(dyn_a, std::span<const double>(xy), std::span<double>(xy));
         EXPECT_DOUBLE_EQ(xy[0], -2.0);
         EXPECT_DOUBLE_EQ(xy[1], -2.0);
         EXPECT_DOUBLE_EQ(xy[2], -2.0);
+        EXPECT_DOUBLE_EQ(xy[3], -2.0);
 
         xy = x;
         keisan::matvec(dyn_a, std::span<const double>(xy), std::span<double>(xy), std::span<double>(scratch));
@@ -1955,38 +1964,39 @@ TEST(ViewsKmemContractExt, MatrixAndTensor3DViewOpsEdgeBranches) {
         arena.reset();
 
         // Aliasing A overlaps y
-        std::array<double, 9> ay = a_data;
-        MatrixView<double> ay_mat(ay.data(), 3, 3);
-        keisan::matvec(ay_mat, std::span<const double>(x), std::span<double>(ay.data(), 3));
+        std::array<double, 16> ay = a_data;
+        MatrixView<double> ay_mat(ay.data(), 4, 4);
+        keisan::matvec(ay_mat, std::span<const double>(x), std::span<double>(ay.data(), 4));
         EXPECT_DOUBLE_EQ(ay[0], -2.0);
 
         // matvec_transposed: disjoint, noalias, aliasing x == y, explicit scratch, arena, A overlaps y
         keisan::matvec_transposed(dyn_a, std::span<const double>(x), std::span<double>(y));
-        EXPECT_DOUBLE_EQ(y[0], -6.0);
-        EXPECT_DOUBLE_EQ(y[1], -6.0);
-        EXPECT_DOUBLE_EQ(y[2], -6.0);
+        EXPECT_DOUBLE_EQ(y[0], -8.0);
+        EXPECT_DOUBLE_EQ(y[1], -8.0);
+        EXPECT_DOUBLE_EQ(y[2], -8.0);
+        EXPECT_DOUBLE_EQ(y[3], -8.0);
 
         keisan::matvec_transposed(stat_a, std::span<const double>(x), keisan::noalias(y));
-        EXPECT_DOUBLE_EQ(y[0], -6.0);
+        EXPECT_DOUBLE_EQ(y[0], -8.0);
         keisan::matvec_transposed(dyn_a, std::span<const double>(x), keisan::noalias(y));
-        EXPECT_DOUBLE_EQ(y[2], -6.0);
+        EXPECT_DOUBLE_EQ(y[3], -8.0);
 
         xy = x;
         keisan::matvec_transposed(dyn_a, std::span<const double>(xy), std::span<double>(xy));
-        EXPECT_DOUBLE_EQ(xy[0], -6.0);
+        EXPECT_DOUBLE_EQ(xy[0], -8.0);
 
         xy = x;
         keisan::matvec_transposed(dyn_a, std::span<const double>(xy), std::span<double>(xy), std::span<double>(scratch));
-        EXPECT_DOUBLE_EQ(xy[0], -6.0);
+        EXPECT_DOUBLE_EQ(xy[0], -8.0);
 
         xy = x;
         keisan::matvec_transposed(dyn_a, std::span<const double>(xy), std::span<double>(xy), arena);
-        EXPECT_DOUBLE_EQ(xy[0], -6.0);
+        EXPECT_DOUBLE_EQ(xy[0], -8.0);
 
         ay = a_data;
-        MatrixView<double> ay_tmat(ay.data(), 3, 3);
-        keisan::matvec_transposed(ay_tmat, std::span<const double>(x), std::span<double>(ay.data(), 3));
-        EXPECT_DOUBLE_EQ(ay[0], -6.0);
+        MatrixView<double> ay_tmat(ay.data(), 4, 4);
+        keisan::matvec_transposed(ay_tmat, std::span<const double>(x), std::span<double>(ay.data(), 4));
+        EXPECT_DOUBLE_EQ(ay[0], -8.0);
     }
 
 #if !defined(KEISAN_NO_CHECKS) && !defined(KEISAN_NO_EXCEPTIONS)
@@ -2022,22 +2032,27 @@ TEST(ViewsKmemContractExt, ViewsBranchCoverageExt) {
 
     // 1. views/view_ops.hpp: static-extent spans with dynamic & static MatrixView
     {
-        std::array<double, 9> a_data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0};
-        std::array<double, 3> x = {1.0, 0.0, -1.0};
-        std::array<double, 3> y{};
-        std::span<const double, 3> sx(x);
-        std::span<double, 3> sy(y);
-        MatrixView<const double> dyn_a(a_data.data(), 3, 3);
-        MatrixView<const double, 3, 3> stat_a(a_data.data());
+        std::array<double, 16> a_data = {
+            1.0,  2.0,  3.0,  4.0,
+            5.0,  6.0,  7.0,  8.0,
+            9.0,  10.0, 11.0, 12.0,
+            13.0, 14.0, 15.0, 16.0
+        };
+        std::array<double, 4> x = {1.0, 0.0, -1.0, 0.0};
+        std::array<double, 4> y{};
+        std::span<const double, 4> sx(x);
+        std::span<double, 4> sy(y);
+        MatrixView<const double> dyn_a(a_data.data(), 4, 4);
+        MatrixView<const double, 4, 4> stat_a(a_data.data());
 
         keisan::matvec(dyn_a, sx, sy);
         EXPECT_DOUBLE_EQ(y[0], -2.0);
         keisan::matvec(stat_a, sx, sy);
         EXPECT_DOUBLE_EQ(y[1], -2.0);
         keisan::matvec_transposed(dyn_a, sx, sy);
-        EXPECT_DOUBLE_EQ(y[0], -6.0);
+        EXPECT_DOUBLE_EQ(y[0], -8.0);
         keisan::matvec_transposed(stat_a, sx, sy);
-        EXPECT_DOUBLE_EQ(y[1], -6.0);
+        EXPECT_DOUBLE_EQ(y[1], -8.0);
     }
 
     // 2. views/diagonal_view.hpp: empty & strided DiagonalView matvec + noalias + byte-span helpers
