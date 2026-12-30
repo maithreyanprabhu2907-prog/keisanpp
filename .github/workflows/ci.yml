@@ -501,9 +501,9 @@ jobs:
           cmake --build build-cov --target keisan_gtest_targets \
             fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse
           rm -f build-cov/keisan-*.profraw
-          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%m-%p.profraw" \
+          LLVM_PROFILE_FILE="$PWD/build-cov/keisan-%m-%p.profraw" \
             ctest --test-dir build-cov -L 'full|nightly|unit' --output-on-failure
-          LLVM_PROFILE_FILE="${{ github.workspace }}/build-cov/keisan-%m-%p.profraw" \
+          LLVM_PROFILE_FILE="$PWD/build-cov/keisan-%m-%p.profraw" \
             ctest --test-dir build-cov -R '^fuzz_replay_' --output-on-failure
           llvm-profdata merge -sparse build-cov/keisan-*.profraw -o build-cov/keisan.profdata
           GTEST_BINS=(
