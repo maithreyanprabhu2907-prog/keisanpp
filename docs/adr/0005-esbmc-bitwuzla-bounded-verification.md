@@ -13,7 +13,7 @@ Under [ADR 0004](0004-gemm-contract-nd-matrix-free-batched-soa.md), `keisanpp` e
 Introduce **native ESBMC v9.0.2 + Bitwuzla** as the bounded model checking (BMC) backend for pure C++20 leaf-kernel verification harnesses, while preserving **SeaHorn `sea pf`** for unbounded CHC proofs:
 
 1. **Pure C++20 ESBMC Shim (`verification/esbmc/esbmc_shim.cpp`):**
-   - Maps `__VERIFIER_error` (using standard C++ `[[noreturn]]` with no trailing GCC attribute syntax), `__VERIFIER_assume`, and all `nd_*` nondeterministic input symbols declared across `verification/seahorn/*.cpp` to ESBMC built-ins (`__ESBMC_assert`, `__ESBMC_assume`, `nondet_*`).
+   - Maps `__VERIFIER_error` (plain `void __VERIFIER_error(void)` matching ESBMC's built-in `esbmc_intrinsics.h` declaration without `[[noreturn]]` or trailing GCC attribute syntax, implemented via `__ESBMC_assert(false, "__VERIFIER_error")` followed by `__builtin_unreachable()`), `__VERIFIER_assume`, and all `nd_*` nondeterministic input symbols declared across `verification/seahorn/*.cpp` to ESBMC built-ins (`__ESBMC_assert`, `__ESBMC_assume`, `nondet_*`).
    - Supports `-DKEISAN_ESBMC_ND_BOOL_INT` for harnesses declaring `int nd_bool(void)` (`seahorn_diagonal_view.cpp`, `seahorn_triangular_view.cpp`) versus the default `bool nd_bool(void)` used by the §3.3 leaf harnesses.
 
 2. **Native Bounded Runner (`verification/scripts/run_esbmc.sh`):**
