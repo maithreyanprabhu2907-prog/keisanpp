@@ -188,6 +188,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_workstream_test
+    SOURCES unit/workstream_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_simd_types_test
     SOURCES unit/simd_types_test.cpp
     LABELS unit

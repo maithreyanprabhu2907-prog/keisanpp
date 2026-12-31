@@ -11,3 +11,5 @@
 #include "matrix_free/coloring.hpp"
 #include "matrix_free/cell_batch.hpp"
 #include "matrix_free/scheduler.hpp"
+#include "matrix_free/workstream_checks.hpp"
+#include "matrix_free/workstream.hpp"
