@@ -1,10 +1,8 @@
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <span>
 
-#include "keisan/views/checks.hpp"
+#include "keisan/views/leaf_checks.hpp"
 
 extern "C" {
 void __VERIFIER_error(void) __attribute__((noreturn));
@@ -28,9 +26,9 @@ int main() {
     // 2. Shape product overflow & exactness (rank 2)
     const std::size_t d0 = nd_size_t();
     const std::size_t d1 = nd_size_t();
-    const std::array<std::size_t, 2> shape2{d0, d1};
+    const std::size_t shape2[2]{d0, d1};
     std::size_t numel = 0;
-    if (keisan::detail::check_nd_shape(std::span<const std::size_t>(shape2), numel) ==
+    if (keisan::detail::check_nd_shape_ptr(shape2, 2, numel) ==
         keisan::detail::ViewCheckStatus::ok) {
         if (d0 != 0) {
             sassert(d1 <= std::numeric_limits<std::size_t>::max() / d0);
@@ -48,11 +46,9 @@ int main() {
     // 4. Arbitrary positive/negative stride span overflow check (rank 2)
     const std::ptrdiff_t st0 = nd_ptrdiff_t();
     const std::ptrdiff_t st1 = nd_ptrdiff_t();
-    const std::array<std::ptrdiff_t, 2> strides2{st0, st1};
-    if (keisan::detail::check_nd_strides(
-            std::span<const std::size_t>(shape2),
-            std::span<const std::ptrdiff_t>(strides2)
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    const std::ptrdiff_t strides2[2]{st0, st1};
+    if (keisan::detail::check_nd_strides_ptr(shape2, 2, strides2, 2) ==
+        keisan::detail::ViewCheckStatus::ok) {
         if (d0 > 1 && d1 > 0) {
             std::size_t term0 = 0;
             if (st0 >= 0) {
@@ -82,13 +78,10 @@ int main() {
     // 5. Checked linear offset computation (rank 2, positive and negative strides)
     const std::size_t i0 = nd_size_t();
     const std::size_t i1 = nd_size_t();
-    const std::array<std::size_t, 2> idx2{i0, i1};
+    const std::size_t idx2[2]{i0, i1};
     std::ptrdiff_t out_off = 0;
-    if (keisan::detail::compute_nd_linear_offset_checked(
-            std::span<const std::size_t>(idx2),
-            std::span<const std::ptrdiff_t>(strides2),
-            out_off
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    if (keisan::detail::compute_nd_linear_offset_checked_ptr(idx2, 2, strides2, 2, out_off) ==
+        keisan::detail::ViewCheckStatus::ok) {
         if (i0 == 1 && i1 == 1 && st0 >= 0 && st1 >= 0) {
             sassert(static_cast<std::size_t>(st0) <= kMaxPos - static_cast<std::size_t>(st1));
             sassert(out_off == st0 + st1);

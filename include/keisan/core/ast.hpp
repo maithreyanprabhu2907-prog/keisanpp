@@ -3,6 +3,7 @@
 // keisan/core/ast.hpp - TriviallyCopyable expression AST nodes
 
 #include "ops.hpp"
+#include "overlap_checks.hpp"
 
 namespace keisan::detail {
 
@@ -512,12 +513,6 @@ namespace keisan::detail {
                 op, make_operand(std::forward<A>(a)), make_operand(std::forward<B>(b)), make_operand(std::forward<C>(c)));
         }
 
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool addr_ranges_overlap(
-            std::uintptr_t a_beg, std::uintptr_t a_end,
-            std::uintptr_t b_beg, std::uintptr_t b_end) noexcept {
-            return a_beg < b_end && b_beg < a_end;
-        }
-
         KEISAN_HOST_DEVICE_INLINE bool memory_ranges_overlap(const void* a, std::size_t a_bytes, const void* b, std::size_t b_bytes) noexcept {
             if (!a || !b || a_bytes == 0 || b_bytes == 0) return false;
             const auto a_beg = reinterpret_cast<std::uintptr_t>(a);
@@ -528,30 +523,6 @@ namespace keisan::detail {
             const auto a_end = (a_len > kMaxAddr - a_beg) ? kMaxAddr : a_beg + a_len;
             const auto b_end = (b_len > kMaxAddr - b_beg) ? kMaxAddr : b_beg + b_len;
             return addr_ranges_overlap(a_beg, a_end, b_beg, b_end);
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE constexpr bool checked_size_add(
-            std::size_t a,
-            std::size_t b,
-            std::size_t& out
-        ) noexcept {
-            if (a > std::numeric_limits<std::size_t>::max() - b) {
-                return false;
-            }
-            out = a + b;
-            return true;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE constexpr bool checked_size_mul(
-            std::size_t a,
-            std::size_t b,
-            std::size_t& out
-        ) noexcept {
-            if (a != 0 && b > std::numeric_limits<std::size_t>::max() / a) {
-                return false;
-            }
-            out = a * b;
-            return true;
         }
 
         // ============================================================================

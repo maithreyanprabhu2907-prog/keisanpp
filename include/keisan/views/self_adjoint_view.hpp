@@ -15,6 +15,7 @@
 // - Zero heap allocation, zero extra storage, TriviallyCopyable, strictly reads only the
 //   referenced triangle.
 
+#include "leaf_checks.hpp"
 #include "view_ops.hpp"
 
 #include <cassert>
@@ -25,57 +26,7 @@
 
 namespace keisan {
 
-    enum class UpLo : std::uint8_t {
-        Lower = 0,
-        Upper = 1
-    };
-
-    struct SelfAdjointIndex {
-        std::size_t row = 0;
-        std::size_t col = 0;
-        bool mirrored = false;
-    };
-
     namespace detail {
-
-        enum class SelfAdjointCheckStatus : std::uint8_t {
-            ok = 0,
-            not_square,
-            out_of_bounds
-        };
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr SelfAdjointCheckStatus check_self_adjoint_square(
-            std::size_t rows,
-            std::size_t cols
-        ) noexcept {
-            return (rows == cols) ? SelfAdjointCheckStatus::ok : SelfAdjointCheckStatus::not_square;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr SelfAdjointCheckStatus map_self_adjoint_index(
-            UpLo mode,
-            std::size_t dim,
-            std::size_t r,
-            std::size_t c,
-            SelfAdjointIndex& out
-        ) noexcept {
-            if (r >= dim || c >= dim) {
-                return SelfAdjointCheckStatus::out_of_bounds;
-            }
-            if (mode == UpLo::Lower) {
-                if (r >= c) {
-                    out = SelfAdjointIndex{r, c, false};
-                } else {
-                    out = SelfAdjointIndex{c, r, true};
-                }
-            } else {
-                if (r <= c) {
-                    out = SelfAdjointIndex{r, c, false};
-                } else {
-                    out = SelfAdjointIndex{c, r, true};
-                }
-            }
-            return SelfAdjointCheckStatus::ok;
-        }
 
         template<bool Hermitian, typename T>
         [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr T self_adjoint_project_diag(const T& v) noexcept {

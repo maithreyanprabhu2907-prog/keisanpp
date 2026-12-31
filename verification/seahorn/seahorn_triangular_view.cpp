@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <limits>
 
-#include "keisan/views/triangular_view.hpp"
+#include "keisan/views/leaf_checks.hpp"
 
 extern "C" {
 void __VERIFIER_error(void) __attribute__((noreturn));

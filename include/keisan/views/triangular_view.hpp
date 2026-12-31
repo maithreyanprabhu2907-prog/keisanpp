@@ -10,6 +10,7 @@
 // - Reuses keisan::StructuredSolveStatus and leaf helpers from structured_status.hpp.
 // - Supports keisan::noalias(dst) fast paths and scratch/WorkspaceArena aliasing safety.
 
+#include "leaf_checks.hpp"
 #include "structured_status.hpp"
 #include "view_ops.hpp"
 
@@ -23,144 +24,7 @@
 
 namespace keisan {
 
-    enum class TriangularMode : std::uint8_t {
-        Lower = 0,
-        Upper = 1,
-        UnitLower = 2,
-        UnitUpper = 3
-    };
-
-    enum class TriangularOp : std::uint8_t {
-        None = 0,
-        Transpose = 1,
-        ConjTranspose = 2
-    };
-
-    struct TriangularAccess {
-        bool in_triangle = false;
-        bool is_diag = false;
-        bool is_unit_diag = false;
-    };
-
     namespace detail {
-
-        enum class TriangularCheckStatus : std::uint8_t {
-            ok = 0,
-            not_square,
-            out_of_bounds,
-            overflow,
-            invalid_mode
-        };
-
-        // Pure noexcept, zero-malloc leaf kernels (also checked by SeaHorn BMC).
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool triangular_mode_is_valid(
-            TriangularMode mode
-        ) noexcept {
-            const std::uint8_t v = static_cast<std::uint8_t>(mode);
-            return v <= static_cast<std::uint8_t>(TriangularMode::UnitUpper);
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool triangular_mode_is_lower(
-            TriangularMode mode
-        ) noexcept {
-            return mode == TriangularMode::Lower || mode == TriangularMode::UnitLower;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool triangular_mode_is_unit(
-            TriangularMode mode
-        ) noexcept {
-            return mode == TriangularMode::UnitLower || mode == TriangularMode::UnitUpper;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool triangular_op_is_valid(
-            TriangularOp op
-        ) noexcept {
-            const std::uint8_t v = static_cast<std::uint8_t>(op);
-            return v <= static_cast<std::uint8_t>(TriangularOp::ConjTranspose);
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr TriangularMode effective_triangular_mode(
-            TriangularMode mode,
-            TriangularOp op
-        ) noexcept {
-            if (op == TriangularOp::None) {
-                return mode;
-            }
-            switch (mode) {
-                case TriangularMode::Lower:
-                    return TriangularMode::Upper;
-                case TriangularMode::Upper:
-                    return TriangularMode::Lower;
-                case TriangularMode::UnitLower:
-                    return TriangularMode::UnitUpper;
-                case TriangularMode::UnitUpper:
-                    return TriangularMode::UnitLower;
-            }
-            return mode;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr bool triangular_is_forward_solve(
-            TriangularMode eff_mode
-        ) noexcept {
-            return triangular_mode_is_lower(eff_mode);
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr TriangularCheckStatus check_triangular_square(
-            std::size_t rows,
-            std::size_t cols
-        ) noexcept {
-            return (rows == cols) ? TriangularCheckStatus::ok : TriangularCheckStatus::not_square;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr TriangularCheckStatus classify_triangular_access(
-            TriangularMode mode,
-            std::size_t dim,
-            std::size_t r,
-            std::size_t c,
-            TriangularAccess& out
-        ) noexcept {
-            if (!triangular_mode_is_valid(mode)) {
-                return TriangularCheckStatus::invalid_mode;
-            }
-            if (r >= dim || c >= dim) {
-                return TriangularCheckStatus::out_of_bounds;
-            }
-            if (r == c) {
-                const bool unit = triangular_mode_is_unit(mode);
-                out = TriangularAccess{!unit, true, unit};
-                return TriangularCheckStatus::ok;
-            }
-            const bool in_tri = triangular_mode_is_lower(mode) ? (r > c) : (r < c);
-            out = TriangularAccess{in_tri, false, false};
-            return TriangularCheckStatus::ok;
-        }
-
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr TriangularCheckStatus triangular_byte_span_checked(
-            std::size_t dim,
-            std::size_t row_stride,
-            std::size_t elem_size,
-            std::size_t& out_bytes
-        ) noexcept {
-            if (view_byte_span_2d_checked(dim, dim, row_stride, elem_size, out_bytes) != ViewSpanStatus::ok) {
-                out_bytes = std::numeric_limits<std::size_t>::max();
-                return TriangularCheckStatus::overflow;
-            }
-            return TriangularCheckStatus::ok;
-        }
-
-        // Pure pivot classification leaf for triangular_solve: unit diagonal is always ok
-        // without inspecting memory; non-unit delegates to structured_status.hpp.
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr StructuredSolveStatus check_triangular_pivot_step(
-            bool is_unit_diag,
-            bool is_finite,
-            bool is_zero
-        ) noexcept {
-            if (is_unit_diag) {
-                return StructuredSolveStatus::ok;
-            }
-            return classify_pivot_value_status(is_finite, is_zero);
-        }
 
         template<TriangularOp Op, typename T>
         [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr T triangular_apply_op(const T& v) noexcept {

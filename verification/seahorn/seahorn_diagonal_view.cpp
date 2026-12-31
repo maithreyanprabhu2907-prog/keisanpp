@@ -1,9 +1,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <span>
 
-#include "keisan/views/diagonal_view.hpp"
+#include "keisan/views/leaf_checks.hpp"
 
 extern "C" {
 void __VERIFIER_error(void) __attribute__((noreturn));
@@ -33,7 +32,7 @@ int main() {
     const ViewCheckStatus b_st = check_diagonal_bounds(
         n, stride, reinterpret_cast<const void*>(ptr_addr), static_ext);
 
-    if (static_ext != std::dynamic_extent && n != static_ext) {
+    if (static_ext != std::numeric_limits<std::size_t>::max() && n != static_ext) {
         sassert(b_st == ViewCheckStatus::shape_mismatch);
     } else if (n == 0) {
         sassert(b_st == ViewCheckStatus::ok);

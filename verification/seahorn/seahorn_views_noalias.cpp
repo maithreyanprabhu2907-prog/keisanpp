@@ -1,10 +1,8 @@
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <span>
 
-#include "keisan/kcore.hpp"
+#include "keisan/core/overlap_checks.hpp"
 
 extern "C" {
 void __VERIFIER_error(void) __attribute__((noreturn));
@@ -21,12 +19,12 @@ int main() {
     using keisan::detail::ViewSpanStatus;
     using keisan::detail::addr_ranges_overlap;
     using keisan::detail::check_disjoint_range;
-    using keisan::detail::check_nd_views_disjoint;
+    using keisan::detail::check_nd_views_disjoint_ptr;
     using keisan::detail::check_view_disjoint;
     using keisan::detail::view_byte_span_2d_checked;
     using keisan::detail::view_byte_span_3d_checked;
-    using keisan::detail::view_byte_span_nd_checked;
-    using keisan::detail::view_signed_byte_range_nd_checked;
+    using keisan::detail::view_byte_span_nd_checked_ptr;
+    using keisan::detail::view_signed_byte_range_nd_checked_ptr;
 
     constexpr std::size_t kMaxSz = std::numeric_limits<std::size_t>::max();
     constexpr std::uintptr_t kMaxAddr = std::numeric_limits<std::uintptr_t>::max();
@@ -75,14 +73,11 @@ int main() {
         // 3. N-D view byte-span (rank 2) including negative-stride conservative fallback
         const std::size_t d0 = nd_size();
         const std::size_t d1 = nd_size();
-        const std::array<std::size_t, 2> nd_sh{d0, d1};
-        const std::array<std::ptrdiff_t, 2> nd_st{nd_ptrdiff(), nd_ptrdiff()};
+        const std::size_t nd_sh[2]{d0, d1};
+        const std::ptrdiff_t nd_st[2]{nd_ptrdiff(), nd_ptrdiff()};
         std::size_t nd_bytes = 0;
-        const ViewSpanStatus st_nd = view_byte_span_nd_checked(
-            std::span<const std::size_t>(nd_sh),
-            std::span<const std::ptrdiff_t>(nd_st),
-            sizeof(double),
-            nd_bytes
+        const ViewSpanStatus st_nd = view_byte_span_nd_checked_ptr(
+            nd_sh, 2, nd_st, 2, sizeof(double), nd_bytes
         );
         const bool any_zero = (d0 == 0 || d1 == 0);
         const bool any_active_neg = ((d0 > 1 && nd_st[0] < 0) || (d1 > 1 && nd_st[1] < 0));
@@ -126,17 +121,12 @@ int main() {
         // exact bounding span), including explicit PTRDIFF_MIN edge case.
         const std::uintptr_t base = nd_uptr();
         const std::size_t d0 = 4;
-        const std::array<std::size_t, 2> sh_neg{2, d0};
-        const std::array<std::ptrdiff_t, 2> st_neg{-5, -2};
+        const std::size_t sh_neg[2]{2, d0};
+        const std::ptrdiff_t st_neg[2]{-5, -2};
         std::uintptr_t lo = 0;
         std::size_t span_bytes = 0;
-        const AliasPreconditionStatus rng_st = view_signed_byte_range_nd_checked(
-            base,
-            std::span<const std::size_t>(sh_neg),
-            std::span<const std::ptrdiff_t>(st_neg),
-            sizeof(double),
-            lo,
-            span_bytes
+        const AliasPreconditionStatus rng_st = view_signed_byte_range_nd_checked_ptr(
+            base, sh_neg, 2, st_neg, 2, sizeof(double), lo, span_bytes
         );
         if (rng_st == AliasPreconditionStatus::ok && base != 0) {
             sassert(lo <= base);
@@ -148,12 +138,12 @@ int main() {
             sassert(base < 11u * sizeof(double) ||
                     static_cast<std::uintptr_t>(12u * sizeof(double)) > kMaxAddr - (base - 11u * sizeof(double)));
         }
-        const std::array<std::size_t, 1> sh_min{2};
-        const std::array<std::ptrdiff_t, 1> st_min{std::numeric_limits<std::ptrdiff_t>::min()};
+        const std::size_t sh_min[1]{2};
+        const std::ptrdiff_t st_min[1]{std::numeric_limits<std::ptrdiff_t>::min()};
         std::uintptr_t lo_min = 0;
         std::size_t bytes_min = 0;
-        sassert(view_signed_byte_range_nd_checked(
-                    base, sh_min, st_min, sizeof(double), lo_min, bytes_min) ==
+        sassert(view_signed_byte_range_nd_checked_ptr(
+                    base, sh_min, 1, st_min, 1, sizeof(double), lo_min, bytes_min) ==
                 ((base == 0) ? AliasPreconditionStatus::ok : AliasPreconditionStatus::overflow));
     } else {
         // 6. Exact reversed 1D view disjointness (symmetric & exact)
@@ -161,15 +151,15 @@ int main() {
         const std::uintptr_t p2 = nd_uptr();
         __VERIFIER_assume(p1 >= 64 && p1 <= kMaxAddr - 64);
         __VERIFIER_assume(p2 >= 64 && p2 <= kMaxAddr - 64);
-        const std::array<std::size_t, 1> sh1{4};
-        const std::array<std::ptrdiff_t, 1> rev1{-1};
-        const std::array<std::ptrdiff_t, 1> fwd1{1};
-        const AliasPreconditionStatus nd_dj_12 = check_nd_views_disjoint(
-            reinterpret_cast<const void*>(p1), sh1, rev1, sizeof(double),
-            reinterpret_cast<const void*>(p2), sh1, fwd1, sizeof(double));
-        const AliasPreconditionStatus nd_dj_21 = check_nd_views_disjoint(
-            reinterpret_cast<const void*>(p2), sh1, fwd1, sizeof(double),
-            reinterpret_cast<const void*>(p1), sh1, rev1, sizeof(double));
+        const std::size_t sh1[1]{4};
+        const std::ptrdiff_t rev1[1]{-1};
+        const std::ptrdiff_t fwd1[1]{1};
+        const AliasPreconditionStatus nd_dj_12 = check_nd_views_disjoint_ptr(
+            reinterpret_cast<const void*>(p1), sh1, 1, rev1, 1, sizeof(double),
+            reinterpret_cast<const void*>(p2), sh1, 1, fwd1, 1, sizeof(double));
+        const AliasPreconditionStatus nd_dj_21 = check_nd_views_disjoint_ptr(
+            reinterpret_cast<const void*>(p2), sh1, 1, fwd1, 1, sizeof(double),
+            reinterpret_cast<const void*>(p1), sh1, 1, rev1, 1, sizeof(double));
         sassert(nd_dj_12 == nd_dj_21);
         const std::uintptr_t r1_lo = p1 - 3u * sizeof(double);
         const std::uintptr_t r1_hi = p1 + sizeof(double);

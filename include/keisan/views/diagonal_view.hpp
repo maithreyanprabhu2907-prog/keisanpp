@@ -2,6 +2,7 @@
 
 // keisan/views/diagonal_view.hpp - Dense-backed non-owning DiagonalView<T, Extent>
 
+#include "leaf_checks.hpp"
 #include "matrix_view.hpp"
 #include "structured_status.hpp"
 
@@ -10,53 +11,6 @@
 namespace keisan {
 
     namespace detail {
-
-        // Pure noexcept, zero-malloc leaf kernel validating DiagonalView construction invariants.
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr ViewCheckStatus check_diagonal_bounds(
-            std::size_t size,
-            std::size_t stride,
-            const void* data,
-            std::size_t static_extent = std::dynamic_extent
-        ) noexcept {
-            if (static_extent != std::dynamic_extent && size != static_extent) {
-                return ViewCheckStatus::shape_mismatch;
-            }
-            if (size == 0) {
-                return ViewCheckStatus::ok;
-            }
-            if (data == nullptr) {
-                return ViewCheckStatus::null_pointer;
-            }
-            if (stride == 0) {
-                return ViewCheckStatus::invalid_stride;
-            }
-            if (size > std::numeric_limits<std::size_t>::max() / stride) {
-                return ViewCheckStatus::overflow;
-            }
-            return ViewCheckStatus::ok;
-        }
-
-        // Pure noexcept, zero-malloc leaf kernel computing DiagonalView byte span for aliasing checks.
-        [[nodiscard]] KEISAN_HOST_DEVICE_INLINE constexpr ViewCheckStatus compute_diagonal_byte_span_checked(
-            std::size_t size,
-            std::size_t stride,
-            std::size_t elem_size,
-            std::size_t& out_bytes
-        ) noexcept {
-            if (size == 0) {
-                out_bytes = 0;
-                return ViewCheckStatus::ok;
-            }
-            if (stride == 0) {
-                out_bytes = std::numeric_limits<std::size_t>::max();
-                return ViewCheckStatus::invalid_stride;
-            }
-            if (!strided_span_byte_size_checked(size, stride, elem_size, out_bytes)) {
-                out_bytes = std::numeric_limits<std::size_t>::max();
-                return ViewCheckStatus::overflow;
-            }
-            return ViewCheckStatus::ok;
-        }
 
         KEISAN_HOST_DEVICE_INLINE void throw_on_diagonal_check_status(ViewCheckStatus st) {
 #if !defined(KEISAN_NO_CHECKS)

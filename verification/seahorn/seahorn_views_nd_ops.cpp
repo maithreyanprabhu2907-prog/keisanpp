@@ -1,19 +1,18 @@
 // Bounded-safety BMC harness (sea bpf --with-arith-overflow=true --bmc=opsem --bound=6,
-// NOT unbounded CHC "Proved") for pure N-D view transform leaf kernels in views/checks.hpp:
+// NOT unbounded CHC "Proved") for pure N-D view transform leaf kernels in views/leaf_checks.hpp:
 //   - check_nd_axis
 //   - check_nd_slice_axis (normal, empty slice, step == 0, out-of-range, overflow)
 //   - check_nd_reverse_axis (positive/negative strides, PTRDIFF_MIN guard)
-//   - check_nd_permutation (bounds + uniqueness for rank 3)
-//   - compute_nd_offset_range_checked & compute_nd_byte_span_checked
-//   - compute_nd_alias_range_checked (address underflow / overflow)
-//   - check_nd_row_major_contiguous, check_nd_reshape, check_nd_squeeze_axis, check_nd_unsqueeze_axis
-#include <array>
+//   - check_nd_permutation_ptr (bounds + uniqueness for rank 3)
+//   - compute_nd_offset_range_checked_ptr & compute_nd_byte_span_checked_ptr
+//   - compute_nd_alias_range_checked_ptr (address underflow / overflow)
+//   - check_nd_row_major_contiguous_ptr, check_nd_reshape_ptr,
+//     check_nd_squeeze_axis_ptr, check_nd_unsqueeze_axis
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <span>
 
-#include "keisan/views/checks.hpp"
+#include "keisan/views/leaf_checks.hpp"
 
 extern "C" {
 void __VERIFIER_error(void) __attribute__((noreturn));
@@ -41,8 +40,8 @@ int main() {
     const std::size_t p0 = nd_size_t();
     const std::size_t p1 = nd_size_t();
     const std::size_t p2 = nd_size_t();
-    const std::array<std::size_t, 3> perm3{p0, p1, p2};
-    if (keisan::detail::check_nd_permutation(std::span<const std::size_t>(perm3), 3) ==
+    const std::size_t perm3[3]{p0, p1, p2};
+    if (keisan::detail::check_nd_permutation_ptr(perm3, 3, 3) ==
         keisan::detail::ViewCheckStatus::ok) {
         sassert(p0 < 3 && p1 < 3 && p2 < 3);
         sassert(p0 != p1 && p0 != p2 && p1 != p2);
@@ -87,14 +86,11 @@ int main() {
     // 5. Negative-stride offset range & conservative alias byte span (rank 2, constant shape {2, 2})
     const std::ptrdiff_t st0 = nd_ptrdiff_t();
     const std::ptrdiff_t st1 = nd_ptrdiff_t();
-    const std::array<std::size_t, 2> sh2{2, 2};
-    const std::array<std::ptrdiff_t, 2> str2{st0, st1};
+    const std::size_t sh2[2]{2, 2};
+    const std::ptrdiff_t str2[2]{st0, st1};
     keisan::NDOffsetRange orng{};
-    if (keisan::detail::compute_nd_offset_range_checked(
-            std::span<const std::size_t>(sh2),
-            std::span<const std::ptrdiff_t>(str2),
-            orng
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    if (keisan::detail::compute_nd_offset_range_checked_ptr(sh2, 2, str2, 2, orng) ==
+        keisan::detail::ViewCheckStatus::ok) {
         sassert(orng.min_offset <= 0);
         sassert(orng.max_offset >= 0);
         if (st0 >= 0 && st1 >= 0) {
@@ -110,25 +106,16 @@ int main() {
     }
 
     keisan::NDByteSpan bspan{};
-    if (keisan::detail::compute_nd_byte_span_checked(
-            std::span<const std::size_t>(sh2),
-            std::span<const std::ptrdiff_t>(str2),
-            8,
-            bspan
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    if (keisan::detail::compute_nd_byte_span_checked_ptr(sh2, 2, str2, 2, 8, bspan) ==
+        keisan::detail::ViewCheckStatus::ok) {
         sassert(bspan.min_byte_offset <= 0);
         sassert(bspan.span_bytes >= 8);
     }
 
     const std::uintptr_t base_addr = nd_uintptr_t();
     keisan::NDAliasRange arange{};
-    if (keisan::detail::compute_nd_alias_range_checked(
-            base_addr,
-            std::span<const std::size_t>(sh2),
-            std::span<const std::ptrdiff_t>(str2),
-            8,
-            arange
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    if (keisan::detail::compute_nd_alias_range_checked_ptr(base_addr, sh2, 2, str2, 2, 8, arange) ==
+        keisan::detail::ViewCheckStatus::ok) {
         sassert(base_addr != 0);
         sassert(arange.begin <= base_addr);
         sassert(arange.bytes <= std::numeric_limits<std::uintptr_t>::max() - arange.begin);
@@ -138,8 +125,8 @@ int main() {
     // 6. Squeeze / unsqueeze bounds (rank 2)
     const std::size_t sq_d0 = nd_size_t();
     const std::size_t sq_d1 = nd_size_t();
-    const std::array<std::size_t, 2> sq_sh{sq_d0, sq_d1};
-    if (keisan::detail::check_nd_squeeze_axis(std::span<const std::size_t>(sq_sh), axis) ==
+    const std::size_t sq_sh[2]{sq_d0, sq_d1};
+    if (keisan::detail::check_nd_squeeze_axis_ptr(sq_sh, 2, axis) ==
         keisan::detail::ViewCheckStatus::ok) {
         sassert(axis < 2);
         sassert(sq_sh[axis] == 1);
@@ -152,11 +139,9 @@ int main() {
     const std::size_t cd0 = nd_size_t();
     const std::size_t cd1 = nd_size_t();
     if (cd0 > 1 && cd1 > 1) {
-        const std::array<std::size_t, 2> csh{cd0, cd1};
-        if (keisan::detail::check_nd_row_major_contiguous(
-                std::span<const std::size_t>(csh),
-                std::span<const std::ptrdiff_t>(str2)
-            ) == keisan::detail::ViewCheckStatus::ok) {
+        const std::size_t csh[2]{cd0, cd1};
+        if (keisan::detail::check_nd_row_major_contiguous_ptr(csh, 2, str2, 2) ==
+            keisan::detail::ViewCheckStatus::ok) {
             sassert(st1 == 1);
             sassert(st0 > 0 && static_cast<std::size_t>(st0) == cd1);
         }
@@ -164,52 +149,35 @@ int main() {
 
     // 8. Reshape checks: non-contiguous rejection, shape-mismatch rejection, element-count match, overflow rejection
     std::size_t reshape_numel = 0;
-    const std::array<std::size_t, 1> rsh4{4};
-    if (keisan::detail::check_nd_reshape(
-            std::span<const std::size_t>(sh2),
-            std::span<const std::ptrdiff_t>(str2),
-            std::span<const std::size_t>(rsh4),
-            reshape_numel
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    const std::size_t rsh4[1]{4};
+    if (keisan::detail::check_nd_reshape_ptr(sh2, 2, str2, 2, rsh4, 1, reshape_numel) ==
+        keisan::detail::ViewCheckStatus::ok) {
         sassert(reshape_numel == 4);
         sassert(st1 == 1 && st0 == 2);
     }
 
-    const std::array<std::ptrdiff_t, 2> contig_str2{2, 1};
-    const std::array<std::ptrdiff_t, 2> noncontig_str2{3, 1};
-    sassert(keisan::detail::check_nd_reshape(
-                std::span<const std::size_t>(sh2),
-                std::span<const std::ptrdiff_t>(noncontig_str2),
-                std::span<const std::size_t>(rsh4),
-                reshape_numel
+    const std::ptrdiff_t contig_str2[2]{2, 1};
+    const std::ptrdiff_t noncontig_str2[2]{3, 1};
+    sassert(keisan::detail::check_nd_reshape_ptr(
+                sh2, 2, noncontig_str2, 2, rsh4, 1, reshape_numel
             ) == keisan::detail::ViewCheckStatus::not_contiguous);
 
     const std::size_t r_ext = nd_size_t();
-    const std::array<std::size_t, 1> rsh_sym{r_ext};
-    if (keisan::detail::check_nd_reshape(
-            std::span<const std::size_t>(sh2),
-            std::span<const std::ptrdiff_t>(contig_str2),
-            std::span<const std::size_t>(rsh_sym),
-            reshape_numel
-        ) == keisan::detail::ViewCheckStatus::ok) {
+    const std::size_t rsh_sym[1]{r_ext};
+    if (keisan::detail::check_nd_reshape_ptr(sh2, 2, contig_str2, 2, rsh_sym, 1, reshape_numel) ==
+        keisan::detail::ViewCheckStatus::ok) {
         sassert(reshape_numel == 4);
         sassert(r_ext == 4);
     }
 
-    const std::array<std::size_t, 2> rsh_mismatch{3, 2};
-    sassert(keisan::detail::check_nd_reshape(
-                std::span<const std::size_t>(sh2),
-                std::span<const std::ptrdiff_t>(contig_str2),
-                std::span<const std::size_t>(rsh_mismatch),
-                reshape_numel
+    const std::size_t rsh_mismatch[2]{3, 2};
+    sassert(keisan::detail::check_nd_reshape_ptr(
+                sh2, 2, contig_str2, 2, rsh_mismatch, 2, reshape_numel
             ) == keisan::detail::ViewCheckStatus::shape_mismatch);
 
-    const std::array<std::size_t, 2> rsh_ovf{std::numeric_limits<std::size_t>::max(), 2};
-    sassert(keisan::detail::check_nd_reshape(
-                std::span<const std::size_t>(sh2),
-                std::span<const std::ptrdiff_t>(contig_str2),
-                std::span<const std::size_t>(rsh_ovf),
-                reshape_numel
+    const std::size_t rsh_ovf[2]{std::numeric_limits<std::size_t>::max(), 2};
+    sassert(keisan::detail::check_nd_reshape_ptr(
+                sh2, 2, contig_str2, 2, rsh_ovf, 2, reshape_numel
             ) == keisan::detail::ViewCheckStatus::overflow);
 
 #ifdef KEISAN_VACUITY_CHECK

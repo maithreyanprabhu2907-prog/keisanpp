@@ -1,7 +1,6 @@
 #include <cstddef>
 #include <limits>
-#include "keisan/views.hpp"
-#include "keisan/kcore.hpp"
+#include "keisan/views/leaf_checks.hpp"
 
 extern "C" {
 void __VERIFIER_error(void) __attribute__((noreturn));
