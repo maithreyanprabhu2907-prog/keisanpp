@@ -99,6 +99,7 @@ if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; th
     "batched_soa_elim_equiv"
     "workstream_ring_equiv"
     "dg_sumfact_equiv"
+    "contract_nd_pack_equiv"
   )
   ALIVE_EXPECTED="${#ALIVE_HARNESSES[@]}"
   : > "${REPORT_DIR}/alive2.log"

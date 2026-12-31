@@ -200,6 +200,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_contract_nd_test
+    SOURCES unit/contract_nd_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_simd_types_test
     SOURCES unit/simd_types_test.cpp
     LABELS unit

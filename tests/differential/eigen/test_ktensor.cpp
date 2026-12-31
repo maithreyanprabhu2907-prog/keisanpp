@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
@@ -878,4 +879,196 @@ TEST(EigenKtensorTest, ContractNdCheckedAndNoAliasMatchEigen) {
     keisan::TensorViewND<double, 2> C_rev_v(C_rev.data(), {m, n});
     keisan::contract_nd(A_rev_v, B_v, keisan::noalias(C_rev_v), axes_a, axes_b, alpha, beta, std::span<double>{});
     expect_vectors_near(C_rev, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd neg-stride noalias");
+}
+
+TEST(EigenKtensorTest, ContractNdFastPathsComplexParallelAndHighRankMatchEigen) {
+    KEISAN_CONTRACT("tensor.contract_nd.reference", "core.expression.aliasing");
+    Rng rng(9202);
+
+    // 1. Real float & double zero-copy GEMM lowering with Trans/NoTrans, padded ld, and rank-4 coalescing.
+    {
+        constexpr std::size_t m = 24, k = 32, n = 20;
+        const auto A_km = make_row_major_matrix<double>(rng, k, m, -1.2, 1.2);
+        const auto B_nk = make_row_major_matrix<double>(rng, n, k, -1.2, 1.2);
+        const auto C_init = make_row_major_matrix<double>(rng, m, n, -0.5, 0.5);
+        const double alpha = -0.8, beta = 0.6;
+        const RowMajorMatrix<double> C_exp = alpha * (A_km.transpose() * B_nk.transpose()) + beta * C_init;
+        const std::vector<double> C_exp_vec(C_exp.data(), C_exp.data() + m * n);
+
+        std::vector<double> A_buf(A_km.data(), A_km.data() + k * m);
+        std::vector<double> B_buf(B_nk.data(), B_nk.data() + n * k);
+        std::vector<double> C_buf(C_init.data(), C_init.data() + m * n);
+        std::vector<double> zc_scratch(keisan::gemm_scratch_size<double>(m, n, k));
+
+        keisan::TensorViewND<const double, 2> A_v(A_buf.data(), {k, m});
+        keisan::TensorViewND<const double, 2> B_v(B_buf.data(), {n, k});
+        keisan::TensorViewND<double, 2> C_v(C_buf.data(), {m, n});
+        keisan::contract_nd(
+            A_v, B_v, C_v,
+            std::array<std::size_t, 1>{0}, std::array<std::size_t, 1>{1},
+            alpha, beta, std::span<double>(zc_scratch)
+        );
+        expect_vectors_near(C_buf, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd zero-copy TT");
+
+        // Coalesced rank-4 (NoTrans x NoTrans) float
+        const auto Af = make_row_major_matrix<float>(rng, m, k, -1.0f, 1.0f);
+        const auto Bf = make_row_major_matrix<float>(rng, k, n, -1.0f, 1.0f);
+        const auto Cf0 = make_row_major_matrix<float>(rng, m, n, -0.5f, 0.5f);
+        const RowMajorMatrix<float> Cf_exp = 1.1f * (Af * Bf) - 0.3f * Cf0;
+        const std::vector<float> Cf_exp_vec(Cf_exp.data(), Cf_exp.data() + m * n);
+        std::vector<float> Af_buf(Af.data(), Af.data() + m * k);
+        std::vector<float> Bf_buf(Bf.data(), Bf.data() + k * n);
+        std::vector<float> Cf_buf(Cf0.data(), Cf0.data() + m * n);
+        std::vector<float> zc_f(keisan::gemm_scratch_size<float>(m, n, k));
+        keisan::TensorViewND<const float, 4> Af_v(Af_buf.data(), {4, 6, 4, 8});
+        keisan::TensorViewND<const float, 4> Bf_v(Bf_buf.data(), {4, 8, 5, 4});
+        keisan::TensorViewND<float, 4> Cf_v(Cf_buf.data(), {4, 6, 5, 4});
+        keisan::contract_nd(
+            Af_v, Bf_v, keisan::noalias(Cf_v),
+            std::array<std::size_t, 2>{2, 3}, std::array<std::size_t, 2>{0, 1},
+            1.1f, -0.3f, std::span<float>(zc_f)
+        );
+        expect_vectors_near(Cf_buf, to_eigen_vec(Cf_exp_vec), Tolerance::for_type<float>(), "contract_nd float rank-4 zero-copy");
+    }
+
+    // 2. std::complex<double>: ConjTrans zero-copy + ConjNoTrans packed fallback.
+    {
+        using C = std::complex<double>;
+        constexpr std::size_t m = 18, k = 22, n = 16;
+        using CMat = Eigen::Matrix<C, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+        CMat A_km(static_cast<Eigen::Index>(k), static_cast<Eigen::Index>(m));
+        CMat B_nk(static_cast<Eigen::Index>(n), static_cast<Eigen::Index>(k));
+        CMat C_init(static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(n));
+        for (std::size_t i = 0; i < k; ++i)
+            for (std::size_t j = 0; j < m; ++j)
+                A_km(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) =
+                    C(rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0));
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < k; ++j)
+                B_nk(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) =
+                    C(rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0));
+        for (std::size_t i = 0; i < m; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                C_init(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)) =
+                    C(rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5));
+        const C alpha(0.9, -0.4), beta(-0.3, 0.7);
+        const CMat C_exp_hh = alpha * (A_km.adjoint() * B_nk.adjoint()) + beta * C_init;
+
+        std::vector<C> A_buf(A_km.data(), A_km.data() + k * m);
+        std::vector<C> B_buf(B_nk.data(), B_nk.data() + n * k);
+        std::vector<C> C_buf(C_init.data(), C_init.data() + m * n);
+        std::vector<C> zc_c(keisan::gemm_scratch_size<C>(m, n, k));
+        keisan::TensorViewND<const C, 2> A_v(A_buf.data(), {k, m});
+        keisan::TensorViewND<const C, 2> B_v(B_buf.data(), {n, k});
+        keisan::TensorViewND<C, 2> C_v(C_buf.data(), {m, n});
+        keisan::contract_nd(
+            A_v, B_v, C_v,
+            std::array<std::size_t, 1>{0}, std::array<std::size_t, 1>{1},
+            alpha, beta, std::span<C>(zc_c), keisan::ContractNdOptions{1, true, true}
+        );
+        const double tol = 1e-11;
+        for (std::size_t i = 0; i < m * n; ++i) {
+            EXPECT_NEAR(std::real(C_buf[i]), std::real(C_exp_hh.data()[i]), tol);
+            EXPECT_NEAR(std::imag(C_buf[i]), std::imag(C_exp_hh.data()[i]), tol);
+        }
+
+        // ConjNoTrans packed fallback: A[m, k] conjugated, B[k, n] normal (row-major).
+        const Eigen::Map<const CMat> A_mk_map(
+            A_buf.data(), static_cast<Eigen::Index>(m), static_cast<Eigen::Index>(k)
+        );
+        const Eigen::Map<const CMat> B_kn_map(
+            B_buf.data(), static_cast<Eigen::Index>(k), static_cast<Eigen::Index>(n)
+        );
+        const CMat C_exp_cn = alpha * (A_mk_map.conjugate() * B_kn_map) + beta * C_init;
+        C_buf.assign(C_init.data(), C_init.data() + m * n);
+        keisan::TensorViewND<const C, 2> A_mk(A_buf.data(), {m, k});
+        keisan::TensorViewND<const C, 2> B_kn(B_buf.data(), {k, n});
+        std::vector<C> full_c(keisan::contract_nd_scratch_size<C>(
+            A_mk.shape(), B_kn.shape(), std::array<std::size_t, 1>{1}, std::array<std::size_t, 1>{0}
+        ));
+        keisan::contract_nd(
+            A_mk, B_kn, C_v,
+            std::array<std::size_t, 1>{1}, std::array<std::size_t, 1>{0},
+            alpha, beta, std::span<C>(full_c), keisan::ContractNdOptions{1, true, false}
+        );
+        for (std::size_t i = 0; i < m * n; ++i) {
+            EXPECT_NEAR(std::real(C_buf[i]), std::real(C_exp_cn.data()[i]), tol);
+            EXPECT_NEAR(std::imag(C_buf[i]), std::imag(C_exp_cn.data()[i]), tol);
+        }
+    }
+
+    // 3. Aliased C == A == B (double) with scratch.
+    {
+        constexpr std::size_t n = 16;
+        const auto A_e = make_row_major_matrix<double>(rng, n, n, -1.0, 1.0);
+        const RowMajorMatrix<double> C_exp = 1.2 * (A_e * A_e) - 0.5 * A_e;
+        const std::vector<double> C_exp_vec(C_exp.data(), C_exp.data() + n * n);
+        std::vector<double> buf(A_e.data(), A_e.data() + n * n);
+        keisan::TensorViewND<const double, 2> A_v(buf.data(), {n, n});
+        keisan::TensorViewND<double, 2> C_v(buf.data(), {n, n});
+        const std::array<std::size_t, 1> ax_a{1}, ax_b{0};
+        std::vector<double> scratch(keisan::contract_nd_scratch_size<double>(
+            A_v.shape(), A_v.shape(), ax_a, ax_b
+        ));
+        keisan::contract_nd(A_v, A_v, C_v, ax_a, ax_b, 1.2, -0.5, std::span<double>(scratch));
+        expect_vectors_near(buf, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd aliased A=A*A");
+    }
+
+    // 4. Parallel GEMM lowering (max_threads = 0, 2, 4) vs Eigen.
+    {
+        constexpr std::size_t m = 64, k = 32, n = 64;
+        const auto A_e = make_row_major_matrix<double>(rng, m, k, -1.0, 1.0);
+        const auto B_e = make_row_major_matrix<double>(rng, k, n, -1.0, 1.0);
+        const auto C_init = make_row_major_matrix<double>(rng, m, n, -0.5, 0.5);
+        const RowMajorMatrix<double> C_exp = 0.75 * (A_e * B_e) + 0.25 * C_init;
+        const std::vector<double> C_exp_vec(C_exp.data(), C_exp.data() + m * n);
+        std::vector<double> A_buf(A_e.data(), A_e.data() + m * k);
+        std::vector<double> B_buf(B_e.data(), B_e.data() + k * n);
+        keisan::TensorViewND<const double, 2> A_v(A_buf.data(), {m, k});
+        keisan::TensorViewND<const double, 2> B_v(B_buf.data(), {k, n});
+        const std::array<std::size_t, 1> ax_a{1}, ax_b{0};
+        for (std::size_t t : {std::size_t{0}, std::size_t{2}, std::size_t{4}}) {
+            std::vector<double> C_buf(C_init.data(), C_init.data() + m * n);
+            keisan::TensorViewND<double, 2> C_v(C_buf.data(), {m, n});
+            const std::size_t need = keisan::contract_nd_scratch_size<double>(
+                A_v.shape(), B_v.shape(), ax_a, ax_b, t
+            );
+            std::vector<double> scratch(need);
+            keisan::contract_nd(A_v, B_v, C_v, ax_a, ax_b, 0.75, 0.25, std::span<double>(scratch), t);
+            expect_vectors_near(C_buf, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "contract_nd parallel GEMM");
+        }
+    }
+
+    // 5. High-rank (> 32) packing helper vs Eigen GEMM.
+    {
+        constexpr std::size_t R = 34;
+        std::array<std::size_t, R> sh{};
+        sh.fill(1);
+        sh[0] = 2;
+        sh[16] = 3;
+        sh[33] = 4;
+        std::array<std::ptrdiff_t, R> st{};
+        std::size_t numel = 0;
+        ASSERT_TRUE(keisan::detail::compute_contiguous_strides_checked(sh, st, numel));
+        std::vector<double> a_raw(numel);
+        for (std::size_t i = 0; i < numel; ++i) a_raw[i] = rng.uniform(-1.0, 1.0);
+        std::vector<std::size_t> free_a;
+        for (std::size_t d = 0; d < R; ++d) {
+            if (d != 33) free_a.push_back(d);
+        }
+        const std::array<std::size_t, 1> ax_k{33};
+        std::vector<double> a_mk(6 * 4, 0.0);
+        keisan::detail::pack_tensor_to_mat_mk(a_raw.data(), sh, st, free_a, ax_k, 6, 4, a_mk.data());
+        const auto B_e = make_row_major_matrix<double>(rng, 4, 5, -1.0, 1.0);
+        Eigen::Map<const RowMajorMatrix<double>> A_map(a_mk.data(), 6, 4);
+        const RowMajorMatrix<double> C_exp = A_map * B_e;
+        const std::vector<double> C_exp_vec(C_exp.data(), C_exp.data() + 30);
+        std::vector<double> B_buf(B_e.data(), B_e.data() + 20);
+        std::vector<double> C_buf(30, 0.0);
+        keisan::gemm(
+            keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+            6, 5, 4, 1.0, a_mk.data(), 4, B_buf.data(), 5, 0.0, C_buf.data(), 5
+        );
+        expect_vectors_near(C_buf, to_eigen_vec(C_exp_vec), Tolerance::for_type<double>(), "high-rank pack + gemm");
+    }
 }
