@@ -179,6 +179,8 @@ add_case "gemm_checks_layout" "verification/seahorn/seahorn_gemm_checks.cpp" "se
 add_case "gemm_checks_align" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=3"
 add_case "gemm_checks_tail_small" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=4"
 add_case "gemm_checks_planar" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=5"
+add_case "gemm_checks_parallel_scratch" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=6"
+add_case "gemm_checks_parallel_tiles" "verification/seahorn/seahorn_gemm_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_GEMM_CHECKS_CASE=7"
 add_case "matrix_free_checks_loop_scratch" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=2"
 add_case "matrix_free_checks_coloring" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=0"
 add_case "matrix_free_checks_bounds" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=1"

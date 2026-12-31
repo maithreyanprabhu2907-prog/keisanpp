@@ -1220,4 +1220,365 @@ TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
     check_real_conj_eq_trans.template operator()<float>();
 }
 
+// ---------------------------------------------------------------------------
+// Issue #78: OpenMP parallel GEMM with caller-sized per-thread scratch
+// ---------------------------------------------------------------------------
+
+TEST(GemmChecksTest, ParallelScratchLayoutAndTileGridChecks) {
+    KEISAN_CONTRACT("gemm.checks");
+    constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
+
+    // Per-thread scratch layout sizing and overflow checks.
+    keisan::detail::GemmThreadScratchLayout tl{};
+    EXPECT_EQ(
+        keisan::detail::compute_gemm_thread_scratch_layout_checked(
+            10, 13, 7, 4, 8, 96, 256, 1024, 0, tl
+        ),
+        GemmCheckStatus::ok
+    );
+    EXPECT_EQ(tl.max_threads, 1u);
+    EXPECT_EQ(tl.per_thread_elems, 196u);
+    EXPECT_EQ(tl.total_elems, 196u);
+
+    for (std::size_t threads : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{8}}) {
+        EXPECT_EQ(
+            keisan::detail::compute_gemm_thread_scratch_layout_checked(
+                10, 13, 7, 4, 8, 96, 256, 1024, threads, tl
+            ),
+            GemmCheckStatus::ok
+        );
+        EXPECT_EQ(tl.max_threads, threads);
+        EXPECT_EQ(tl.per_thread_elems, 196u);
+        EXPECT_EQ(tl.total_elems, threads * 196u);
+    }
+
+    // Overflow when multiplying per-thread elems by max_threads.
+    EXPECT_EQ(
+        keisan::detail::compute_gemm_thread_scratch_layout_checked(
+            10, 13, 7, 4, 8, 96, 256, 1024, kMax, tl
+        ),
+        GemmCheckStatus::overflow
+    );
+    EXPECT_EQ(tl.total_elems, 0u);
+
+    // Public gemm_scratch_size 5-arg overload matches single-thread when max_threads == 1.
+    const auto params = keisan::default_gemm_block_params<double>();
+    const std::size_t single_sz = keisan::gemm_scratch_size<double>(128, 128, 64, params);
+    EXPECT_EQ(keisan::gemm_scratch_size<double>(128, 128, 64, params, 1), single_sz);
+    EXPECT_EQ(keisan::gemm_scratch_size<double>(128, 128, 64, params, 4), 4u * single_sz);
+    EXPECT_GE(keisan::gemm_scratch_size<double>(128, 128, 64, params, 0), single_sz);
+
+    // Per-thread scratch slot offsets are pairwise disjoint and bounds-checked.
+    std::size_t off = 0;
+    std::size_t prev_end = 0;
+    for (std::size_t tid = 0; tid < 8; ++tid) {
+        EXPECT_EQ(keisan::detail::gemm_thread_scratch_offset_checked(tid, 8, 196, 8 * 196, off),
+                  GemmCheckStatus::ok);
+        EXPECT_EQ(off, prev_end);
+        prev_end = off + 196;
+    }
+    EXPECT_EQ(prev_end, 8u * 196u);
+    EXPECT_EQ(keisan::detail::gemm_thread_scratch_offset_checked(8, 8, 196, 8 * 196, off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_thread_scratch_offset_checked(0, 0, 196, 196, off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_thread_scratch_offset_checked(1, 4, 196, 300, off),
+              GemmCheckStatus::buffer_too_small);
+    EXPECT_EQ(keisan::detail::gemm_thread_scratch_offset_checked(2, 4, kMax / 2 + 1, kMax, off),
+              GemmCheckStatus::overflow);
+
+    // Tile grid invariants across regular and skewed shapes & thread counts.
+    struct GridCase { std::size_t m, n, k, mr, nr, mc, kc, nc, threads; };
+    const std::array<GridCase, 6> cases = {
+        GridCase{128, 128, 64, 6, 8, 96, 64, 128, 1},
+        GridCase{128, 128, 64, 6, 8, 96, 64, 128, 4},
+        GridCase{128, 128, 64, 6, 8, 96, 64, 128, 8},
+        GridCase{1, 4096, 32, 6, 8, 96, 64, 1024, 8},
+        GridCase{4096, 1, 32, 6, 8, 96, 64, 1024, 8},
+        GridCase{37, 41, 29, 4, 8, 10, 16, 13, 4},
+    };
+    for (const auto& c : cases) {
+        keisan::detail::GemmParallelTileGrid grid{};
+        ASSERT_EQ(
+            keisan::detail::compute_gemm_parallel_tile_grid_checked(
+                c.m, c.n, c.k, c.mr, c.nr, c.mc, c.kc, c.nc, c.threads, grid
+            ),
+            GemmCheckStatus::ok
+        );
+        EXPECT_LE(grid.tile_m, std::min(c.m, c.mc));
+        EXPECT_LE(grid.tile_n, std::min(c.n, c.nc));
+        EXPECT_GE(grid.num_tiles, 1u);
+
+        std::vector<keisan::detail::GemmPanelTile> tiles(grid.num_tiles);
+        std::size_t area_sum = 0;
+        for (std::size_t ti = 0; ti < grid.num_tiles; ++ti) {
+            ASSERT_EQ(keisan::detail::gemm_panel_tile_from_index_checked(grid, ti, tiles[ti]),
+                      GemmCheckStatus::ok);
+            EXPECT_GE(tiles[ti].mb, 1u);
+            EXPECT_GE(tiles[ti].nb, 1u);
+            EXPECT_LE(tiles[ti].ic + tiles[ti].mb, c.m);
+            EXPECT_LE(tiles[ti].jc + tiles[ti].nb, c.n);
+            EXPECT_FALSE(keisan::detail::gemm_panel_tiles_disjoint(tiles[ti], tiles[ti]));
+            area_sum += tiles[ti].mb * tiles[ti].nb;
+        }
+        // Pairwise disjointness + exact area coverage imply exact partition of C.
+        for (std::size_t i = 0; i < tiles.size(); ++i) {
+            for (std::size_t j = i + 1; j < tiles.size(); ++j) {
+                EXPECT_TRUE(keisan::detail::gemm_panel_tiles_disjoint(tiles[i], tiles[j]));
+            }
+        }
+        EXPECT_EQ(area_sum, c.m * c.n);
+    }
+
+    // Static thread range partition covers [0, num_tiles) exactly with balance <= 1.
+    for (std::size_t t : {std::size_t{1}, std::size_t{2}, std::size_t{3},
+                          std::size_t{4}, std::size_t{7}, std::size_t{8}}) {
+        for (std::size_t nt : {std::size_t{0}, std::size_t{1}, std::size_t{2},
+                               std::size_t{3}, std::size_t{7}, std::size_t{13}, std::size_t{16}}) {
+            std::size_t cursor = 0;
+            std::size_t min_cnt = kMax;
+            std::size_t max_cnt = 0;
+            for (std::size_t tid = 0; tid < t; ++tid) {
+                std::size_t b = 0, e = 0;
+                ASSERT_EQ(keisan::detail::gemm_thread_tile_range_checked(nt, t, tid, b, e),
+                          GemmCheckStatus::ok);
+                EXPECT_EQ(b, cursor);
+                EXPECT_LE(b, e);
+                const std::size_t cnt = e - b;
+                min_cnt = std::min(min_cnt, cnt);
+                max_cnt = std::max(max_cnt, cnt);
+                cursor = e;
+            }
+            EXPECT_EQ(cursor, nt);
+            EXPECT_LE(max_cnt - min_cnt, 1u);
+        }
+    }
+
+    // Parallel threshold predicate checks.
+    EXPECT_FALSE(keisan::detail::gemm_should_use_parallel(0, 64, 64, 4, 4));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_parallel(64, 64, 32, 1, 4));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_parallel(64, 64, 32, 4, 1));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_parallel(5, 7, 9, 4, 4));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_parallel(24, 24, 24, 4, 4));
+    EXPECT_TRUE(keisan::detail::gemm_should_use_parallel(64, 64, 32, 4, 4));
+    EXPECT_TRUE(keisan::detail::gemm_should_use_parallel(kMax, kMax, kMax, 4, 4));
+}
+
+TEST(GemmChecksTest, ParallelGemmRealAndComplexZeroMallocOverloadsAndFallback) {
+    KEISAN_CONTRACT("gemm.checks");
+    std::mt19937_64 rng(0x70617267656D6DULL);
+    std::uniform_real_distribution<double> dist(-1.25, 1.25);
+
+    const std::array<std::size_t, 5> thread_counts = {0, 1, 2, 4, 8};
+
+    // 1. Real double across raw scratch (unaligned +1), WorkspaceArena, MatrixView, NoAliasProxy.
+    {
+        constexpr std::size_t M = 73, N = 67, K = 31; // mnk = 151,621 >= kGemmParallelMinOps
+        const std::size_t lda = K + 2, ldb = N + 3, ldc = N + 4;
+        const keisan::GemmBlockParams params{
+            keisan::detail::gemm_default_mr<double>(),
+            keisan::detail::gemm_default_nr<double>(),
+            24, 16, 24
+        };
+        std::vector<double> A(M * lda, 0.0);
+        std::vector<double> B(K * ldb, 0.0);
+        std::vector<double> C0(M * ldc, 777.5);
+        for (std::size_t i = 0; i < M; ++i) {
+            for (std::size_t p = 0; p < K; ++p) A[i * lda + p] = dist(rng);
+        }
+        for (std::size_t p = 0; p < K; ++p) {
+            for (std::size_t j = 0; j < N; ++j) B[p * ldb + j] = dist(rng);
+        }
+        for (std::size_t i = 0; i < M; ++i) {
+            for (std::size_t j = 0; j < N; ++j) C0[i * ldc + j] = dist(rng);
+        }
+
+        // Single-thread reference.
+        std::vector<double> C_ref = C0;
+        std::vector<double> ref_scratch(keisan::gemm_scratch_size<double>(M, N, K, params));
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     M, N, K, 1.5, A.data(), lda, B.data(), ldb, -0.25, C_ref.data(), ldc,
+                     std::span<double>(ref_scratch), params);
+
+        keisan::MatrixView<const double> vA(A.data(), M, K, lda);
+        keisan::MatrixView<const double> vB(B.data(), K, N, ldb);
+
+        // Warm up the OpenMP thread pool for both 8 threads and runtime default (0)
+        // before ZeroMallocGuard so lazy runtime worker creation is not charged to keisan::gemm.
+        for (std::size_t warm_t : {std::size_t{8}, std::size_t{0}}) {
+            const std::size_t warm_need = keisan::gemm_scratch_size<double>(M, N, K, params, warm_t);
+            std::vector<double> warm_scratch(warm_need, 0.0);
+            std::vector<double> C_warm = C0;
+            keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                         M, N, K, 1.5, A.data(), lda, B.data(), ldb, -0.25, C_warm.data(), ldc,
+                         std::span<double>(warm_scratch), params, warm_t);
+        }
+
+        for (std::size_t t : thread_counts) {
+            const std::size_t need = keisan::gemm_scratch_size<double>(M, N, K, params, t);
+            std::vector<double> raw_scratch(need + 1, 0.0);
+            keisan::WorkspaceArena arena((need + 64) * sizeof(double));
+
+            std::vector<double> C_raw = C0;
+            std::vector<double> C_arena = C0;
+            std::vector<double> C_view = C0;
+            std::vector<double> C_noalias = C0;
+            std::vector<double> C_noalias_arena = C0;
+
+            keisan::MatrixView<double> vC_view(C_view.data(), M, N, ldc);
+            keisan::MatrixView<double> vC_na(C_noalias.data(), M, N, ldc);
+            keisan::MatrixView<double> vC_na_ar(C_noalias_arena.data(), M, N, ldc);
+
+            {
+                ZeroMallocGuard guard("parallel_gemm_double_raw");
+                keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                             M, N, K, 1.5, A.data(), lda, B.data(), ldb, -0.25, C_raw.data(), ldc,
+                             std::span<double>(raw_scratch.data() + 1, need), params, t);
+            }
+            {
+                ZeroMallocGuard guard("parallel_gemm_double_arena");
+                keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                             M, N, K, 1.5, A.data(), lda, B.data(), ldb, -0.25, C_arena.data(), ldc,
+                             arena, params, t);
+            }
+            {
+                ZeroMallocGuard guard("parallel_gemm_double_view");
+                keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                             1.5, vA, vB, -0.25, vC_view,
+                             std::span<double>(raw_scratch.data() + 1, need), params, t);
+            }
+            {
+                ZeroMallocGuard guard("parallel_gemm_double_noalias");
+                keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                             1.5, vA, vB, -0.25, keisan::noalias(vC_na),
+                             std::span<double>(raw_scratch.data() + 1, need), params, t);
+            }
+            {
+                ZeroMallocGuard guard("parallel_gemm_double_noalias_arena");
+                keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                             1.5, vA, vB, -0.25, keisan::noalias(vC_na_ar),
+                             arena, params, t);
+            }
+
+            for (std::size_t i = 0; i < M; ++i) {
+                for (std::size_t j = 0; j < N; ++j) {
+                    const std::size_t idx = i * ldc + j;
+                    EXPECT_NEAR(C_raw[idx], C_ref[idx], 1e-11);
+                    EXPECT_NEAR(C_arena[idx], C_ref[idx], 1e-11);
+                    EXPECT_NEAR(C_view[idx], C_ref[idx], 1e-11);
+                    EXPECT_NEAR(C_noalias[idx], C_ref[idx], 1e-11);
+                    EXPECT_NEAR(C_noalias_arena[idx], C_ref[idx], 1e-11);
+                }
+                for (std::size_t j = N; j < ldc; ++j) {
+                    const std::size_t idx = i * ldc + j;
+                    EXPECT_DOUBLE_EQ(C_raw[idx], 777.5);
+                    EXPECT_DOUBLE_EQ(C_noalias[idx], 777.5);
+                }
+            }
+        }
+
+        // Undersized scratch rejection when checks & exceptions are enabled.
+#if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
+        const std::size_t need4 = keisan::gemm_scratch_size<double>(M, N, K, params, 4);
+        std::vector<double> tiny_scratch(need4 - 1, 0.0);
+        std::vector<double> C_err = C0;
+        EXPECT_THROW(
+            keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                         M, N, K, 1.0, A.data(), lda, B.data(), ldb, 0.0, C_err.data(), ldc,
+                         std::span<double>(tiny_scratch), params, 4),
+            std::invalid_argument
+        );
+#endif
+    }
+
+    // 2. Complex planar std::complex<double> with ConjTrans across thread counts {1, 2, 4, 8}.
+    {
+        using C = std::complex<double>;
+        constexpr std::size_t M = 65, N = 53, K = 29; // mnk = 99,905 >= kGemmParallelMinOps
+        const keisan::GemmBlockParams params{
+            keisan::detail::gemm_default_mr<C>(),
+            keisan::detail::gemm_default_nr<C>(),
+            24, 16, 24
+        };
+        const C alpha(1.25, -0.5);
+        const C beta(-0.5, 0.75);
+        std::vector<C> A(K * M);
+        std::vector<C> B(N * K);
+        std::vector<C> C0(M * N);
+        for (auto& v : A) v = {dist(rng), dist(rng)};
+        for (auto& v : B) v = {dist(rng), dist(rng)};
+        for (auto& v : C0) v = {dist(rng), dist(rng)};
+
+        std::vector<C> C_ref = C0;
+        std::vector<C> ref_scratch(keisan::gemm_scratch_size<C>(M, N, K, params));
+        keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
+                     M, N, K, alpha, A.data(), M, B.data(), K, beta, C_ref.data(), N,
+                     std::span<C>(ref_scratch), params);
+
+        for (std::size_t t : {std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{8}}) {
+            const std::size_t need = keisan::gemm_scratch_size<C>(M, N, K, params, t);
+            std::vector<C> scratch(need);
+            std::vector<C> C_par = C0;
+            {
+                ZeroMallocGuard guard("parallel_gemm_complex_planar");
+                keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
+                             M, N, K, alpha, A.data(), M, B.data(), K, beta, C_par.data(), N,
+                             std::span<C>(scratch), params, t);
+            }
+            for (std::size_t idx = 0; idx < M * N; ++idx) {
+                expect_complex_elem_near(C_par[idx], C_ref[idx], 1e-11);
+            }
+        }
+    }
+
+    // 3. Aliased fallback (C == A) stays race-free and exact.
+#if !defined(KEISAN_STRICT_ZERO_MALLOC)
+    {
+        constexpr std::size_t N = 48; // mnk = 110,592 >= kGemmParallelMinOps
+        const auto params = keisan::default_gemm_block_params<double>();
+        std::vector<double> A0(N * N);
+        for (auto& v : A0) v = dist(rng);
+        std::vector<double> A_ref = A0;
+        std::vector<double> A_par = A0;
+        std::vector<double> ref_scratch(keisan::gemm_scratch_size<double>(N, N, N, params));
+        std::vector<double> par_scratch(keisan::gemm_scratch_size<double>(N, N, N, params, 4));
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     N, N, N, 1.25, A_ref.data(), N, A_ref.data(), N, -0.5, A_ref.data(), N,
+                     std::span<double>(ref_scratch), params);
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     N, N, N, 1.25, A_par.data(), N, A_par.data(), N, -0.5, A_par.data(), N,
+                     std::span<double>(par_scratch), params, 4);
+        for (std::size_t idx = 0; idx < N * N; ++idx) {
+            EXPECT_NEAR(A_par[idx], A_ref[idx], 1e-11);
+        }
+    }
+#endif
+
+    // 4. Below-threshold, small, and empty/zero-alpha fallbacks with ZeroMallocGuard.
+    {
+        const auto params = keisan::default_gemm_block_params<double>();
+        std::vector<double> A(24 * 24, 1.0);
+        std::vector<double> B(24 * 24, 2.0);
+        std::vector<double> C(24 * 24, 3.0);
+        std::vector<double> scratch(keisan::gemm_scratch_size<double>(24, 24, 24, params, 4));
+        ZeroMallocGuard guard("parallel_gemm_fallbacks");
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     24, 24, 24, 1.0, A.data(), 24, B.data(), 24, 1.0, C.data(), 24,
+                     std::span<double>(scratch), params, 4);
+        for (double v : C) EXPECT_DOUBLE_EQ(v, 51.0);
+
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     24, 24, 24, 0.0, A.data(), 24, B.data(), 24, 0.5, C.data(), 24,
+                     std::span<double>(scratch), params, 4);
+        for (double v : C) EXPECT_DOUBLE_EQ(v, 25.5);
+
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     0, 24, 24, 1.0,
+                     static_cast<const double*>(nullptr), 0,
+                     static_cast<const double*>(nullptr), 0,
+                     1.0, static_cast<double*>(nullptr), 0,
+                     std::span<double>(), params, 4);
+    }
+}
+
 } // namespace

@@ -1632,3 +1632,221 @@ TEST(EigenViewsTest, GemmComplexDoubleAndFloatAll9TransposeCombosVsEigen) {
     run_eigen_complex_gemm_suite<double>(0x7A67656D6D3737ULL);
     run_eigen_complex_gemm_suite<float>(0x6367656D6D3737ULL);
 }
+
+namespace {
+
+template<typename T>
+void run_eigen_parallel_gemm_suite(std::uint64_t seed) {
+    using namespace keisan_diff;
+    Rng rng(seed);
+    struct Shape { std::size_t m, n, k; };
+    const std::vector<Shape> shapes = {
+        // Above parallel threshold: multi-panel & odd/tail shapes
+        {97, 83, 29},
+        {65, 53, 31},
+        // Skewed wide/tall shapes
+        {1, 2048, 32},
+        {2048, 1, 32},
+        {3, 1025, 25},
+        {1025, 3, 25},
+        // Below-threshold and small fast-path fallback shapes
+        {33, 35, 29},
+        {5, 7, 9},
+    };
+    const std::array<std::size_t, 4> thread_counts = {1, 2, 4, 8};
+    const std::array<keisan::Transpose, 3> ops = {
+        keisan::Transpose::NoTrans,
+        keisan::Transpose::Trans,
+        keisan::Transpose::ConjTrans
+    };
+
+    const keisan::GemmBlockParams params{
+        keisan::detail::gemm_default_mr<T>(),
+        keisan::detail::gemm_default_nr<T>(),
+        24, 16, 64
+    };
+    const T sentinel = static_cast<T>(777.25);
+    const T qnan = std::numeric_limits<T>::quiet_NaN();
+
+    auto apply_op = [](const RowMajorMatrix<T>& M_in, keisan::Transpose op) -> RowMajorMatrix<T> {
+        return (op == keisan::Transpose::NoTrans) ? M_in : RowMajorMatrix<T>(M_in.transpose());
+    };
+
+    // 1. Skewed, regular, and fallback shapes across thread counts {1, 2, 4, 8}.
+    for (std::size_t si = 0; si < shapes.size(); ++si) {
+        const auto s = shapes[si];
+        const auto op_a = ops[si % 3];
+        const auto op_b = ops[(si + 1) % 3];
+        const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? s.m : s.k;
+        const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? s.k : s.m;
+        const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? s.k : s.n;
+        const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? s.n : s.k;
+        const std::size_t lda = a_cols + (si % 3);
+        const std::size_t ldb = b_cols + ((si + 1) % 3);
+        const std::size_t ldc = s.n + ((si + 2) % 4);
+
+        const auto A_eig = make_row_major_matrix<T>(rng, a_rows, a_cols, T{-1.25}, T{1.25});
+        const auto B_eig = make_row_major_matrix<T>(rng, b_rows, b_cols, T{-1.25}, T{1.25});
+        const auto C0_eig = make_row_major_matrix<T>(rng, s.m, s.n, T{-1.0}, T{1.0});
+
+        std::vector<T> A_buf(a_rows * lda, sentinel);
+        std::vector<T> B_buf(b_rows * ldb, sentinel);
+        std::vector<T> C_init(s.m * ldc, sentinel);
+        for (std::size_t i = 0; i < a_rows; ++i) {
+            for (std::size_t j = 0; j < a_cols; ++j) {
+                A_buf[i * lda + j] = A_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+            }
+        }
+        for (std::size_t i = 0; i < b_rows; ++i) {
+            for (std::size_t j = 0; j < b_cols; ++j) {
+                B_buf[i * ldb + j] = B_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+            }
+        }
+        const T alpha = static_cast<T>(1.25);
+        const T beta = (si % 2 == 0) ? T{0} : static_cast<T>(-0.5);
+        for (std::size_t i = 0; i < s.m; ++i) {
+            for (std::size_t j = 0; j < s.n; ++j) {
+                C_init[i * ldc + j] = (beta == T{0})
+                    ? qnan
+                    : C0_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+            }
+        }
+        const RowMajorMatrix<T> expected = (beta == T{0})
+            ? RowMajorMatrix<T>(alpha * (apply_op(A_eig, op_a) * apply_op(B_eig, op_b)))
+            : RowMajorMatrix<T>(alpha * (apply_op(A_eig, op_a) * apply_op(B_eig, op_b)) + beta * C0_eig);
+
+        const double base_tol = std::is_same_v<T, float> ? 1e-4 : 1e-11;
+        const Tolerance tol{
+            base_tol * std::max<double>(1.0, static_cast<double>(s.k) * 0.25),
+            base_tol * std::max<double>(1.0, std::sqrt(static_cast<double>(s.k)))
+        };
+
+        keisan::MatrixView<const T> vA(A_buf.data(), a_rows, a_cols, lda);
+        keisan::MatrixView<const T> vB(B_buf.data(), b_rows, b_cols, ldb);
+
+        for (std::size_t t : thread_counts) {
+            std::vector<T> C_buf = C_init;
+            const std::size_t need = keisan::gemm_scratch_size<T>(s.m, s.n, s.k, params, t);
+            if ((si + t) % 2 == 0) {
+                std::vector<T> scratch(need);
+                keisan::gemm(op_a, op_b, s.m, s.n, s.k, alpha, A_buf.data(), lda, B_buf.data(), ldb,
+                             beta, C_buf.data(), ldc, std::span<T>(scratch), params, t);
+            } else {
+                keisan::WorkspaceArena arena((need + 64) * sizeof(T));
+                keisan::MatrixView<T> vC(C_buf.data(), s.m, s.n, ldc);
+                keisan::gemm(op_a, op_b, alpha, vA, vB, beta, keisan::noalias(vC), arena, params, t);
+            }
+            keisan::MatrixView<const T> C_view(C_buf.data(), s.m, s.n, ldc);
+            expect_matrices_near(C_view, expected, tol, "parallel gemm vs Eigen");
+            for (std::size_t i = 0; i < s.m; ++i) {
+                for (std::size_t j = s.n; j < ldc; ++j) {
+                    EXPECT_EQ(C_buf[i * ldc + j], sentinel);
+                }
+            }
+        }
+    }
+
+    // 2. All 9 transpose combinations on a parallel-threshold shape with 4 threads.
+    constexpr std::size_t M = 65, N = 53, K = 31;
+    for (auto op_a : ops) {
+        for (auto op_b : ops) {
+            const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? M : K;
+            const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? K : M;
+            const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? K : N;
+            const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? N : K;
+            const auto A_eig = make_row_major_matrix<T>(rng, a_rows, a_cols, T{-1.0}, T{1.0});
+            const auto B_eig = make_row_major_matrix<T>(rng, b_rows, b_cols, T{-1.0}, T{1.0});
+            const auto C0_eig = make_row_major_matrix<T>(rng, M, N, T{-1.0}, T{1.0});
+            std::vector<T> A_buf(A_eig.data(), A_eig.data() + a_rows * a_cols);
+            std::vector<T> B_buf(B_eig.data(), B_eig.data() + b_rows * b_cols);
+            std::vector<T> C_buf(C0_eig.data(), C0_eig.data() + M * N);
+            const RowMajorMatrix<T> expected =
+                static_cast<T>(1.5) * (apply_op(A_eig, op_a) * apply_op(B_eig, op_b)) +
+                static_cast<T>(-0.25) * C0_eig;
+            const std::size_t need = keisan::gemm_scratch_size<T>(M, N, K, params, 4);
+            std::vector<T> scratch(need);
+            keisan::gemm(op_a, op_b, M, N, K, static_cast<T>(1.5), A_buf.data(), a_cols,
+                         B_buf.data(), b_cols, static_cast<T>(-0.25), C_buf.data(), N,
+                         std::span<T>(scratch), params, 4);
+            const double base_tol = std::is_same_v<T, float> ? 1e-4 : 1e-11;
+            const Tolerance tol{
+                base_tol * std::max<double>(1.0, static_cast<double>(K) * 0.25),
+                base_tol * std::max<double>(1.0, std::sqrt(static_cast<double>(K)))
+            };
+            expect_matrices_near(keisan::MatrixView<const T>(C_buf.data(), M, N), expected, tol,
+                                 "parallel gemm 9-combo vs Eigen");
+        }
+    }
+}
+
+template<typename Real>
+void run_eigen_parallel_complex_gemm_suite(std::uint64_t seed) {
+    using namespace keisan_diff;
+    using C = std::complex<Real>;
+    Rng rng(seed);
+    const keisan::GemmBlockParams params{
+        keisan::detail::gemm_default_mr<C>(),
+        keisan::detail::gemm_default_nr<C>(),
+        24, 16, 48
+    };
+    const std::array<std::size_t, 4> thread_counts = {1, 2, 4, 8};
+    const std::array<keisan::Transpose, 3> ops = {
+        keisan::Transpose::NoTrans,
+        keisan::Transpose::Trans,
+        keisan::Transpose::ConjTrans
+    };
+    constexpr std::size_t M = 65, N = 53, K = 29;
+    const C alpha(static_cast<Real>(1.25), static_cast<Real>(-0.5));
+    const C beta(static_cast<Real>(-0.5), static_cast<Real>(0.75));
+    const double base_tol = std::is_same_v<Real, float> ? 1e-4 : 1e-11;
+    const double tol = base_tol * std::max<double>(1.0, static_cast<double>(K) * 0.5);
+
+    auto apply_op = [](const RowMajorMatrix<C>& M_in, keisan::Transpose op) -> RowMajorMatrix<C> {
+        if (op == keisan::Transpose::NoTrans) return M_in;
+        if (op == keisan::Transpose::Trans) return RowMajorMatrix<C>(M_in.transpose());
+        return RowMajorMatrix<C>(M_in.adjoint());
+    };
+
+    for (std::size_t ci = 0; ci < 3; ++ci) {
+        const auto op_a = ops[ci];
+        const auto op_b = ops[(ci + 2) % 3];
+        const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? M : K;
+        const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? K : M;
+        const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? K : N;
+        const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? N : K;
+        const auto A_eig = make_complex_row_major_matrix<Real>(rng, a_rows, a_cols, Real{-1.0}, Real{1.0});
+        const auto B_eig = make_complex_row_major_matrix<Real>(rng, b_rows, b_cols, Real{-1.0}, Real{1.0});
+        const auto C0_eig = make_complex_row_major_matrix<Real>(rng, M, N, Real{-1.0}, Real{1.0});
+        std::vector<C> A_buf(A_eig.data(), A_eig.data() + a_rows * a_cols);
+        std::vector<C> B_buf(B_eig.data(), B_eig.data() + b_rows * b_cols);
+        std::vector<C> C_init(C0_eig.data(), C0_eig.data() + M * N);
+        const RowMajorMatrix<C> expected = alpha * (apply_op(A_eig, op_a) * apply_op(B_eig, op_b)) + beta * C0_eig;
+
+        for (std::size_t t : thread_counts) {
+            std::vector<C> C_buf = C_init;
+            const std::size_t need = keisan::gemm_scratch_size<C>(M, N, K, params, t);
+            std::vector<C> scratch(need);
+            keisan::gemm(op_a, op_b, M, N, K, alpha, A_buf.data(), a_cols, B_buf.data(), b_cols,
+                         beta, C_buf.data(), N, std::span<C>(scratch), params, t);
+            for (std::size_t i = 0; i < M; ++i) {
+                for (std::size_t j = 0; j < N; ++j) {
+                    expect_complex_near(
+                        C_buf[i * N + j],
+                        expected(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                        tol, "parallel complex gemm vs Eigen"
+                    );
+                }
+            }
+        }
+    }
+}
+
+} // namespace
+
+TEST(EigenViewsTest, ParallelGemmRealAndComplexVsEigenAcrossThreads) {
+    KEISAN_CONTRACT("gemm.checks");
+    run_eigen_parallel_gemm_suite<double>(0x64706172673738ULL);
+    run_eigen_parallel_gemm_suite<float>(0x73706172673738ULL);
+    run_eigen_parallel_complex_gemm_suite<double>(0x7A706172673738ULL);
+    run_eigen_parallel_complex_gemm_suite<float>(0x63706172673738ULL);
+}

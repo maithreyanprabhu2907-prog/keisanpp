@@ -16,6 +16,7 @@ namespace keisan::detail {
     inline constexpr std::size_t kGemmPanelAlignment = 64;
     inline constexpr std::size_t kGemmSmallMaxDim = 64;
     inline constexpr std::size_t kGemmSmallMaxOps = 2048;
+    inline constexpr std::size_t kGemmParallelMinOps = 65536;
 
     enum class GemmCheckStatus : std::uint8_t {
         ok = 0,
@@ -475,6 +476,288 @@ namespace keisan::detail {
         out_re_off = re_off;
         out_im_off = im_off;
         return GemmCheckStatus::ok;
+    }
+
+    // -----------------------------------------------------------------------
+    // Issue #78: Parallel GEMM per-thread scratch & disjoint tile partitioning
+    // -----------------------------------------------------------------------
+
+    [[nodiscard]] constexpr std::size_t gemm_ceil_div(
+        std::size_t num,
+        std::size_t den
+    ) noexcept {
+        if (den == 0 || num == 0) {
+            return 0;
+        }
+        return (num - 1) / den + 1;
+    }
+
+    struct GemmThreadScratchLayout {
+        GemmPanelLayout panel{};
+        std::size_t max_threads = 1;
+        std::size_t per_thread_elems = 0;
+        std::size_t total_elems = 0;
+    };
+
+    // Overflow-checked per-thread scratch sizing for parallel GEMM.
+    // max_threads == 0 normalizes to 1 in this pure leaf kernel (OpenMP wrappers
+    // resolve max_threads == 0 via omp_get_max_threads() before calling).
+    [[nodiscard]] constexpr GemmCheckStatus compute_gemm_thread_scratch_layout_checked(
+        std::size_t m,
+        std::size_t n,
+        std::size_t k,
+        std::size_t mr_in,
+        std::size_t nr_in,
+        std::size_t mc_in,
+        std::size_t kc_in,
+        std::size_t nc_in,
+        std::size_t max_threads,
+        GemmThreadScratchLayout& out
+    ) noexcept {
+        out = GemmThreadScratchLayout{};
+        const std::size_t threads = (max_threads == 0) ? 1 : max_threads;
+        GemmPanelLayout panel{};
+        const GemmCheckStatus st = compute_gemm_panel_layout_checked(
+            m, n, k, mr_in, nr_in, mc_in, kc_in, nc_in, panel
+        );
+        if (st != GemmCheckStatus::ok) {
+            return st;
+        }
+        out.panel = panel;
+        out.max_threads = threads;
+        if (panel.total_elems == 0) {
+            return GemmCheckStatus::ok;
+        }
+        std::size_t total = 0;
+        if (!gemm_checked_mul(threads, panel.total_elems, total)) {
+            out = GemmThreadScratchLayout{};
+            return GemmCheckStatus::overflow;
+        }
+        out.per_thread_elems = panel.total_elems;
+        out.total_elems = total;
+        return GemmCheckStatus::ok;
+    }
+
+    // Checked base offset for thread tid's private scratch slot [offset, offset + per_thread_elems).
+    // Guarantees tid < max_threads and zero overflow / out-of-bounds access.
+    [[nodiscard]] constexpr GemmCheckStatus gemm_thread_scratch_offset_checked(
+        std::size_t tid,
+        std::size_t max_threads,
+        std::size_t per_thread_elems,
+        std::size_t total_elems,
+        std::size_t& out_offset
+    ) noexcept {
+        out_offset = 0;
+        if (max_threads == 0 || tid >= max_threads) {
+            return GemmCheckStatus::invalid_dimension;
+        }
+        std::size_t offset = 0;
+        std::size_t end = 0;
+        if (!gemm_checked_mul(tid, per_thread_elems, offset) ||
+            !gemm_checked_add(offset, per_thread_elems, end)) {
+            return GemmCheckStatus::overflow;
+        }
+        if (end > total_elems) {
+            return GemmCheckStatus::buffer_too_small;
+        }
+        out_offset = offset;
+        return GemmCheckStatus::ok;
+    }
+
+    struct GemmParallelTileGrid {
+        std::size_t m = 0;
+        std::size_t n = 0;
+        std::size_t tile_m = 0;
+        std::size_t tile_n = 0;
+        std::size_t num_ic = 0;
+        std::size_t num_jc = 0;
+        std::size_t num_tiles = 0;
+    };
+
+    struct GemmPanelTile {
+        std::size_t jc_idx = 0;
+        std::size_t ic_idx = 0;
+        std::size_t ic = 0;
+        std::size_t jc = 0;
+        std::size_t mb = 0;
+        std::size_t nb = 0;
+    };
+
+    // Computes a deterministic 2D grid of disjoint (jc, ic) output panel tiles.
+    // Every tile satisfies mb <= mc and nb <= nc so packing fits within a single
+    // thread's panel scratch slot without reallocation or cross-thread sharing.
+    // When max_threads > 1 and the default macro-panel grid has fewer tiles than
+    // threads, tiles are refined along ic first (cache-line friendly for row-major C)
+    // and then along jc (for skewed wide-N matrices) on MR / NR boundaries.
+    [[nodiscard]] constexpr GemmCheckStatus compute_gemm_parallel_tile_grid_checked(
+        std::size_t m,
+        std::size_t n,
+        std::size_t k,
+        std::size_t mr_in,
+        std::size_t nr_in,
+        std::size_t mc_in,
+        std::size_t kc_in,
+        std::size_t nc_in,
+        std::size_t max_threads,
+        GemmParallelTileGrid& out
+    ) noexcept {
+        out = GemmParallelTileGrid{};
+        GemmPanelLayout layout{};
+        const GemmCheckStatus st = compute_gemm_panel_layout_checked(
+            m, n, k, mr_in, nr_in, mc_in, kc_in, nc_in, layout
+        );
+        if (st != GemmCheckStatus::ok) {
+            return st;
+        }
+        if (m == 0 || n == 0 || k == 0) {
+            return GemmCheckStatus::ok;
+        }
+
+        const std::size_t want_threads = (max_threads <= 1) ? 1 : max_threads;
+        std::size_t tile_m = layout.mc;
+        std::size_t tile_n = layout.nc;
+        std::size_t num_ic = gemm_ceil_div(m, tile_m);
+        std::size_t num_jc = gemm_ceil_div(n, tile_n);
+
+        if (want_threads > 1 && num_ic < gemm_ceil_div(want_threads, num_jc)) {
+            const std::size_t need_ic = gemm_ceil_div(want_threads, num_jc);
+            const std::size_t max_ic_strips = gemm_ceil_div(m, layout.mr);
+            const std::size_t target_ic = std::min(need_ic, max_ic_strips);
+            if (target_ic > num_ic) {
+                const std::size_t raw_strips = gemm_ceil_div(max_ic_strips, target_ic);
+                std::size_t cand_m = 0;
+                if (gemm_checked_mul(raw_strips, layout.mr, cand_m)) {
+                    tile_m = std::min(layout.mc, std::max(layout.mr, cand_m));
+                    num_ic = gemm_ceil_div(m, tile_m);
+                }
+            }
+        }
+
+        if (want_threads > 1 && num_jc < gemm_ceil_div(want_threads, num_ic)) {
+            const std::size_t need_jc = gemm_ceil_div(want_threads, num_ic);
+            const std::size_t max_jc_strips = gemm_ceil_div(n, layout.nr);
+            const std::size_t target_jc = std::min(need_jc, max_jc_strips);
+            if (target_jc > num_jc) {
+                const std::size_t raw_strips = gemm_ceil_div(max_jc_strips, target_jc);
+                std::size_t cand_n = 0;
+                if (gemm_checked_mul(raw_strips, layout.nr, cand_n)) {
+                    tile_n = std::min(layout.nc, std::max(layout.nr, cand_n));
+                    num_jc = gemm_ceil_div(n, tile_n);
+                }
+            }
+        }
+
+        std::size_t num_tiles = 0;
+        if (!gemm_checked_mul(num_ic, num_jc, num_tiles)) {
+            return GemmCheckStatus::overflow;
+        }
+
+        out.m = m;
+        out.n = n;
+        out.tile_m = tile_m;
+        out.tile_n = tile_n;
+        out.num_ic = num_ic;
+        out.num_jc = num_jc;
+        out.num_tiles = num_tiles;
+        return GemmCheckStatus::ok;
+    }
+
+    // Maps linear tile index in [0, grid.num_tiles) in jc-major order
+    // (tile_idx = jc_idx * num_ic + ic_idx) to output rectangle [ic, ic+mb) x [jc, jc+nb).
+    [[nodiscard]] constexpr GemmCheckStatus gemm_panel_tile_from_index_checked(
+        const GemmParallelTileGrid& grid,
+        std::size_t tile_idx,
+        GemmPanelTile& out
+    ) noexcept {
+        out = GemmPanelTile{};
+        if (grid.tile_m == 0 || grid.tile_n == 0 ||
+            grid.num_ic == 0 || grid.num_jc == 0 ||
+            tile_idx >= grid.num_tiles) {
+            return GemmCheckStatus::invalid_dimension;
+        }
+        const std::size_t jc_idx = tile_idx / grid.num_ic;
+        const std::size_t ic_idx = tile_idx % grid.num_ic;
+        std::size_t ic = 0;
+        std::size_t jc = 0;
+        if (!gemm_checked_mul(ic_idx, grid.tile_m, ic) ||
+            !gemm_checked_mul(jc_idx, grid.tile_n, jc) ||
+            ic >= grid.m || jc >= grid.n) {
+            return GemmCheckStatus::overflow;
+        }
+        out.jc_idx = jc_idx;
+        out.ic_idx = ic_idx;
+        out.ic = ic;
+        out.jc = jc;
+        out.mb = std::min(grid.tile_m, grid.m - ic);
+        out.nb = std::min(grid.tile_n, grid.n - jc);
+        return GemmCheckStatus::ok;
+    }
+
+    // Pure disjointness predicate for two output matrix tiles (overflow-free).
+    [[nodiscard]] constexpr bool gemm_panel_tiles_disjoint(
+        const GemmPanelTile& a,
+        const GemmPanelTile& b
+    ) noexcept {
+        const bool m_disjoint =
+            (a.ic <= b.ic && a.mb <= b.ic - a.ic) ||
+            (b.ic <= a.ic && b.mb <= a.ic - b.ic);
+        const bool n_disjoint =
+            (a.jc <= b.jc && a.nb <= b.jc - a.jc) ||
+            (b.jc <= a.jc && b.nb <= a.jc - b.jc);
+        return m_disjoint || n_disjoint;
+    }
+
+    // Deterministic contiguous partition of [0, num_tiles) across num_threads workers.
+    // Guarantees pairwise disjoint ranges whose union equals [0, num_tiles).
+    [[nodiscard]] constexpr GemmCheckStatus gemm_thread_tile_range_checked(
+        std::size_t num_tiles,
+        std::size_t num_threads,
+        std::size_t tid,
+        std::size_t& out_begin,
+        std::size_t& out_end
+    ) noexcept {
+        out_begin = 0;
+        out_end = 0;
+        if (num_threads == 0 || tid >= num_threads) {
+            return GemmCheckStatus::invalid_dimension;
+        }
+        const std::size_t base = num_tiles / num_threads;
+        const std::size_t rem = num_tiles % num_threads;
+        const std::size_t extra_before = std::min(tid, rem);
+        const std::size_t count = base + ((tid < rem) ? 1 : 0);
+        std::size_t begin = 0;
+        std::size_t end = 0;
+        if (!gemm_checked_mul(tid, base, begin) ||
+            !gemm_checked_add(begin, extra_before, begin) ||
+            !gemm_checked_add(begin, count, end)) {
+            return GemmCheckStatus::overflow;
+        }
+        out_begin = begin;
+        out_end = end;
+        return GemmCheckStatus::ok;
+    }
+
+    // Overflow-checked threshold predicate for OpenMP parallel GEMM execution.
+    [[nodiscard]] constexpr bool gemm_should_use_parallel(
+        std::size_t m,
+        std::size_t n,
+        std::size_t k,
+        std::size_t num_threads,
+        std::size_t num_tiles,
+        std::size_t min_ops = kGemmParallelMinOps
+    ) noexcept {
+        if (m == 0 || n == 0 || k == 0 || num_threads <= 1 || num_tiles <= 1) {
+            return false;
+        }
+        if (gemm_should_use_small_fast_path(m, n, k)) {
+            return false;
+        }
+        std::size_t mn = 0;
+        std::size_t mnk = 0;
+        if (!gemm_checked_mul(m, n, mn) || !gemm_checked_mul(mn, k, mnk)) {
+            return true;
+        }
+        return mnk >= min_ops;
     }
 
 } // namespace keisan::detail

@@ -560,6 +560,286 @@ namespace keisan {
         }
 
         template<typename T>
+        inline void gemm_parallel_noalias_exec(
+            Transpose op_a,
+            Transpose op_b,
+            std::size_t m,
+            std::size_t n,
+            std::size_t k,
+            T alpha,
+            const T* A,
+            std::size_t lda,
+            const T* B,
+            std::size_t ldb,
+            T beta,
+            T* KEISAN_RESTRICT C,
+            std::size_t ldc,
+            T* scratch_ptr,
+            std::size_t scratch_size,
+            std::size_t per_thread_elems,
+            std::size_t panel_a_elems,
+            std::size_t panel_b_elems,
+            const GemmBlockParams& eff,
+            const GemmParallelTileGrid& grid,
+            std::size_t run_threads
+        ) noexcept {
+            if (m == 0 || n == 0) {
+                return;
+            }
+            if (k == 0 || alpha == T{0}) {
+                gemm_scale_tile_zero_alpha(m, n, beta, C, ldc);
+                return;
+            }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            #pragma omp parallel num_threads(static_cast<int>(run_threads))
+            {
+                const std::size_t active_threads =
+                    static_cast<std::size_t>(std::max(1, omp_get_num_threads()));
+                const std::size_t tid = static_cast<std::size_t>(omp_get_thread_num());
+                std::size_t slot_off = 0;
+                std::size_t tile_begin = 0;
+                std::size_t tile_end = 0;
+                if (gemm_thread_scratch_offset_checked(
+                        tid, run_threads, per_thread_elems, scratch_size, slot_off
+                    ) == GemmCheckStatus::ok &&
+                    gemm_thread_tile_range_checked(
+                        grid.num_tiles, active_threads, tid, tile_begin, tile_end
+                    ) == GemmCheckStatus::ok &&
+                    tile_begin < tile_end) {
+                    T* thread_buf = scratch_ptr + slot_off;
+                    std::size_t a_off = 0;
+                    std::size_t b_off = panel_a_elems;
+                    if (gemm_align_panel_offsets_checked(
+                            static_cast<std::size_t>(reinterpret_cast<std::uintptr_t>(thread_buf)),
+                            sizeof(T),
+                            panel_a_elems,
+                            panel_b_elems,
+                            per_thread_elems,
+                            kGemmPanelAlignment,
+                            a_off,
+                            b_off
+                        ) != GemmCheckStatus::ok) {
+                        a_off = 0;
+                        b_off = panel_a_elems;
+                    }
+                    T* pack_a = thread_buf + a_off;
+                    T* pack_b = thread_buf + b_off;
+                    for (std::size_t tile_idx = tile_begin; tile_idx < tile_end; ++tile_idx) {
+                        GemmPanelTile tile{};
+                        if (gemm_panel_tile_from_index_checked(grid, tile_idx, tile) !=
+                            GemmCheckStatus::ok) {
+                            break;
+                        }
+                        const T* A_sub = (op_a == Transpose::NoTrans)
+                            ? (A + tile.ic * lda)
+                            : (A + tile.ic);
+                        const T* B_sub = (op_b == Transpose::NoTrans)
+                            ? (B + tile.jc)
+                            : (B + tile.jc * ldb);
+                        T* C_sub = C + tile.ic * ldc + tile.jc;
+                        const GemmBlockParams tile_params{
+                            eff.mr, eff.nr, tile.mb, eff.kc, tile.nb
+                        };
+                        gemm_blocked_noalias(
+                            op_a, op_b, tile.mb, tile.nb, k,
+                            alpha, A_sub, lda, B_sub, ldb,
+                            beta, C_sub, ldc,
+                            pack_a, pack_b, tile_params
+                        );
+                    }
+                }
+            }
+#else
+            (void)scratch_size; (void)per_thread_elems; (void)panel_b_elems;
+            (void)grid; (void)run_threads;
+            gemm_blocked_noalias(
+                op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                scratch_ptr, scratch_ptr + panel_a_elems, eff
+            );
+#endif
+        }
+
+        template<typename T>
+        inline void gemm_noalias_with_panels_parallel(
+            Transpose op_a,
+            Transpose op_b,
+            std::size_t m,
+            std::size_t n,
+            std::size_t k,
+            T alpha,
+            const T* A,
+            std::size_t lda,
+            const T* B,
+            std::size_t ldb,
+            T beta,
+            T* C,
+            std::size_t ldc,
+            std::span<T> scratch,
+            const GemmThreadScratchLayout& tlayout,
+            std::size_t req_threads
+        ) noexcept {
+#if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
+            const std::size_t a_rows = (op_a == Transpose::NoTrans) ? m : k;
+            const std::size_t a_cols = (op_a == Transpose::NoTrans) ? k : m;
+            const std::size_t b_rows = (op_b == Transpose::NoTrans) ? k : n;
+            const std::size_t b_cols = (op_b == Transpose::NoTrans) ? n : k;
+            std::size_t a_bytes = 0;
+            std::size_t b_bytes = 0;
+            std::size_t c_bytes = 0;
+            const bool a_ok = view_byte_span_2d_checked(a_rows, a_cols, lda, sizeof(T), a_bytes) == ViewSpanStatus::ok;
+            const bool b_ok = view_byte_span_2d_checked(b_rows, b_cols, ldb, sizeof(T), b_bytes) == ViewSpanStatus::ok;
+            const bool c_ok = view_byte_span_2d_checked(m, n, ldc, sizeof(T), c_bytes) == ViewSpanStatus::ok;
+            assert(a_ok && b_ok && c_ok && "keisan: gemm byte span overflow");
+            KEISAN_ASSERT_NO_ALIAS(C, c_bytes, A, a_bytes);
+            KEISAN_ASSERT_NO_ALIAS(C, c_bytes, B, b_bytes);
+#endif
+            const GemmBlockParams eff{
+                tlayout.panel.mr, tlayout.panel.nr,
+                tlayout.panel.mc, tlayout.panel.kc, tlayout.panel.nc
+            };
+            if (gemm_should_use_small_fast_path(m, n, k)) {
+                gemm_small_noalias(
+                    op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc
+                );
+                return;
+            }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            GemmParallelTileGrid grid{};
+            const bool grid_ok = compute_gemm_parallel_tile_grid_checked(
+                m, n, k, eff.mr, eff.nr, eff.mc, eff.kc, eff.nc, req_threads, grid
+            ) == GemmCheckStatus::ok;
+            constexpr std::size_t kMaxOmpThreads =
+                static_cast<std::size_t>(std::numeric_limits<int>::max());
+            const std::size_t run_threads =
+                std::min(std::min(req_threads, grid.num_tiles), kMaxOmpThreads);
+            if (grid_ok && gemm_should_use_parallel(m, n, k, run_threads, grid.num_tiles)) {
+                gemm_parallel_noalias_exec(
+                    op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                    scratch.data(), scratch.size(), tlayout.per_thread_elems,
+                    tlayout.panel.pack_a_elems, tlayout.panel.pack_b_elems,
+                    eff, grid, run_threads
+                );
+                return;
+            }
+#else
+            (void)req_threads;
+#endif
+            std::size_t a_off = 0;
+            std::size_t b_off = tlayout.panel.pack_a_elems;
+            if (scratch.data() != nullptr) {
+                if (gemm_align_panel_offsets_checked(
+                        static_cast<std::size_t>(reinterpret_cast<std::uintptr_t>(scratch.data())),
+                        sizeof(T),
+                        tlayout.panel.pack_a_elems,
+                        tlayout.panel.pack_b_elems,
+                        tlayout.per_thread_elems,
+                        kGemmPanelAlignment,
+                        a_off,
+                        b_off
+                    ) != GemmCheckStatus::ok) {
+                    a_off = 0;
+                    b_off = tlayout.panel.pack_a_elems;
+                }
+            }
+            gemm_blocked_noalias(
+                op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                scratch.data() + a_off, scratch.data() + b_off, eff
+            );
+        }
+
+        template<typename T>
+        inline void gemm_dispatch_with_panels_parallel(
+            Transpose op_a,
+            Transpose op_b,
+            std::size_t m,
+            std::size_t n,
+            std::size_t k,
+            T alpha,
+            const T* A,
+            std::size_t lda,
+            const T* B,
+            std::size_t ldb,
+            T beta,
+            T* C,
+            std::size_t ldc,
+            std::span<T> scratch,
+            const GemmThreadScratchLayout& tlayout,
+            std::size_t req_threads
+        ) {
+            const GemmBlockParams eff{
+                tlayout.panel.mr, tlayout.panel.nr,
+                tlayout.panel.mc, tlayout.panel.kc, tlayout.panel.nc
+            };
+            const bool use_small = gemm_should_use_small_fast_path(m, n, k);
+            if (use_small) {
+                gemm_dispatch_with_panels(
+                    op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                    static_cast<T*>(nullptr), static_cast<T*>(nullptr), eff
+                );
+                return;
+            }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            const std::size_t a_rows = (op_a == Transpose::NoTrans) ? m : k;
+            const std::size_t a_cols = (op_a == Transpose::NoTrans) ? k : m;
+            const std::size_t b_rows = (op_b == Transpose::NoTrans) ? k : n;
+            const std::size_t b_cols = (op_b == Transpose::NoTrans) ? n : k;
+            std::size_t a_bytes = 0;
+            std::size_t b_bytes = 0;
+            std::size_t c_bytes = 0;
+            const ViewSpanStatus a_st = view_byte_span_2d_checked(a_rows, a_cols, lda, sizeof(T), a_bytes);
+            const ViewSpanStatus b_st = view_byte_span_2d_checked(b_rows, b_cols, ldb, sizeof(T), b_bytes);
+            const ViewSpanStatus c_st = view_byte_span_2d_checked(m, n, ldc, sizeof(T), c_bytes);
+            const bool aliases =
+                check_view_disjoint(reinterpret_cast<std::uintptr_t>(C), c_bytes, c_st,
+                                    reinterpret_cast<std::uintptr_t>(A), a_bytes, a_st) != AliasPreconditionStatus::ok ||
+                check_view_disjoint(reinterpret_cast<std::uintptr_t>(C), c_bytes, c_st,
+                                    reinterpret_cast<std::uintptr_t>(B), b_bytes, b_st) != AliasPreconditionStatus::ok;
+            if (!aliases) {
+                GemmParallelTileGrid grid{};
+                const bool grid_ok = compute_gemm_parallel_tile_grid_checked(
+                    m, n, k, eff.mr, eff.nr, eff.mc, eff.kc, eff.nc, req_threads, grid
+                ) == GemmCheckStatus::ok;
+                constexpr std::size_t kMaxOmpThreads =
+                    static_cast<std::size_t>(std::numeric_limits<int>::max());
+                const std::size_t run_threads =
+                    std::min(std::min(req_threads, grid.num_tiles), kMaxOmpThreads);
+                if (grid_ok && gemm_should_use_parallel(m, n, k, run_threads, grid.num_tiles)) {
+                    gemm_parallel_noalias_exec(
+                        op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                        scratch.data(), scratch.size(), tlayout.per_thread_elems,
+                        tlayout.panel.pack_a_elems, tlayout.panel.pack_b_elems,
+                        eff, grid, run_threads
+                    );
+                    return;
+                }
+            }
+#else
+            (void)req_threads;
+#endif
+            std::size_t a_off = 0;
+            std::size_t b_off = tlayout.panel.pack_a_elems;
+            if (scratch.data() != nullptr) {
+                if (gemm_align_panel_offsets_checked(
+                        static_cast<std::size_t>(reinterpret_cast<std::uintptr_t>(scratch.data())),
+                        sizeof(T),
+                        tlayout.panel.pack_a_elems,
+                        tlayout.panel.pack_b_elems,
+                        tlayout.per_thread_elems,
+                        kGemmPanelAlignment,
+                        a_off,
+                        b_off
+                    ) != GemmCheckStatus::ok) {
+                    a_off = 0;
+                    b_off = tlayout.panel.pack_a_elems;
+                }
+            }
+            gemm_dispatch_with_panels(
+                op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                scratch.data() + a_off, scratch.data() + b_off, eff
+            );
+        }
+
+        template<typename T>
         [[nodiscard]] constexpr std::size_t gemm_aligned_panel_need(
             std::size_t pack_a_elems,
             std::size_t pack_b_elems,
@@ -834,6 +1114,130 @@ namespace keisan {
             gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
                  std::span<T>(heap_buf.get(), layout.total_elems), params);
         }
+#endif
+    }
+
+    // Zero-allocation OpenMP parallel Level-3 BLAS GEMM using caller-provided
+    // per-thread scratch span. scratch.size() must be >=
+    // gemm_scratch_size<T>(m, n, k, params, max_threads).
+    // Falls back cleanly to serial execution when OpenMP is disabled,
+    // max_threads == 1, problem size is below threshold, or C aliases A/B.
+    template<typename T>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        std::size_t m,
+        std::size_t n,
+        std::size_t k,
+        T alpha,
+        const T* A,
+        std::size_t lda,
+        const T* B,
+        std::size_t ldb,
+        T beta,
+        T* C,
+        std::size_t ldc,
+        std::span<T> scratch,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        detail::gemm_validate(op_a, op_b, m, n, k, A, lda, B, ldb, C, ldc);
+        if (m == 0 || n == 0) {
+            return;
+        }
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C, ldc);
+            return;
+        }
+        const std::size_t req_threads = detail::gemm_resolve_max_threads(max_threads);
+        detail::GemmThreadScratchLayout tlayout{};
+        if (detail::compute_gemm_thread_scratch_layout_checked(
+                m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc,
+                req_threads, tlayout
+            ) != detail::GemmCheckStatus::ok) [[unlikely]] {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::overflow_error, "keisan: gemm parallel scratch size overflow");
+#endif
+            return;
+        }
+#if !defined(KEISAN_NO_CHECKS)
+        if (detail::check_gemm_scratch_capacity(scratch.size(), tlayout.total_elems) !=
+            detail::GemmCheckStatus::ok) {
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm parallel scratch span too small");
+            return;
+        }
+#endif
+        detail::gemm_dispatch_with_panels_parallel(
+            op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+            scratch, tlayout, req_threads
+        );
+    }
+
+    // Zero-allocation OpenMP parallel Level-3 BLAS GEMM backed by WorkspaceArena
+    // (scoped restore). Falls back cleanly to single-thread GEMM when OpenMP is
+    // disabled, max_threads == 1, or problem size is below the parallel threshold.
+    template<typename T>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        std::size_t m,
+        std::size_t n,
+        std::size_t k,
+        T alpha,
+        const T* A,
+        std::size_t lda,
+        const T* B,
+        std::size_t ldb,
+        T beta,
+        T* C,
+        std::size_t ldc,
+        WorkspaceArena& arena,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        detail::gemm_validate(op_a, op_b, m, n, k, A, lda, B, ldb, C, ldc);
+        if (m == 0 || n == 0) {
+            return;
+        }
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C, ldc);
+            return;
+        }
+        if (detail::gemm_should_use_small_fast_path(m, n, k)) {
+            detail::gemm_dispatch_with_panels(
+                op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc,
+                static_cast<T*>(nullptr), static_cast<T*>(nullptr), params
+            );
+            return;
+        }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+        const std::size_t req_threads = detail::gemm_resolve_max_threads(max_threads);
+        if (req_threads <= 1) {
+            gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, arena, params);
+            return;
+        }
+        detail::GemmParallelTileGrid grid{};
+        const bool grid_ok = detail::compute_gemm_parallel_tile_grid_checked(
+            m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc, req_threads, grid
+        ) == detail::GemmCheckStatus::ok;
+        constexpr std::size_t kMaxOmpThreads =
+            static_cast<std::size_t>(std::numeric_limits<int>::max());
+        const std::size_t run_threads =
+            std::min(std::min(req_threads, grid.num_tiles), kMaxOmpThreads);
+        if (!grid_ok || !detail::gemm_should_use_parallel(m, n, k, run_threads, grid.num_tiles)) {
+            gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, arena, params);
+            return;
+        }
+        const std::size_t need = gemm_scratch_size<T>(m, n, k, params, run_threads);
+        auto scope = arena.scope();
+        std::span<T> scratch = arena.allocate<T>(need);
+        if (scratch.size() < need) {
+            return;
+        }
+        gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, scratch, params, run_threads);
+#else
+        (void)max_threads;
+        gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, arena, params);
 #endif
     }
 

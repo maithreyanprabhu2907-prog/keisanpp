@@ -15,6 +15,10 @@
 #include <stdexcept>
 #include <type_traits>
 
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+#include <omp.h>
+#endif
+
 namespace keisan {
 
     enum class Transpose : std::uint8_t {
@@ -451,6 +455,48 @@ namespace keisan {
             ) != detail::GemmCheckStatus::ok) {
 #if !defined(KEISAN_NO_CHECKS)
             KEISAN_THROW_OR_ABORT(std::length_error, "keisan: gemm scratch size overflow");
+#endif
+            return 0;
+        }
+        return layout.total_elems;
+    }
+
+    namespace detail {
+
+        [[nodiscard]] inline std::size_t gemm_resolve_max_threads(
+            std::size_t max_threads
+        ) noexcept {
+            if (max_threads != 0) {
+                return max_threads;
+            }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+            return static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
+#else
+            return 1;
+#endif
+        }
+
+    } // namespace detail
+
+    // Returns the number of T elements required in caller scratch for parallel GEMM
+    // with up to max_threads worker threads (max_threads == 0 resolves to
+    // omp_get_max_threads() when OpenMP is enabled, else 1).
+    // Throws/aborts on overflow when checks are enabled.
+    template<typename T>
+    [[nodiscard]] inline std::size_t gemm_scratch_size(
+        std::size_t m,
+        std::size_t n,
+        std::size_t k,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        const std::size_t threads = detail::gemm_resolve_max_threads(max_threads);
+        detail::GemmThreadScratchLayout layout{};
+        if (detail::compute_gemm_thread_scratch_layout_checked(
+                m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc, threads, layout
+            ) != detail::GemmCheckStatus::ok) {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::length_error, "keisan: gemm parallel scratch size overflow");
 #endif
             return 0;
         }

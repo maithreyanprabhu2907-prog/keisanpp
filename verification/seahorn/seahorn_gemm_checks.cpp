@@ -12,6 +12,25 @@ bool nd_bool(void);
 
 #define sassert(cond) do { if (!(cond)) __VERIFIER_error(); } while (0)
 
+template<std::size_t Threads>
+static void check_gemm_thread_layout_const(
+    std::size_t cm, std::size_t cn, std::size_t ck
+) noexcept {
+    keisan::detail::GemmThreadScratchLayout tl{};
+    if (keisan::detail::compute_gemm_thread_scratch_layout_checked(
+            cm, cn, ck, 4, 8, 96, 256, 1024, Threads, tl
+        ) == keisan::detail::GemmCheckStatus::ok) {
+        if (cm == 0 || cn == 0 || ck == 0) {
+            sassert(tl.total_elems == 0);
+        } else {
+            sassert(tl.max_threads == Threads);
+            sassert(tl.per_thread_elems == tl.panel.total_elems);
+            sassert(tl.total_elems >= tl.per_thread_elems);
+            sassert(tl.total_elems == Threads * tl.per_thread_elems);
+        }
+    }
+}
+
 int main() {
     const std::size_t sel =
 #if defined(KEISAN_GEMM_CHECKS_CASE)
@@ -273,6 +292,112 @@ int main() {
             sassert(sym_im_off - sym_re_off == 4 * sym_kc);
             sassert(sym_re_off < 32 * sym_kc);
             sassert(sym_im_off < 32 * sym_kc);
+        }
+    } else if (sel == 6) {
+        // 7. Parallel GEMM per-thread scratch layout, slot disjointness, and
+        //    overflow leaf checks. Thread counts are compile-time constants so
+        //    no runtime-merged phi reaches nonlinear 64-bit multiplication.
+        const std::size_t m = nd_size_t();
+        const std::size_t n = nd_size_t();
+        const std::size_t k = nd_size_t();
+
+        check_gemm_thread_layout_const<1>(m, n, k);
+        check_gemm_thread_layout_const<2>(m, n, k);
+        check_gemm_thread_layout_const<4>(m, n, k);
+        check_gemm_thread_layout_const<8>(m, n, k);
+
+        // Pairwise disjointness and bounds for per-thread scratch slots (T=4, linear constant tids).
+        const std::size_t per_thread = nd_size_t();
+        const std::size_t total = nd_size_t();
+        std::size_t off0 = 0, off1 = 0, off2 = 0, off3 = 0;
+        const auto s0 = keisan::detail::gemm_thread_scratch_offset_checked(0, 4, per_thread, total, off0);
+        const auto s1 = keisan::detail::gemm_thread_scratch_offset_checked(1, 4, per_thread, total, off1);
+        const auto s2 = keisan::detail::gemm_thread_scratch_offset_checked(2, 4, per_thread, total, off2);
+        const auto s3 = keisan::detail::gemm_thread_scratch_offset_checked(3, 4, per_thread, total, off3);
+        if (s0 == keisan::detail::GemmCheckStatus::ok &&
+            s1 == keisan::detail::GemmCheckStatus::ok &&
+            s2 == keisan::detail::GemmCheckStatus::ok &&
+            s3 == keisan::detail::GemmCheckStatus::ok) {
+            sassert(off0 == 0);
+            sassert(off0 <= off1 && per_thread <= off1 - off0);
+            sassert(off1 <= off2 && per_thread <= off2 - off1);
+            sassert(off2 <= off3 && per_thread <= off3 - off2);
+            sassert(off3 <= total && per_thread <= total - off3);
+        }
+
+        // Reject out-of-range thread id tid >= max_threads.
+        std::size_t bad_off = 0;
+        sassert(keisan::detail::gemm_thread_scratch_offset_checked(4, 4, per_thread, total, bad_off) ==
+                keisan::detail::GemmCheckStatus::invalid_dimension);
+        sassert(keisan::detail::gemm_thread_scratch_offset_checked(0, 0, per_thread, total, bad_off) ==
+                keisan::detail::GemmCheckStatus::invalid_dimension);
+
+        // Parallel threshold predicate invariant.
+        if (keisan::detail::gemm_should_use_parallel(m, n, k, 4, 4)) {
+            sassert(m > 0 && n > 0 && k > 0);
+            sassert(!keisan::detail::gemm_should_use_small_fast_path(m, n, k));
+        }
+    } else if (sel == 7) {
+        // 8. Parallel GEMM tile ownership disjointness and static thread-range
+        //    partitioning (linearized with compile-time power-of-two constants).
+        const std::size_t num_tiles = nd_size_t();
+
+        // num_threads = 2: exact contiguous coverage of [0, num_tiles).
+        std::size_t b2_0 = 0, e2_0 = 0, b2_1 = 0, e2_1 = 0;
+        if (keisan::detail::gemm_thread_tile_range_checked(num_tiles, 2, 0, b2_0, e2_0) ==
+                keisan::detail::GemmCheckStatus::ok &&
+            keisan::detail::gemm_thread_tile_range_checked(num_tiles, 2, 1, b2_1, e2_1) ==
+                keisan::detail::GemmCheckStatus::ok) {
+            sassert(b2_0 == 0);
+            sassert(b2_0 <= e2_0);
+            sassert(e2_0 == b2_1);
+            sassert(b2_1 <= e2_1);
+            sassert(e2_1 == num_tiles);
+            sassert((e2_0 - b2_0) >= (e2_1 - b2_1));
+            sassert((e2_0 - b2_0) - (e2_1 - b2_1) <= 1);
+        }
+
+        // num_threads = 4: exact contiguous coverage of [0, num_tiles).
+        std::size_t b4_0 = 0, e4_0 = 0, b4_1 = 0, e4_1 = 0;
+        std::size_t b4_2 = 0, e4_2 = 0, b4_3 = 0, e4_3 = 0;
+        if (keisan::detail::gemm_thread_tile_range_checked(num_tiles, 4, 0, b4_0, e4_0) ==
+                keisan::detail::GemmCheckStatus::ok &&
+            keisan::detail::gemm_thread_tile_range_checked(num_tiles, 4, 1, b4_1, e4_1) ==
+                keisan::detail::GemmCheckStatus::ok &&
+            keisan::detail::gemm_thread_tile_range_checked(num_tiles, 4, 2, b4_2, e4_2) ==
+                keisan::detail::GemmCheckStatus::ok &&
+            keisan::detail::gemm_thread_tile_range_checked(num_tiles, 4, 3, b4_3, e4_3) ==
+                keisan::detail::GemmCheckStatus::ok) {
+            sassert(b4_0 == 0);
+            sassert(b4_0 <= e4_0 && e4_0 == b4_1);
+            sassert(b4_1 <= e4_1 && e4_1 == b4_2);
+            sassert(b4_2 <= e4_2 && e4_2 == b4_3);
+            sassert(b4_3 <= e4_3 && e4_3 == num_tiles);
+        }
+
+        // Tile bounds and pairwise disjointness on a fixed constant grid
+        // (power-of-two num_ic=4 keeps / and % pure shifts/masks in BV2).
+        const keisan::detail::GemmParallelTileGrid grid{128, 256, 36, 64, 4, 4, 16};
+        const std::size_t idx1 = nd_size_t();
+        const std::size_t idx2 = nd_size_t();
+        keisan::detail::GemmPanelTile t1{};
+        keisan::detail::GemmPanelTile t2{};
+        if (keisan::detail::gemm_panel_tile_from_index_checked(grid, idx1, t1) ==
+                keisan::detail::GemmCheckStatus::ok &&
+            keisan::detail::gemm_panel_tile_from_index_checked(grid, idx2, t2) ==
+                keisan::detail::GemmCheckStatus::ok) {
+            sassert(idx1 < 16 && idx2 < 16);
+            sassert(t1.ic < 128 && t1.jc < 256);
+            sassert(t1.mb >= 1 && t1.mb <= 36 && t1.mb <= 128 - t1.ic);
+            sassert(t1.nb >= 1 && t1.nb <= 64 && t1.nb <= 256 - t1.jc);
+            sassert(t2.ic < 128 && t2.jc < 256);
+            sassert(t2.mb >= 1 && t2.mb <= 36 && t2.mb <= 128 - t2.ic);
+            sassert(t2.nb >= 1 && t2.nb <= 64 && t2.nb <= 256 - t2.jc);
+            if (idx1 != idx2) {
+                sassert(keisan::detail::gemm_panel_tiles_disjoint(t1, t2));
+            } else {
+                sassert(!keisan::detail::gemm_panel_tiles_disjoint(t1, t2));
+            }
         }
     }
 

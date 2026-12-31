@@ -1280,4 +1280,172 @@ namespace keisan {
 #endif
     }
 
+    // Parallel MatrixView GEMM overloads with caller-sized per-thread scratch / WorkspaceArena.
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        MatrixView<T, RC, CC> C,
+        std::span<T> scratch,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        std::size_t m = 0, n = 0, k_a = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k_a)) return;
+        gemm(op_a, op_b, m, n, k_a, alpha,
+             A.data(), A.row_stride(),
+             B.data(), B.row_stride(),
+             beta, C.data(), C.row_stride(),
+             scratch, params, max_threads);
+    }
+
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        MatrixView<T, RC, CC> C,
+        WorkspaceArena& arena,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        std::size_t m = 0, n = 0, k_a = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k_a)) return;
+        gemm(op_a, op_b, m, n, k_a, alpha,
+             A.data(), A.row_stride(),
+             B.data(), B.row_stride(),
+             beta, C.data(), C.row_stride(),
+             arena, params, max_threads);
+    }
+
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        NoAliasProxy<MatrixView<T, RC, CC>> C_proxy,
+        std::span<T> scratch,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        auto C = C_proxy.target();
+        std::size_t m = 0, n = 0, k = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k)) return;
+        detail::gemm_validate(op_a, op_b, m, n, k,
+                              A.data(), A.row_stride(), B.data(), B.row_stride(), C.data(), C.row_stride());
+        if (m == 0 || n == 0) return;
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C.data(), C.row_stride());
+            return;
+        }
+        const std::size_t req_threads = detail::gemm_resolve_max_threads(max_threads);
+        detail::GemmThreadScratchLayout tlayout{};
+        if (detail::compute_gemm_thread_scratch_layout_checked(
+                m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc,
+                req_threads, tlayout
+            ) != detail::GemmCheckStatus::ok) [[unlikely]] {
+#if !defined(KEISAN_NO_CHECKS)
+            KEISAN_THROW_OR_ABORT(std::overflow_error, "keisan: gemm parallel scratch size overflow");
+#endif
+            return;
+        }
+#if !defined(KEISAN_NO_CHECKS)
+        if (detail::check_gemm_scratch_capacity(scratch.size(), tlayout.total_elems) !=
+            detail::GemmCheckStatus::ok) {
+            KEISAN_THROW_OR_ABORT(std::invalid_argument, "keisan: gemm parallel scratch span too small");
+            return;
+        }
+#endif
+        detail::gemm_noalias_with_panels_parallel(
+            op_a, op_b, m, n, k, alpha,
+            A.data(), A.row_stride(),
+            B.data(), B.row_stride(),
+            beta, C.data(), C.row_stride(),
+            scratch, tlayout, req_threads
+        );
+    }
+
+    template<typename T,
+             std::size_t RA, std::size_t CA,
+             std::size_t RB, std::size_t CB,
+             std::size_t RC, std::size_t CC>
+    inline void gemm(
+        Transpose op_a,
+        Transpose op_b,
+        T alpha,
+        MatrixView<const T, RA, CA> A,
+        MatrixView<const T, RB, CB> B,
+        T beta,
+        NoAliasProxy<MatrixView<T, RC, CC>> C_proxy,
+        WorkspaceArena& arena,
+        const GemmBlockParams& params,
+        std::size_t max_threads
+    ) {
+        auto C = C_proxy.target();
+        std::size_t m = 0, n = 0, k = 0;
+        if (!detail::validate_gemm_view_dims(op_a, op_b, A, B, C, m, n, k)) return;
+        detail::gemm_validate(op_a, op_b, m, n, k,
+                              A.data(), A.row_stride(), B.data(), B.row_stride(), C.data(), C.row_stride());
+        if (m == 0 || n == 0) return;
+        if (k == 0 || alpha == T{0}) {
+            detail::gemm_scale_tile_zero_alpha(m, n, beta, C.data(), C.row_stride());
+            return;
+        }
+        if (detail::gemm_should_use_small_fast_path(m, n, k)) {
+            detail::gemm_noalias_exec(
+                op_a, op_b, m, n, k, alpha,
+                A.data(), A.row_stride(), B.data(), B.row_stride(),
+                beta, C.data(), C.row_stride(),
+                static_cast<T*>(nullptr), static_cast<T*>(nullptr), params, true
+            );
+            return;
+        }
+#if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+        const std::size_t req_threads = detail::gemm_resolve_max_threads(max_threads);
+        if (req_threads <= 1) {
+            gemm(op_a, op_b, alpha, A, B, beta, C_proxy, arena, params);
+            return;
+        }
+        detail::GemmParallelTileGrid grid{};
+        const bool grid_ok = detail::compute_gemm_parallel_tile_grid_checked(
+            m, n, k, params.mr, params.nr, params.mc, params.kc, params.nc, req_threads, grid
+        ) == detail::GemmCheckStatus::ok;
+        constexpr std::size_t kMaxOmpThreads =
+            static_cast<std::size_t>(std::numeric_limits<int>::max());
+        const std::size_t run_threads =
+            std::min(std::min(req_threads, grid.num_tiles), kMaxOmpThreads);
+        if (!grid_ok || !detail::gemm_should_use_parallel(m, n, k, run_threads, grid.num_tiles)) {
+            gemm(op_a, op_b, alpha, A, B, beta, C_proxy, arena, params);
+            return;
+        }
+        const std::size_t need = gemm_scratch_size<T>(m, n, k, params, run_threads);
+        auto scope = arena.scope();
+        std::span<T> scratch = arena.allocate<T>(need);
+        if (scratch.size() < need) return;
+        gemm(op_a, op_b, alpha, A, B, beta, C_proxy, scratch, params, run_threads);
+#else
+        (void)max_threads;
+        gemm(op_a, op_b, alpha, A, B, beta, C_proxy, arena, params);
+#endif
+    }
+
 } // namespace keisan
