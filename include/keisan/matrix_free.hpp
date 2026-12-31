@@ -13,3 +13,5 @@
 #include "matrix_free/scheduler.hpp"
 #include "matrix_free/workstream_checks.hpp"
 #include "matrix_free/workstream.hpp"
+#include "matrix_free/dg_sumfact_checks.hpp"
+#include "matrix_free/dg_sumfact.hpp"

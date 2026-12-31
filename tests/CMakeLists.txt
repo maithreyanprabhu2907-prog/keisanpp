@@ -194,6 +194,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_dg_sumfact_test
+    SOURCES unit/dg_sumfact_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_simd_types_test
     SOURCES unit/simd_types_test.cpp
     LABELS unit
@@ -242,6 +248,12 @@ if(KEISAN_BUILD_EIGEN_TESTS)
     keisan_add_gtest(
         keisan_eigen_sparse_test
         SOURCES differential/eigen/test_sparse.cpp
+        LINK_LIBS support_eigen
+        LABELS full
+    )
+    keisan_add_gtest(
+        keisan_eigen_dg_sumfact_test
+        SOURCES differential/eigen/test_dg_sumfact.cpp
         LINK_LIBS support_eigen
         LABELS full
     )

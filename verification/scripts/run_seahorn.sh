@@ -194,6 +194,10 @@ add_case "workstream_checks_scratch" "verification/seahorn/seahorn_workstream_ch
 add_case "workstream_checks_window" "verification/seahorn/seahorn_workstream_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_WS_CHECKS_CASE=1"
 add_case "workstream_checks_ring_slot" "verification/seahorn/seahorn_workstream_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_WS_CHECKS_CASE=2"
 add_case "workstream_checks_batch_range" "verification/seahorn/seahorn_workstream_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_WS_CHECKS_CASE=3"
+add_case "dg_sumfact_checks_geom" "verification/seahorn/seahorn_dg_sumfact_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_DG_SUMFACT_CASE=0"
+add_case "dg_sumfact_checks_even_odd" "verification/seahorn/seahorn_dg_sumfact_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_DG_SUMFACT_CASE=1"
+add_case "dg_sumfact_checks_contract_face" "verification/seahorn/seahorn_dg_sumfact_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_DG_SUMFACT_CASE=2"
+add_case "dg_sumfact_checks_centrosym" "verification/seahorn/seahorn_dg_sumfact_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_DG_SUMFACT_CASE=3"
 
 TOTAL_CASES="${#CASE_NAMES[@]}"
 FAILED_NAMES=()
