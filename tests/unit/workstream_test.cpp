@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -220,6 +223,12 @@ TEST(WorkStreamTest, EmptyEntitiesAndZeroSlotElemsEdgeCases) {
     std::size_t copier_calls = 0;
 
     // Empty entities: valid scratch -> ok, zero callbacks.
+#if defined(_OPENMP)
+    int warmup_sum = 0;
+    #pragma omp parallel reduction(+:warmup_sum)
+    { warmup_sum += 1; }
+    (void)warmup_sum;
+#endif
     std::array<double, 8> buf{};
     {
         ZeroMallocGuard guard("workstream_empty_entities");

@@ -43,12 +43,14 @@ namespace keisan {
                 constexpr std::size_t W = V::width;
                 V acc0(VecOutT{0});
                 V acc1(VecOutT{0});
+                const std::size_t vec2_end = cols - (cols % (2 * W));
+                const std::size_t vec_end = cols - (cols % W);
                 std::size_t c = 0;
-                for (; c + 2 * W <= cols; c += 2 * W) {
+                for (; c < vec2_end; c += 2 * W) {
                     acc0 += V::loadu(row + c) * V::loadu(x + c);
                     acc1 += V::loadu(row + c + W) * V::loadu(x + c + W);
                 }
-                for (; c + W <= cols; c += W) {
+                for (; c < vec_end; c += W) {
                     acc0 += V::loadu(row + c) * V::loadu(x + c);
                 }
                 VecOutT sum = simd::reduce_add(acc0 + acc1);

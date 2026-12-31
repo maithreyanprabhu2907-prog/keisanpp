@@ -1042,9 +1042,9 @@ TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
                 const std::size_t ldb = b_cols + 3;
                 const std::size_t ldc = s.n + 4;
 
-                std::vector<std::complex<double>> A(a_rows * lda);
-                std::vector<std::complex<double>> B(b_rows * ldb);
-                std::vector<std::complex<double>> C0(s.m * ldc);
+                std::vector<std::complex<double>> A(a_rows * lda, std::complex<double>{0.0, 0.0});
+                std::vector<std::complex<double>> B(b_rows * ldb, std::complex<double>{0.0, 0.0});
+                std::vector<std::complex<double>> C0(s.m * ldc, std::complex<double>{0.0, 0.0});
                 for (auto& v : A) v = {dist(rng), dist(rng)};
                 for (auto& v : B) v = {dist(rng), dist(rng)};
                 for (auto& v : C0) v = {dist(rng), dist(rng)};
@@ -1087,8 +1087,8 @@ TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
 
     // 2. Aliased in-place square complex GEMM (C == A, C == B, C == A == B) with ZeroMallocGuard.
     for (std::size_t n : {std::size_t{8}, std::size_t{18}}) {
-        std::vector<std::complex<double>> A0(n * n);
-        std::vector<std::complex<double>> B0(n * n);
+        std::vector<std::complex<double>> A0(n * n, std::complex<double>{0.0, 0.0});
+        std::vector<std::complex<double>> B0(n * n, std::complex<double>{0.0, 0.0});
         for (auto& v : A0) v = {dist(rng), dist(rng)};
         for (auto& v : B0) v = {dist(rng), dist(rng)};
 
@@ -1101,7 +1101,7 @@ TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
                 keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
                 n, n, n, alpha, A0, n, B0, n, beta, A0, n
             );
-            std::vector<std::complex<double>> A = A0;
+            std::vector<std::complex<double>> A(A0.begin(), A0.end());
             ZeroMallocGuard guard("complex_gemm_alias_ca");
             keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
                          n, n, n, alpha, A.data(), n, B0.data(), n, beta, A.data(), n,
@@ -1116,7 +1116,7 @@ TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
                 keisan::Transpose::ConjTrans, keisan::Transpose::NoTrans,
                 n, n, n, alpha, A0, n, A0, n, beta, A0, n
             );
-            std::vector<std::complex<double>> A = A0;
+            std::vector<std::complex<double>> A(A0.begin(), A0.end());
             ZeroMallocGuard guard("complex_gemm_alias_cab");
             keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::NoTrans,
                          n, n, n, alpha, A.data(), n, A.data(), n, beta, A.data(), n,
@@ -1131,9 +1131,9 @@ TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
     {
         constexpr std::size_t M = 17, N = 19, K = 15;
         const keisan::GemmBlockParams custom{2, 3, 8, 7, 9};
-        std::vector<std::complex<double>> A(K * M);
-        std::vector<std::complex<double>> B(N * K);
-        std::vector<std::complex<double>> C0(M * N);
+        std::vector<std::complex<double>> A(K * M, std::complex<double>{0.0, 0.0});
+        std::vector<std::complex<double>> B(N * K, std::complex<double>{0.0, 0.0});
+        std::vector<std::complex<double>> C0(M * N, std::complex<double>{0.0, 0.0});
         for (auto& v : A) v = {dist(rng), dist(rng)};
         for (auto& v : B) v = {dist(rng), dist(rng)};
         for (auto& v : C0) v = {dist(rng), dist(rng)};

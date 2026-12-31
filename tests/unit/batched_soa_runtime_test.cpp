@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "support/contract.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,9 @@
 #include <limits>
 #include <random>
 #include <span>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 #include <vector>
 
 #include "keisan/ktensor.hpp"
@@ -165,6 +169,7 @@ void run_runtime_accuracy_case(std::size_t n, std::size_t batch_size, std::uint6
 } // namespace
 
 TEST(BatchedSoaRuntimeChecksTest, LayoutOverflowAndBoundsLeafKernels) {
+    KEISAN_CONTRACT("tensor.batched_soa.overloads");
     using namespace keisan::detail;
     const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
 
@@ -223,6 +228,13 @@ TEST(BatchedSoaRuntimeChecksTest, LayoutOverflowAndBoundsLeafKernels) {
 }
 
 TEST(BatchedSoaRuntimeTest, AccuracyAcrossSizesDoubleAndFloat) {
+    KEISAN_CONTRACT("tensor.batched_soa.lu_accuracy");
+#if defined(_OPENMP)
+    int warmup_sum = 0;
+    #pragma omp parallel reduction(+:warmup_sum)
+    { warmup_sum += 1; }
+    (void)warmup_sum;
+#endif
     const std::size_t dims[] = {1, 17, 32, 48, 64, 96};
     const std::size_t batches[] = {1, 5, 11, 19};
     std::uint64_t seed = 9100;
@@ -238,6 +250,7 @@ TEST(BatchedSoaRuntimeTest, AccuracyAcrossSizesDoubleAndFloat) {
 }
 
 TEST(BatchedSoaRuntimeTest, SingularAndNonFinitePerLaneSemantics) {
+    KEISAN_CONTRACT("sparse.batched_soa.singularity");
     const std::size_t dims[] = {1, 17, 32, 48, 64};
     for (std::size_t n : dims) {
         constexpr std::size_t B = 13; // exercises multiple SIMD chunks + scalar tail
@@ -316,6 +329,7 @@ TEST(BatchedSoaRuntimeTest, SingularAndNonFinitePerLaneSemantics) {
 }
 
 TEST(BatchedSoaRuntimeTest, LuSolveRejectsCorruptPivotAndNonFiniteLu) {
+    KEISAN_CONTRACT("sparse.batched_soa.singularity");
     constexpr std::size_t n = 17;
     constexpr std::size_t B = 10;
     std::vector<double> mat_buf;
@@ -358,6 +372,7 @@ TEST(BatchedSoaRuntimeTest, LuSolveRejectsCorruptPivotAndNonFiniteLu) {
 }
 
 TEST(BatchedSoaRuntimeTest, RawPtrStridedAndSubnormalDivFallback) {
+    KEISAN_CONTRACT("tensor.batched_soa.lu_accuracy");
     constexpr std::size_t n = 48;
     constexpr std::size_t B = 7;
     constexpr std::size_t stride = 12;
@@ -460,6 +475,7 @@ TEST(BatchedSoaRuntimeTest, RawPtrStridedAndSubnormalDivFallback) {
 }
 
 TEST(BatchedSoaRuntimeTest, StaticVsRuntimeParityAndNoThrowZeroSize) {
+    KEISAN_CONTRACT("tensor.batched_soa.lu_accuracy", "tensor.batched_soa.overloads");
     constexpr std::size_t N = 17;
     constexpr std::size_t B = 9;
     std::vector<double> mat_buf;
@@ -492,6 +508,7 @@ TEST(BatchedSoaRuntimeTest, StaticVsRuntimeParityAndNoThrowZeroSize) {
 }
 
 TEST(BatchedSoaRuntimeTest, MultiThreadedParallelDeterminismAndMinFailedIndex) {
+    KEISAN_CONTRACT("tensor.batched_soa.lu_accuracy", "sparse.batched_soa.singularity");
     constexpr std::size_t n = 32;
     constexpr std::size_t B = 67;
     constexpr std::size_t threads = 4;
@@ -550,6 +567,7 @@ TEST(BatchedSoaRuntimeTest, MultiThreadedParallelDeterminismAndMinFailedIndex) {
 
 #if !defined(KEISAN_NO_EXCEPTIONS) && !defined(KEISAN_NO_CHECKS)
 TEST(BatchedSoaRuntimeTest, ThrowingWrappersAndInvalidArgs) {
+    KEISAN_CONTRACT("tensor.batched_soa.overloads");
     constexpr std::size_t n = 17;
     constexpr std::size_t B = 5;
     std::vector<double> mat_buf;

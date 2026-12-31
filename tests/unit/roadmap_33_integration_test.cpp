@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#if defined(_OPENMP)
+#include <omp.h>
+#endif
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -155,6 +158,12 @@ TEST(Roadmap33IntegrationTest, ColoredMatrixFreeDgLoopWithEvenOddAndFaceTracesZe
 
     keisan::matrix_free::MatrixFreeStatus st_eo{};
     keisan::matrix_free::MatrixFreeStatus st_dense{};
+#if defined(_OPENMP)
+    int warmup_sum = 0;
+    #pragma omp parallel reduction(+:warmup_sum)
+    { warmup_sum += 1; }
+    (void)warmup_sum;
+#endif
     {
         ZeroMallocGuard guard("roadmap33_matrix_free_dg_loop");
         st_eo = run_loop(y_eo, true);

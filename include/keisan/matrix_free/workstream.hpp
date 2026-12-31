@@ -242,6 +242,9 @@ namespace keisan::matrix_free {
         if (st != MatrixFreeStatus::ok) {
             return st;
         }
+        if (layout.num_batches == 0) {
+            return MatrixFreeStatus::ok;
+        }
         const std::size_t eff_threads = std::max<std::size_t>(1, max_threads);
         detail::workstream_loop_unchecked<T>(
             layout, worker, copier, scratch, eff_threads
