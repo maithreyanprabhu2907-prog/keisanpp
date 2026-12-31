@@ -78,7 +78,7 @@ elif command -v podman >/dev/null 2>&1 && podman image exists keisanpp/fptaylor:
   fi
 fi
 
-# 5. Alive2 (live LLVM-IR equivalence on all 11 harnesses; fail-closed if absent)
+# 5. Alive2 (live LLVM-IR equivalence on all 12 harnesses; fail-closed if absent)
 if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; then
   ALIVE_HARNESSES=(
     "ksimd_equiv"
@@ -93,6 +93,7 @@ if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; th
     "triangular_view_equiv"
     "gemm_panel_offset_equiv"
     "gemm_micro_kernel_equiv"
+    "matrix_free_batch_equiv"
   )
   ALIVE_EXPECTED="${#ALIVE_HARNESSES[@]}"
   : > "${REPORT_DIR}/alive2.log"

@@ -30,6 +30,14 @@ namespace keisan::matrix_free::detail {
         skew_symmetric = 1
     };
 
+    // WorkspaceArena makes 5 64-byte-aligned allocations inside color_entities_exact:
+    // dof_offsets, dof_cursor, entity_colors, forbidden_epoch, dof_entities.
+    // Worst-case alignment slack is <= 5 * 63 = 315 bytes; round to 320 (5 * 64).
+    inline constexpr std::size_t kColoringArenaAllocCount = 5;
+    inline constexpr std::size_t kColoringArenaAlignBytes = 64;
+    inline constexpr std::size_t kColoringArenaSlackBytes =
+        kColoringArenaAllocCount * kColoringArenaAlignBytes;
+
     [[nodiscard]] constexpr bool mf_checked_mul(
         std::size_t a,
         std::size_t b,
@@ -272,6 +280,151 @@ namespace keisan::matrix_free::detail {
         if (available_elems < total_needed) {
             return MatrixFreeCheckStatus::size_too_small;
         }
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    // Checked ceiling division: ceil(n_entities / lane_width) without n_entities + lane_width - 1 overflow.
+    [[nodiscard]] constexpr MatrixFreeCheckStatus compute_batch_count_checked(
+        std::size_t n_entities,
+        std::size_t lane_width,
+        std::size_t& out_batches
+    ) noexcept {
+        out_batches = 0;
+        if (lane_width == 0) {
+            return MatrixFreeCheckStatus::invalid_dimension;
+        }
+        if (n_entities == 0) {
+            return MatrixFreeCheckStatus::ok;
+        }
+        out_batches = std::size_t{1} + ((n_entities - std::size_t{1}) / lane_width);
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    // Checked cell-to-DoF table offset: cell_id * dofs_per_cell + local_dof < cell_dofs_size.
+    [[nodiscard]] constexpr MatrixFreeCheckStatus compute_cell_dof_offset_checked(
+        std::size_t cell_id,
+        std::size_t num_cells,
+        std::size_t local_dof,
+        std::size_t dofs_per_cell,
+        std::size_t cell_dofs_size,
+        std::size_t& out_offset
+    ) noexcept {
+        out_offset = 0;
+        if (cell_id >= num_cells || local_dof >= dofs_per_cell) {
+            return MatrixFreeCheckStatus::out_of_range;
+        }
+        std::size_t base = 0;
+        std::size_t off = 0;
+        if (!mf_checked_mul(cell_id, dofs_per_cell, base) ||
+            !mf_checked_add(base, local_dof, off)) {
+            return MatrixFreeCheckStatus::overflow;
+        }
+        if (off >= cell_dofs_size) {
+            return MatrixFreeCheckStatus::out_of_range;
+        }
+        out_offset = off;
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    [[nodiscard]] constexpr MatrixFreeCheckStatus check_batch_view_capacity(
+        std::size_t dofs_per_entity,
+        std::size_t lane_width,
+        std::size_t active_lanes,
+        std::size_t buffer_elems
+    ) noexcept {
+        if (lane_width == 0) {
+            return MatrixFreeCheckStatus::invalid_dimension;
+        }
+        if (active_lanes > lane_width) {
+            return MatrixFreeCheckStatus::out_of_range;
+        }
+        std::size_t needed = 0;
+        if (!mf_checked_mul(dofs_per_entity, lane_width, needed)) {
+            return MatrixFreeCheckStatus::overflow;
+        }
+        if (buffer_elems < needed) {
+            return MatrixFreeCheckStatus::size_too_small;
+        }
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    [[nodiscard]] constexpr MatrixFreeCheckStatus check_coloring_scratch_capacity(
+        std::size_t available_elems,
+        std::size_t num_entities,
+        std::size_t num_dofs,
+        std::size_t total_incidence
+    ) noexcept {
+        if (num_entities == 0) {
+            return MatrixFreeCheckStatus::ok;
+        }
+        std::size_t needed = 0;
+        const auto st = compute_coloring_scratch_elems_checked(
+            num_entities, num_dofs, total_incidence, needed
+        );
+        if (st != MatrixFreeCheckStatus::ok) {
+            return st;
+        }
+        if (available_elems < needed) {
+            return MatrixFreeCheckStatus::size_too_small;
+        }
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    [[nodiscard]] constexpr MatrixFreeCheckStatus check_color_range(
+        std::size_t begin,
+        std::size_t end,
+        std::size_t ordered_ids_size
+    ) noexcept {
+        if (begin > end || end > ordered_ids_size) {
+            return MatrixFreeCheckStatus::out_of_range;
+        }
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    [[nodiscard]] constexpr MatrixFreeCheckStatus check_color_partition_valid(
+        const std::size_t* color_offsets,
+        std::size_t color_offsets_size,
+        std::size_t ordered_ids_size
+    ) noexcept {
+        if (color_offsets_size == 0) {
+            return MatrixFreeCheckStatus::ok;
+        }
+        if (color_offsets == nullptr) {
+            return MatrixFreeCheckStatus::null_pointer;
+        }
+        std::size_t prev = color_offsets[0];
+        if (prev > ordered_ids_size) {
+            return MatrixFreeCheckStatus::out_of_range;
+        }
+        for (std::size_t c = 1; c < color_offsets_size; ++c) {
+            const std::size_t cur = color_offsets[c];
+            if (cur < prev || cur > ordered_ids_size) {
+                return MatrixFreeCheckStatus::out_of_range;
+            }
+            prev = cur;
+        }
+        return MatrixFreeCheckStatus::ok;
+    }
+
+    [[nodiscard]] constexpr MatrixFreeCheckStatus compute_max_loop_scratch_elems_checked(
+        std::size_t dofs_per_cell,
+        std::size_t dofs_per_face,
+        std::size_t lane_width,
+        std::size_t max_threads,
+        std::size_t& out_elems
+    ) noexcept {
+        out_elems = 0;
+        std::size_t cell_need = 0;
+        std::size_t face_need = 0;
+        auto st = compute_loop_scratch_elems_checked(2, dofs_per_cell, lane_width, max_threads, cell_need);
+        if (st != MatrixFreeCheckStatus::ok) {
+            return st;
+        }
+        st = compute_loop_scratch_elems_checked(4, dofs_per_face, lane_width, max_threads, face_need);
+        if (st != MatrixFreeCheckStatus::ok) {
+            return st;
+        }
+        out_elems = (cell_need > face_need) ? cell_need : face_need;
         return MatrixFreeCheckStatus::ok;
     }
 
