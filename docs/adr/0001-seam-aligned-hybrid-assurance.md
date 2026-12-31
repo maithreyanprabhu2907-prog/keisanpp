@@ -2,7 +2,7 @@
 
 **Status:** Accepted  
 **Date:** 2026-12-14  
-**Context:** [formal-assurance-map.md](../wayfinder/formal-assurance-map.md) | [better-formal-proof-methods.md](../research/better-formal-proof-methods.md)
+**Context:** [formal-assurance-map.md](../wayfinder/formal-assurance-map.md) | [better-formal-proof-methods.md](../research/better-formal-proof-methods.md) | [ADR 0005](0005-esbmc-bitwuzla-bounded-verification.md) (proposed ESBMC+Bitwuzla BMC complement for pure leaf kernels)
 
 ## Decision
 

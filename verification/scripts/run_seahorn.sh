@@ -37,6 +37,21 @@ if ! [[ "${SEAHORN_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
+SEAHORN_MODE="${KEISAN_SEAHORN_MODE:-all}"
+case "${SEAHORN_MODE}" in
+  all|pf|non-esbmc) ;;
+  *)
+    echo "Invalid KEISAN_SEAHORN_MODE='${SEAHORN_MODE}'; expected 'all', 'pf', or 'non-esbmc'." >&2
+    exit 2
+    ;;
+esac
+
+SEAHORN_TIMEOUT="${KEISAN_SEAHORN_TIMEOUT:-300}"
+if ! [[ "${SEAHORN_TIMEOUT}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+  echo "Invalid KEISAN_SEAHORN_TIMEOUT='${SEAHORN_TIMEOUT}'; expected a non-negative integer (seconds; 0 disables)." >&2
+  exit 2
+fi
+
 RUN_PREFIX="keisan-seahorn-$$"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/${RUN_PREFIX}.XXXXXX")"
 CLEANING_UP=0
@@ -89,12 +104,65 @@ CASE_MODES=()
 CASE_EXTRAS=()
 CASE_CXX_EXTRAS=()
 
+# Keep synchronized with verification/scripts/run_esbmc.sh so non-esbmc runs only
+# cases not covered by ESBMC+Bitwuzla (zero duplicate work, zero coverage loss).
+is_esbmc_covered_case() {
+  case "$1" in
+    gemm_checks_args|\
+    gemm_checks_layout|\
+    gemm_checks_offset|\
+    gemm_checks_align|\
+    gemm_checks_tail_small|\
+    gemm_checks_planar|\
+    gemm_checks_parallel_scratch|\
+    gemm_checks_parallel_tiles|\
+    matrix_free_checks_coloring|\
+    matrix_free_checks_bounds|\
+    matrix_free_checks_loop_scratch|\
+    matrix_free_checks_color_partition|\
+    matrix_free_checks_incidence|\
+    batched_soa_runtime_lu_layout|\
+    batched_soa_runtime_scratch_layout|\
+    batched_soa_runtime_bounds|\
+    batched_soa_runtime_singularity|\
+    workstream_checks_scratch|\
+    workstream_checks_window|\
+    workstream_checks_ring_slot|\
+    workstream_checks_batch_range|\
+    dg_sumfact_checks_geom|\
+    dg_sumfact_checks_even_odd|\
+    dg_sumfact_checks_contract_face|\
+    dg_sumfact_checks_centrosym|\
+    contract_nd_checks_coalesce|\
+    contract_nd_checks_matrix_layout|\
+    contract_nd_checks_overflow)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 add_case() {
-  CASE_NAMES+=("$1")
-  CASE_SRCS+=("$2")
-  CASE_MODES+=("$3")
-  CASE_EXTRAS+=("$4")
-  CASE_CXX_EXTRAS+=("${5:-}")
+  local name="$1"
+  local src="$2"
+  local mode="$3"
+  local extra="$4"
+  local cxx_extra="${5:-}"
+
+  if [[ "${SEAHORN_MODE}" == "pf" && "${mode}" != "sea pf" ]]; then
+    return 0
+  fi
+  if [[ "${SEAHORN_MODE}" == "non-esbmc" ]] && is_esbmc_covered_case "${name}"; then
+    return 0
+  fi
+
+  CASE_NAMES+=("${name}")
+  CASE_SRCS+=("${src}")
+  CASE_MODES+=("${mode}")
+  CASE_EXTRAS+=("${extra}")
+  CASE_CXX_EXTRAS+=("${cxx_extra}")
 }
 
 run_case() {
@@ -111,15 +179,23 @@ run_case() {
   local log_file="${OUT_DIR}/seahorn_${name}.log"
   local t0 t1 elapsed rc=0
 
+  local -a timeout_prefix=()
+  if (( SEAHORN_TIMEOUT > 0 )); then
+    timeout_prefix=(timeout "${SEAHORN_TIMEOUT}")
+  fi
+
   printf '%s\n' "${cname}" > "${cname_file}"
   t0="$(date +%s.%N)"
-  "${CONTAINER_RT}" run --rm \
+  "${timeout_prefix[@]}" "${CONTAINER_RT}" run --rm \
     --name "${cname}" \
     -v "${ROOT_DIR}:/work:ro" \
     -w /tmp \
     "${IMAGE}" \
     bash -lc "clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness.bc && ${mode} ${extra} /tmp/harness.bc && echo '---VACUITY---' && clang++-14 -std=c++20 -O1 -emit-llvm -c -DKEISAN_NO_EXCEPTIONS -DKEISAN_VACUITY_CHECK -fno-exceptions ${cxx_extra} -I/work/include /work/${src} -o /tmp/harness_vac.bc && ${mode} ${extra} /tmp/harness_vac.bc" \
     > "${log_file}" 2>&1 || rc=$?
+  if (( rc == 124 || rc == 137 )); then
+    "${CONTAINER_RT}" rm -f "${cname}" >/dev/null 2>&1 || true
+  fi
   rm -f "${cname_file}"
   t1="$(date +%s.%N)"
   elapsed="$(awk "BEGIN {printf \"%.3f\", ${t1} - ${t0}}")"
@@ -231,7 +307,7 @@ reap_one() {
   fi
 }
 
-echo "[seahorn] Running ${TOTAL_CASES} SeaHorn verification suites (jobs=${SEAHORN_JOBS}, runtime=${CONTAINER_RT})..."
+echo "[seahorn] Running ${TOTAL_CASES} SeaHorn verification suites (mode=${SEAHORN_MODE}, jobs=${SEAHORN_JOBS}, timeout=${SEAHORN_TIMEOUT}s, runtime=${CONTAINER_RT})..."
 
 for (( i = 0; i < TOTAL_CASES; i++ )); do
   while (( ${#PID_TO_IDX[@]} >= SEAHORN_JOBS )); do
