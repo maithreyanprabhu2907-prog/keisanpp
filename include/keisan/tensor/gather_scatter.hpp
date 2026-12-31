@@ -301,6 +301,14 @@ namespace keisan {
 
     namespace detail {
 
+        KEISAN_NOINLINE inline void scatter_copy_size_t_cold(
+            std::size_t* dst, const std::size_t* src, std::size_t count
+        ) noexcept {
+            for (std::size_t i = 0; i < count; ++i) {
+                dst[i] = src[i];
+            }
+        }
+
         template<typename T, typename SrcT, typename IndexT>
         inline void scatter_add_colored_unchecked(
             T* KEISAN_RESTRICT dst,
@@ -496,17 +504,13 @@ namespace keisan {
                 detail::with_overlap_scratch<std::size_t, 1024>(
                     n_off, std::span<std::size_t>{}, "keisan: colored scatter_add metadata scratch error",
                     [&](std::size_t* off_tmp) {
-                        for (std::size_t i = 0; i < n_off; ++i) {
-                            off_tmp[i] = colors.color_offsets[i];
-                        }
+                        detail::scatter_copy_size_t_cold(off_tmp, colors.color_offsets.data(), n_off);
                     },
                     [&](const std::size_t* off_tmp) {
                         detail::with_overlap_scratch<std::size_t, 1024>(
                             n_ord, std::span<std::size_t>{}, "keisan: colored scatter_add metadata scratch error",
                             [&](std::size_t* ord_tmp) {
-                                for (std::size_t i = 0; i < n_ord; ++i) {
-                                    ord_tmp[i] = colors.ordered_ids[i];
-                                }
+                                detail::scatter_copy_size_t_cold(ord_tmp, colors.ordered_ids.data(), n_ord);
                             },
                             [&](const std::size_t* ord_tmp) {
                                 const matrix_free::ColorPartitionView safe_colors{

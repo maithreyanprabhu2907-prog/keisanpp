@@ -357,7 +357,9 @@ namespace keisan {
         std::span<VecOutT> scratch
     ) {
         if (matrix_rows == 0 || matrix_cols == 0) return;
-        const bool aliased = detail::memory_ranges_overlap(input_vec, matrix_cols * sizeof(VecInT), output_vec, matrix_rows * sizeof(VecOutT)) ||
+        const bool aliased = (static_cast<const void*>(input_vec) == static_cast<const void*>(output_vec)) ||
+                             (static_cast<const void*>(matrix) == static_cast<const void*>(output_vec)) ||
+                             detail::memory_ranges_overlap(input_vec, matrix_cols * sizeof(VecInT), output_vec, matrix_rows * sizeof(VecOutT)) ||
                              detail::memory_ranges_overlap(matrix, matrix_rows * matrix_cols * sizeof(MatT), output_vec, matrix_rows * sizeof(VecOutT));
         if (aliased) {
             detail::with_overlap_scratch<VecOutT, 128>(
@@ -436,7 +438,9 @@ namespace keisan {
         std::span<VecOutT> scratch
     ) {
         if (matrix_rows == 0 || matrix_cols == 0) return;
-        const bool aliased = detail::memory_ranges_overlap(input_vec, matrix_rows * sizeof(VecInT), output_vec, matrix_cols * sizeof(VecOutT)) ||
+        const bool aliased = (static_cast<const void*>(input_vec) == static_cast<const void*>(output_vec)) ||
+                             (static_cast<const void*>(matrix) == static_cast<const void*>(output_vec)) ||
+                             detail::memory_ranges_overlap(input_vec, matrix_rows * sizeof(VecInT), output_vec, matrix_cols * sizeof(VecOutT)) ||
                              detail::memory_ranges_overlap(matrix, matrix_rows * matrix_cols * sizeof(MatT), output_vec, matrix_cols * sizeof(VecOutT));
         if (aliased) {
             detail::with_overlap_scratch<VecOutT, 128>(

@@ -1323,16 +1323,20 @@ TEST(TensorContract, MatvecComprehensiveAndValidation) {
 
 #if !defined(KEISAN_STRICT_ZERO_MALLOC)
     // Large aliased matvec / matvec_transposed (> 128 stack cap) without explicit scratch.
-    {
-        constexpr std::size_t N = 140;
-        std::vector<double> A(N * N, 0.0);
-        std::vector<double> v(N, 2.0);
-        for (std::size_t i = 0; i < N; ++i) A[i * N + i] = 3.0;
-        matvec(A.data(), v.data(), v.data(), N, N);
-        EXPECT_DOUBLE_EQ(v[0], 6.0);
-        matvec_transposed(A.data(), v.data(), v.data(), N, N);
-        EXPECT_DOUBLE_EQ(v[N - 1], 18.0);
-    }
+    // Run via a non-inlined helper so GCC 15 does not conflate vector bounds across test blocks.
+    struct LargeAliasedMatvecHelper {
+        static KEISAN_NOINLINE void run() {
+            constexpr std::size_t N = 140;
+            std::vector<double> A(N * N, 0.0);
+            std::vector<double> v(N, 2.0);
+            for (std::size_t i = 0; i < N; ++i) A[i * N + i] = 3.0;
+            matvec(A.data(), v.data(), v.data(), N, N);
+            EXPECT_DOUBLE_EQ(v[0], 6.0);
+            matvec_transposed(A.data(), v.data(), v.data(), N, N);
+            EXPECT_DOUBLE_EQ(v[N - 1], 18.0);
+        }
+    };
+    LargeAliasedMatvecHelper::run();
 #endif
 
 #if !defined(KEISAN_NO_EXCEPTIONS)
