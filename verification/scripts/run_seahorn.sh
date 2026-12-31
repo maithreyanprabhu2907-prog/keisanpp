@@ -147,7 +147,7 @@ run_case() {
 # Unbounded CHC proofs (sea pf, Glossary "Proved" tier):
 #   kmem, views, kcore, kcore_overlap
 # Bounded-safety BMC checks (sea bpf --bmc=opsem --bound=..., NOT unbounded CHC "Proved"):
-#   views_bv, views_nd, views_nd_offset, views_nd_ops, nd_broadcast, views_noalias_2d/3d/nd/disjoint/signed/reversed, self_adjoint_view, diagonal_view, triangular_view, sparse, noalias, ktensor_bounds, ktensor_lu, sparse_spmv, gemm_checks_{args,layout,offset}, matrix_free_checks_{coloring,bounds,loop_scratch}
+#   views_bv, views_nd, views_nd_offset, views_nd_ops, nd_broadcast, views_noalias_2d/3d/nd/disjoint/signed/reversed, self_adjoint_view, diagonal_view, triangular_view, sparse, noalias, ktensor_bounds, ktensor_lu, sparse_spmv, gemm_checks_{args,layout,offset}, matrix_free_checks_{coloring,bounds,loop_scratch}, batched_soa_runtime_{lu_layout,scratch_layout,bounds,singularity}
 #
 # Scheduled slowest-first (LPT) based on measured per-case timings to minimize tail latency.
 add_case "views_nd" "verification/seahorn/seahorn_views_nd.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6"
@@ -183,6 +183,10 @@ add_case "matrix_free_checks_coloring" "verification/seahorn/seahorn_matrix_free
 add_case "matrix_free_checks_bounds" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=1"
 add_case "matrix_free_checks_color_partition" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=3"
 add_case "matrix_free_checks_incidence" "verification/seahorn/seahorn_matrix_free_checks.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_MF_CHECKS_CASE=4"
+add_case "batched_soa_runtime_lu_layout" "verification/seahorn/seahorn_batched_soa_runtime.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_BSOA_CHECKS_CASE=0"
+add_case "batched_soa_runtime_scratch_layout" "verification/seahorn/seahorn_batched_soa_runtime.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_BSOA_CHECKS_CASE=1"
+add_case "batched_soa_runtime_bounds" "verification/seahorn/seahorn_batched_soa_runtime.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_BSOA_CHECKS_CASE=2"
+add_case "batched_soa_runtime_singularity" "verification/seahorn/seahorn_batched_soa_runtime.cpp" "sea bpf" "--with-arith-overflow=true --bmc=opsem --bound=6" "-DKEISAN_BSOA_CHECKS_CASE=3"
 
 TOTAL_CASES="${#CASE_NAMES[@]}"
 FAILED_NAMES=()

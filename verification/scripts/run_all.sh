@@ -94,6 +94,7 @@ if command -v alive-tv >/dev/null 2>&1 && command -v clang++ >/dev/null 2>&1; th
     "gemm_panel_offset_equiv"
     "gemm_micro_kernel_equiv"
     "matrix_free_batch_equiv"
+    "batched_soa_elim_equiv"
   )
   ALIVE_EXPECTED="${#ALIVE_HARNESSES[@]}"
   : > "${REPORT_DIR}/alive2.log"

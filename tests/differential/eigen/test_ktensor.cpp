@@ -692,6 +692,125 @@ TEST(EigenKtensorTest, BatchedSoaSingularityDetection) {
     );
 }
 
+TEST(EigenKtensorTest, BatchedSoaRuntimeNDifferentialAndSingularity) {
+    const std::size_t dims[] = {1, 17, 32, 48, 64, 96};
+    const std::size_t batch_size = 11; // spans SIMD chunks + scalar tail
+    std::uint64_t seed = 7600;
+
+    for (std::size_t n : dims) {
+        Rng rng(seed++);
+        std::vector<RowMajorMatrix<double>> eigen_mats;
+        std::vector<Eigen::VectorXd> eigen_rhs;
+        std::vector<Eigen::VectorXd> eigen_rhs2;
+        eigen_mats.reserve(batch_size);
+        eigen_rhs.reserve(batch_size);
+        eigen_rhs2.reserve(batch_size);
+
+        std::vector<double> mat_buf(n * n * batch_size, 0.0);
+        std::vector<double> rhs_buf(n * batch_size, 0.0);
+        std::vector<double> rhs2_buf(n * batch_size, 0.0);
+        std::vector<double> sol_buf(n * batch_size, 0.0);
+
+        keisan::SoaDynamicBatchView<double> mat_v(mat_buf.data(), n * n, batch_size);
+        keisan::SoaDynamicBatchView<double> rhs_v(rhs_buf.data(), n, batch_size);
+        keisan::SoaDynamicBatchView<double> rhs2_v(rhs2_buf.data(), n, batch_size);
+        keisan::SoaDynamicBatchView<double> sol_v(sol_buf.data(), n, batch_size);
+
+        for (std::size_t b = 0; b < batch_size; ++b) {
+            auto A = make_well_conditioned_matrix<double>(rng, n);
+            auto b1 = make_rhs_vec<double>(rng, n);
+            auto b2 = make_rhs_vec<double>(rng, n);
+            for (std::size_t r = 0; r < n; ++r) {
+                for (std::size_t c = 0; c < n; ++c) {
+                    mat_v[r * n + c][b] = A(static_cast<Eigen::Index>(r), static_cast<Eigen::Index>(c));
+                }
+                rhs_v[r][b] = b1(static_cast<Eigen::Index>(r));
+                rhs2_v[r][b] = b2(static_cast<Eigen::Index>(r));
+            }
+            eigen_mats.push_back(std::move(A));
+            eigen_rhs.push_back(std::move(b1));
+            eigen_rhs2.push_back(std::move(b2));
+        }
+
+        const std::size_t ws_bytes = keisan::SoaDynamicLuWorkspace<double>::required_bytes(n, batch_size);
+        const std::size_t scr_bytes = std::max({
+            keisan::batched_soa_solve_scratch_size<double>(n),
+            keisan::batched_soa_lu_factor_scratch_size<double>(n),
+            keisan::batched_soa_lu_solve_scratch_size<double>(n)
+        });
+        keisan::WorkspaceArena arena(ws_bytes + scr_bytes + 256);
+
+        const auto s_res = keisan::try_solve_batched_soa<double>(
+            n,
+            keisan::SoaDynamicBatchView<const double>(mat_v),
+            keisan::SoaDynamicBatchView<const double>(rhs_v),
+            sol_v,
+            arena
+        );
+        ASSERT_TRUE(s_res.ok) << "n=" << n << " failed at " << s_res.failed_batch_index;
+        for (std::size_t b = 0; b < batch_size; ++b) {
+            const Eigen::VectorXd expected = eigen_mats[b].partialPivLu().solve(eigen_rhs[b]);
+            std::vector<double> actual(n);
+            for (std::size_t r = 0; r < n; ++r) {
+                actual[r] = sol_v[r][b];
+            }
+            expect_vectors_near(actual, expected, Tolerance{1e-10, 1e-10}, "runtime solve_batched_soa");
+        }
+
+        keisan::SoaDynamicLuWorkspace<double> ws(arena, n, batch_size);
+        const auto lu_res = keisan::try_lu_factor_batched_soa<double>(
+            keisan::SoaDynamicBatchView<const double>(mat_v), ws, arena
+        );
+        ASSERT_TRUE(lu_res.ok) << "n=" << n << " LU failed at " << lu_res.failed_batch_index;
+
+        std::fill(sol_buf.begin(), sol_buf.end(), 0.0);
+        const auto ls_res = keisan::try_lu_solve_batched_soa<double>(
+            ws, keisan::SoaDynamicBatchView<const double>(rhs2_v), sol_v, arena
+        );
+        ASSERT_TRUE(ls_res.ok) << "n=" << n << " LU solve failed at " << ls_res.failed_batch_index;
+        for (std::size_t b = 0; b < batch_size; ++b) {
+            const Eigen::VectorXd expected = eigen_mats[b].partialPivLu().solve(eigen_rhs2[b]);
+            std::vector<double> actual(n);
+            for (std::size_t r = 0; r < n; ++r) {
+                actual[r] = sol_v[r][b];
+            }
+            expect_vectors_near(actual, expected, Tolerance{1e-10, 1e-10}, "runtime lu_solve_batched_soa");
+        }
+
+        // Inject singular lane (index 3) and non-finite lane (index 9, tail)
+        const std::size_t sing_col = (n > 1) ? 1 : 0;
+        for (std::size_t r = 0; r < n; ++r) {
+            mat_v[r * n + sing_col][3] = 0.0;
+        }
+        mat_v[0][9] = std::numeric_limits<double>::quiet_NaN();
+        std::fill(sol_buf.begin(), sol_buf.end(), -888.0);
+
+        const auto fail_res = keisan::try_solve_batched_soa<double>(
+            n,
+            keisan::SoaDynamicBatchView<const double>(mat_v),
+            keisan::SoaDynamicBatchView<const double>(rhs_v),
+            sol_v,
+            arena
+        );
+        EXPECT_FALSE(fail_res.ok);
+        EXPECT_EQ(fail_res.failed_batch_index, 3U);
+        for (std::size_t b = 0; b < batch_size; ++b) {
+            if (b == 3 || b == 9) {
+                for (std::size_t r = 0; r < n; ++r) {
+                    expect_exact_scalars(sol_v[r][b], -888.0, "runtime failing lane untouched");
+                }
+            } else {
+                const Eigen::VectorXd expected = eigen_mats[b].partialPivLu().solve(eigen_rhs[b]);
+                std::vector<double> actual(n);
+                for (std::size_t r = 0; r < n; ++r) {
+                    actual[r] = sol_v[r][b];
+                }
+                expect_vectors_near(actual, expected, Tolerance{1e-10, 1e-10}, "runtime valid lane");
+            }
+        }
+    }
+}
+
 TEST(EigenKtensorTest, ContractAxisAllAxesFloatAndDouble) {
     KEISAN_CONTRACT("tensor.contract_axis.dense_reference", "tensor.contract_axis.aliasing");
     test_contract_axis_impl<float, keisan::Axis::X>(5, 7, 6, 4, 8001);

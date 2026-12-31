@@ -182,6 +182,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_batched_soa_runtime_test
+    SOURCES unit/batched_soa_runtime_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_simd_types_test
     SOURCES unit/simd_types_test.cpp
     LABELS unit
