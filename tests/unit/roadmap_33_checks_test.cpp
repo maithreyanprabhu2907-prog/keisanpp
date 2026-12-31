@@ -6,9 +6,11 @@
 #include <keisan/matrix_free/checks.hpp>
 #include <keisan/gemm.hpp>
 #include <keisan/matrix_free.hpp>
+#include <keisan/views.hpp>
 
 #include <array>
 #include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -681,6 +683,541 @@ TEST(GemmChecksTest, SmallFastPathZeroMallocAliasingAndUnalignedScratch) {
             EXPECT_FLOAT_EQ(v, expected);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Issue #77: Transpose::ConjTrans & planar real-SIMD std::complex GEMM
+// ---------------------------------------------------------------------------
+
+template<typename Real>
+void expect_complex_elem_near(
+    std::complex<Real> actual,
+    std::complex<Real> expected,
+    Real tol
+) {
+    ASSERT_TRUE(std::isfinite(actual.real()) && std::isfinite(actual.imag()));
+    ASSERT_TRUE(std::isfinite(expected.real()) && std::isfinite(expected.imag()));
+    EXPECT_NEAR(actual.real(), expected.real(), tol);
+    EXPECT_NEAR(actual.imag(), expected.imag(), tol);
+}
+
+template<typename Real>
+void expect_complex_elem_eq(
+    std::complex<Real> actual,
+    std::complex<Real> expected
+) {
+    if constexpr (std::is_same_v<Real, float>) {
+        EXPECT_FLOAT_EQ(actual.real(), expected.real());
+        EXPECT_FLOAT_EQ(actual.imag(), expected.imag());
+    } else {
+        EXPECT_DOUBLE_EQ(actual.real(), expected.real());
+        EXPECT_DOUBLE_EQ(actual.imag(), expected.imag());
+    }
+}
+
+TEST(GemmChecksTest, PlanarPanelLayoutAndSplitOffsetChecks) {
+    KEISAN_CONTRACT("gemm.checks");
+    constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
+    keisan::detail::GemmPlanarPanelLayout planar{};
+
+    EXPECT_EQ(keisan::detail::compute_gemm_planar_panel_layout_checked(0, planar),
+              GemmCheckStatus::ok);
+    EXPECT_EQ(planar.panel_elems, 0u);
+    EXPECT_EQ(planar.total_real_elems, 0u);
+
+    EXPECT_EQ(keisan::detail::compute_gemm_planar_panel_layout_checked(84, planar),
+              GemmCheckStatus::ok);
+    EXPECT_EQ(planar.panel_elems, 84u);
+    EXPECT_EQ(planar.total_real_elems, 168u);
+
+    EXPECT_EQ(keisan::detail::compute_gemm_planar_panel_layout_checked(kMax / 2 + 1, planar),
+              GemmCheckStatus::overflow);
+    EXPECT_EQ(keisan::detail::compute_gemm_planar_panel_layout_checked(kMax, planar),
+              GemmCheckStatus::overflow);
+
+    // panel_start=4, kc=7, k_idx=3, lane_idx=2, tile=4, padded_extent=12
+    // base = 2 * 4 * 7 = 56, plane_stride = 4 * 7 = 28, inner = 3 * 4 + 2 = 14
+    // re_off = 70, im_off = 98, total_real = 2 * 12 * 7 = 168
+    std::size_t re_off = 0;
+    std::size_t im_off = 0;
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  4, 7, 3, 2, 4, 12, re_off, im_off),
+              GemmCheckStatus::ok);
+    EXPECT_EQ(re_off, 70u);
+    EXPECT_EQ(im_off, 98u);
+    EXPECT_EQ(re_off, keisan::detail::gemm_planar_panel_re_offset(4, 7, 3, 2, 4));
+    EXPECT_EQ(im_off, keisan::detail::gemm_planar_panel_im_offset(4, 7, 3, 2, 4));
+
+    // Non-power-of-two tile=6.
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  6, 5, 4, 5, 6, 12, re_off, im_off),
+              GemmCheckStatus::ok);
+    EXPECT_EQ(re_off, 2u * 6u * 5u + 4u * 6u + 5u);
+    EXPECT_EQ(im_off, re_off + 6u * 5u);
+    EXPECT_LT(im_off, 2u * 12u * 5u);
+
+    // Invalid bounds & misalignment & overflow.
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  0, 7, 7, 0, 4, 12, re_off, im_off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  0, 7, 0, 4, 4, 12, re_off, im_off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  12, 7, 0, 0, 4, 12, re_off, im_off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  2, 7, 0, 0, 4, 12, re_off, im_off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  4, 7, 0, 0, 4, 10, re_off, im_off),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  0, 7, 0, 0, 0, 12, re_off, im_off),
+              GemmCheckStatus::invalid_dimension);
+    constexpr std::size_t kMaxMult4 = kMax - 3;
+    EXPECT_EQ(keisan::detail::gemm_planar_panel_split_offsets_checked(
+                  kMaxMult4 - 4, 2, 0, 0, 4, kMaxMult4, re_off, im_off),
+              GemmCheckStatus::overflow);
+}
+
+TEST(GemmChecksTest, ComplexDefaultBlockParamsScratchAndPlanarPacking) {
+    KEISAN_CONTRACT("gemm.checks");
+    auto check_type = []<typename Real>() {
+        using C = std::complex<Real>;
+        const auto p = keisan::default_gemm_block_params<C>();
+        constexpr std::size_t W = keisan::simd::SimdVec<Real>::width;
+        EXPECT_GE(p.mr, 1u);
+        EXPECT_GE(p.nr, 1u);
+        EXPECT_EQ(p.nr % W, 0u);
+        EXPECT_EQ(p.mc % p.mr, 0u);
+        EXPECT_EQ(p.nc % p.nr, 0u);
+
+        GemmPanelLayout layout{};
+        EXPECT_EQ(compute_gemm_panel_layout_checked(
+                      37, 41, 29, p.mr, p.nr, p.mc, p.kc, p.nc, layout),
+                  GemmCheckStatus::ok);
+        EXPECT_EQ(keisan::gemm_scratch_size<C>(37, 41, 29, p), layout.total_elems);
+    };
+    check_type.template operator()<float>();
+    check_type.template operator()<double>();
+
+    // Verify planar packing conjugation and tail zero-padding for A and B.
+    const std::size_t mr = 4;
+    const std::size_t nr = 4;
+    const std::size_t rows_a = 3;
+    const std::size_t cols = 2;
+    const std::size_t cols_b = 3;
+    const std::vector<std::complex<double>> src_a = {
+        {1.0, 2.0}, {3.0, -4.0}, {5.0, 6.0},
+        {7.0, -8.0}, {9.0, 10.0}, {11.0, -12.0}
+    };
+    std::vector<double> packed_a(2 * mr * cols, 999.0);
+    // ConjTrans on A (stored as cols x rows_a = 2 x 3)
+    keisan::detail::pack_panel_a_complex_planar(
+        keisan::Transpose::ConjTrans, src_a.data(), rows_a, rows_a, cols, mr, packed_a.data()
+    );
+    for (std::size_t k = 0; k < cols; ++k) {
+        for (std::size_t r = 0; r < mr; ++r) {
+            const std::size_t re_i = keisan::detail::gemm_planar_panel_re_offset(0, cols, k, r, mr);
+            const std::size_t im_i = keisan::detail::gemm_planar_panel_im_offset(0, cols, k, r, mr);
+            if (r < rows_a) {
+                const auto v = src_a[k * rows_a + r];
+                EXPECT_DOUBLE_EQ(packed_a[re_i], v.real());
+                EXPECT_DOUBLE_EQ(packed_a[im_i], -v.imag());
+            } else {
+                EXPECT_DOUBLE_EQ(packed_a[re_i], 0.0);
+                EXPECT_DOUBLE_EQ(packed_a[im_i], 0.0);
+            }
+        }
+    }
+
+    // ConjTrans on B (stored as cols_b x cols = 3 x 2)
+    std::vector<double> packed_b(2 * nr * cols, 999.0);
+    keisan::detail::pack_panel_b_complex_planar(
+        keisan::Transpose::ConjTrans, src_a.data(), cols, cols, cols_b, nr, packed_b.data()
+    );
+    for (std::size_t k = 0; k < cols; ++k) {
+        for (std::size_t c = 0; c < nr; ++c) {
+            const std::size_t re_i = keisan::detail::gemm_planar_panel_re_offset(0, cols, k, c, nr);
+            const std::size_t im_i = keisan::detail::gemm_planar_panel_im_offset(0, cols, k, c, nr);
+            if (c < cols_b) {
+                const auto v = src_a[c * cols + k];
+                EXPECT_DOUBLE_EQ(packed_b[re_i], v.real());
+                EXPECT_DOUBLE_EQ(packed_b[im_i], -v.imag());
+            } else {
+                EXPECT_DOUBLE_EQ(packed_b[re_i], 0.0);
+                EXPECT_DOUBLE_EQ(packed_b[im_i], 0.0);
+            }
+        }
+    }
+}
+
+template<typename Real>
+void verify_complex_micro_kernel_vs_scalar(std::uint64_t seed) {
+    using C = std::complex<Real>;
+    constexpr std::size_t MR = keisan::detail::gemm_default_mr<C>();
+    constexpr std::size_t NR = keisan::detail::gemm_default_nr<C>();
+    constexpr std::size_t W = keisan::simd::SimdVec<Real>::width;
+    static_assert(NR % W == 0, "default complex NR must be a multiple of real SIMD width");
+
+    std::mt19937_64 rng(seed);
+    std::uniform_real_distribution<double> dist(-1.25, 1.25);
+
+    const std::array<std::size_t, 9> k_vals = {0, 1, 2, 3, 4, 5, 7, 13, 21};
+    const std::array<std::size_t, 3> m_vals = {1, std::max<std::size_t>(1, MR - 1), MR};
+    const std::array<std::size_t, 3> n_vals = {1, std::max<std::size_t>(1, NR - 1), NR};
+    const Real tol = std::is_same_v<Real, float> ? static_cast<Real>(1e-4) : static_cast<Real>(1e-11);
+    const C sentinel(static_cast<Real>(9876.5), static_cast<Real>(-4321.25));
+    const Real qnan = std::numeric_limits<Real>::quiet_NaN();
+
+    const std::array<C, 3> alphas = {
+        C{Real{0}, Real{0}},
+        C{Real{1}, Real{0}},
+        C{static_cast<Real>(1.25), static_cast<Real>(-0.75)}
+    };
+    const std::array<C, 3> betas = {
+        C{Real{0}, Real{0}},
+        C{Real{1}, Real{0}},
+        C{static_cast<Real>(-0.5), static_cast<Real>(0.25)}
+    };
+
+    for (std::size_t kc : k_vals) {
+        const std::size_t a_sz = std::max<std::size_t>(1, kc) * MR;
+        const std::size_t b_sz = std::max<std::size_t>(1, kc) * NR;
+        keisan::aligned_vector<Real> a_re(a_sz), a_im(a_sz);
+        keisan::aligned_vector<Real> b_re(b_sz + 16), b_im(b_sz + 16);
+        std::vector<Real> b_re_u(b_sz + 1), b_im_u(b_sz + 1);
+        std::vector<C> a_inter(a_sz), b_inter(b_sz);
+
+        for (std::size_t idx = 0; idx < kc * MR; ++idx) {
+            const Real r = static_cast<Real>(dist(rng));
+            const Real im = static_cast<Real>(dist(rng));
+            a_re[idx] = r;
+            a_im[idx] = im;
+            a_inter[idx] = C(r, im);
+        }
+        for (std::size_t idx = 0; idx < kc * NR; ++idx) {
+            const Real r = static_cast<Real>(dist(rng));
+            const Real im = static_cast<Real>(dist(rng));
+            b_re[idx] = r;
+            b_im[idx] = im;
+            b_re_u[idx + 1] = r;
+            b_im_u[idx + 1] = im;
+            b_inter[idx] = C(r, im);
+        }
+
+        for (std::size_t vm : m_vals) {
+            for (std::size_t vn : n_vals) {
+                const std::size_t ldc = NR + 3;
+                const std::size_t c_size = (MR + 2) * ldc;
+                std::vector<C> c_ref(c_size, sentinel);
+                std::vector<C> c_ps(c_size, sentinel);
+                std::vector<C> c_al(c_size, sentinel);
+                std::vector<C> c_un(c_size, sentinel);
+
+                for (const C& alpha : alphas) {
+                    for (const C& beta : betas) {
+                        std::fill(c_ref.begin(), c_ref.end(), sentinel);
+                        std::fill(c_ps.begin(), c_ps.end(), sentinel);
+                        std::fill(c_al.begin(), c_al.end(), sentinel);
+                        std::fill(c_un.begin(), c_un.end(), sentinel);
+
+                        for (std::size_t i = 0; i < vm; ++i) {
+                            for (std::size_t j = 0; j < vn; ++j) {
+                                const C v = (beta == C{Real{0}, Real{0}})
+                                    ? C(qnan, qnan)
+                                    : C(static_cast<Real>(dist(rng)), static_cast<Real>(dist(rng)));
+                                c_ref[i * ldc + j] = v;
+                                c_ps[i * ldc + j] = v;
+                                c_al[i * ldc + j] = v;
+                                c_un[i * ldc + j] = v;
+                            }
+                        }
+
+                        keisan::detail::gemm_micro_kernel_scalar(
+                            MR, NR, kc, alpha, a_inter.data(), b_inter.data(), beta,
+                            c_ref.data(), ldc, vm, vn
+                        );
+                        keisan::detail::gemm_micro_kernel_complex_planar_scalar(
+                            MR, NR, kc, alpha, a_re.data(), a_im.data(),
+                            b_re.data(), b_im.data(), beta, c_ps.data(), ldc, vm, vn
+                        );
+                        keisan::detail::dispatch_gemm_micro_kernel_complex_planar(
+                            MR, NR, kc, alpha, a_re.data(), a_im.data(),
+                            b_re.data(), b_im.data(), beta, c_al.data(), ldc, vm, vn
+                        );
+                        keisan::detail::dispatch_gemm_micro_kernel_complex_planar(
+                            MR, NR, kc, alpha, a_re.data(), a_im.data(),
+                            b_re_u.data() + 1, b_im_u.data() + 1, beta, c_un.data(), ldc, vm, vn
+                        );
+
+                        for (std::size_t i = 0; i < MR + 2; ++i) {
+                            for (std::size_t j = 0; j < ldc; ++j) {
+                                const std::size_t idx = i * ldc + j;
+                                if (i < vm && j < vn) {
+                                    expect_complex_elem_near(c_ps[idx], c_ref[idx], tol);
+                                    expect_complex_elem_near(c_al[idx], c_ref[idx], tol);
+                                    expect_complex_elem_near(c_un[idx], c_ref[idx], tol);
+                                } else {
+                                    expect_complex_elem_eq(c_ps[idx], sentinel);
+                                    expect_complex_elem_eq(c_al[idx], sentinel);
+                                    expect_complex_elem_eq(c_un[idx], sentinel);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(GemmChecksTest, ComplexPlanarMicroKernelAlignedUnalignedTailAndKUnroll) {
+    KEISAN_CONTRACT("gemm.checks");
+    verify_complex_micro_kernel_vs_scalar<double>(0x637A706C616E6172ULL);
+    verify_complex_micro_kernel_vs_scalar<float>(0x6366706C616E6172ULL);
+}
+
+TEST(GemmChecksTest, ComplexAndRealConjTransAll9CombosZeroMallocAliasing) {
+    KEISAN_CONTRACT("gemm.checks");
+    std::mt19937_64 rng(0x636F6E6A7472ULL);
+    std::uniform_real_distribution<double> dist(-1.25, 1.25);
+
+    const std::array<keisan::Transpose, 3> ops = {
+        keisan::Transpose::NoTrans,
+        keisan::Transpose::Trans,
+        keisan::Transpose::ConjTrans
+    };
+
+    auto run_complex_ref = [](
+        keisan::Transpose op_a, keisan::Transpose op_b,
+        std::size_t m, std::size_t n, std::size_t k,
+        std::complex<double> alpha,
+        const std::vector<std::complex<double>>& A, std::size_t lda,
+        const std::vector<std::complex<double>>& B, std::size_t ldb,
+        std::complex<double> beta,
+        const std::vector<std::complex<double>>& C0, std::size_t ldc
+    ) {
+        std::vector<std::complex<double>> out(m * n);
+        for (std::size_t i = 0; i < m; ++i) {
+            for (std::size_t j = 0; j < n; ++j) {
+                std::complex<double> acc{0.0, 0.0};
+                for (std::size_t p = 0; p < k; ++p) {
+                    const auto a_val = (op_a == keisan::Transpose::NoTrans)
+                        ? A[i * lda + p]
+                        : ((op_a == keisan::Transpose::ConjTrans)
+                               ? std::conj(A[p * lda + i])
+                               : A[p * lda + i]);
+                    const auto b_val = (op_b == keisan::Transpose::NoTrans)
+                        ? B[p * ldb + j]
+                        : ((op_b == keisan::Transpose::ConjTrans)
+                               ? std::conj(B[j * ldb + p])
+                               : B[j * ldb + p]);
+                    acc += a_val * b_val;
+                }
+                out[i * n + j] = (beta == std::complex<double>{0.0, 0.0})
+                    ? (alpha * acc)
+                    : (alpha * acc + beta * C0[i * ldc + j]);
+            }
+        }
+        return out;
+    };
+
+    // 1. All 9 transpose combinations on small and packed paths, unaligned exact scratch, arena, and noalias.
+    struct Shape { std::size_t m, n, k; };
+    const std::array<Shape, 2> shapes = { Shape{5, 7, 9}, Shape{17, 23, 19} };
+    const std::complex<double> alpha(1.25, -0.5);
+    const std::complex<double> beta(-0.25, 0.75);
+    const auto params = keisan::default_gemm_block_params<std::complex<double>>();
+
+    for (const auto& s : shapes) {
+        for (auto op_a : ops) {
+            for (auto op_b : ops) {
+                const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? s.m : s.k;
+                const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? s.k : s.m;
+                const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? s.k : s.n;
+                const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? s.n : s.k;
+                const std::size_t lda = a_cols + 2;
+                const std::size_t ldb = b_cols + 3;
+                const std::size_t ldc = s.n + 4;
+
+                std::vector<std::complex<double>> A(a_rows * lda);
+                std::vector<std::complex<double>> B(b_rows * ldb);
+                std::vector<std::complex<double>> C0(s.m * ldc);
+                for (auto& v : A) v = {dist(rng), dist(rng)};
+                for (auto& v : B) v = {dist(rng), dist(rng)};
+                for (auto& v : C0) v = {dist(rng), dist(rng)};
+
+                const auto expected = run_complex_ref(
+                    op_a, op_b, s.m, s.n, s.k, alpha, A, lda, B, ldb, beta, C0, ldc
+                );
+
+                // Exact-size unaligned scratch (+1 offset) with ZeroMallocGuard.
+                std::vector<std::complex<double>> C1 = C0;
+                const std::size_t need = keisan::gemm_scratch_size<std::complex<double>>(s.m, s.n, s.k, params);
+                std::vector<std::complex<double>> scratch_raw(need + 1);
+                {
+                    ZeroMallocGuard guard("complex_gemm_unaligned_scratch");
+                    keisan::gemm(op_a, op_b, s.m, s.n, s.k, alpha, A.data(), lda, B.data(), ldb,
+                                 beta, C1.data(), ldc,
+                                 std::span<std::complex<double>>(scratch_raw.data() + 1, need), params);
+                }
+
+                // MatrixView + noalias + WorkspaceArena with ZeroMallocGuard.
+                std::vector<std::complex<double>> C2 = C0;
+                keisan::WorkspaceArena arena((need + 64) * sizeof(std::complex<double>));
+                keisan::MatrixView<const std::complex<double>> vA(A.data(), a_rows, a_cols, lda);
+                keisan::MatrixView<const std::complex<double>> vB(B.data(), b_rows, b_cols, ldb);
+                keisan::MatrixView<std::complex<double>> vC2(C2.data(), s.m, s.n, ldc);
+                {
+                    ZeroMallocGuard guard("complex_gemm_noalias_arena");
+                    keisan::gemm(op_a, op_b, alpha, vA, vB, beta, keisan::noalias(vC2), arena, params);
+                }
+
+                for (std::size_t i = 0; i < s.m; ++i) {
+                    for (std::size_t j = 0; j < s.n; ++j) {
+                        expect_complex_elem_near(C1[i * ldc + j], expected[i * s.n + j], 1e-11);
+                        expect_complex_elem_near(C2[i * ldc + j], expected[i * s.n + j], 1e-11);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Aliased in-place square complex GEMM (C == A, C == B, C == A == B) with ZeroMallocGuard.
+    for (std::size_t n : {std::size_t{8}, std::size_t{18}}) {
+        std::vector<std::complex<double>> A0(n * n);
+        std::vector<std::complex<double>> B0(n * n);
+        for (auto& v : A0) v = {dist(rng), dist(rng)};
+        for (auto& v : B0) v = {dist(rng), dist(rng)};
+
+        const std::size_t need = keisan::gemm_scratch_size<std::complex<double>>(n, n, n, params);
+        keisan::aligned_vector<std::complex<double>> scratch(need);
+
+        // C == A with ConjTrans * Trans
+        {
+            const auto exp_a = run_complex_ref(
+                keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
+                n, n, n, alpha, A0, n, B0, n, beta, A0, n
+            );
+            std::vector<std::complex<double>> A = A0;
+            ZeroMallocGuard guard("complex_gemm_alias_ca");
+            keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
+                         n, n, n, alpha, A.data(), n, B0.data(), n, beta, A.data(), n,
+                         std::span<std::complex<double>>(scratch), params);
+            for (std::size_t idx = 0; idx < n * n; ++idx) {
+                expect_complex_elem_near(A[idx], exp_a[idx], 1e-11);
+            }
+        }
+        // C == A == B with ConjTrans * NoTrans
+        {
+            const auto exp_ab = run_complex_ref(
+                keisan::Transpose::ConjTrans, keisan::Transpose::NoTrans,
+                n, n, n, alpha, A0, n, A0, n, beta, A0, n
+            );
+            std::vector<std::complex<double>> A = A0;
+            ZeroMallocGuard guard("complex_gemm_alias_cab");
+            keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::NoTrans,
+                         n, n, n, alpha, A.data(), n, A.data(), n, beta, A.data(), n,
+                         std::span<std::complex<double>>(scratch), params);
+            for (std::size_t idx = 0; idx < n * n; ++idx) {
+                expect_complex_elem_near(A[idx], exp_ab[idx], 1e-11);
+            }
+        }
+    }
+
+    // 3. Custom non-default block params exercising scalar planar fallback.
+    {
+        constexpr std::size_t M = 17, N = 19, K = 15;
+        const keisan::GemmBlockParams custom{2, 3, 8, 7, 9};
+        std::vector<std::complex<double>> A(K * M);
+        std::vector<std::complex<double>> B(N * K);
+        std::vector<std::complex<double>> C0(M * N);
+        for (auto& v : A) v = {dist(rng), dist(rng)};
+        for (auto& v : B) v = {dist(rng), dist(rng)};
+        for (auto& v : C0) v = {dist(rng), dist(rng)};
+        const auto exp_custom = run_complex_ref(
+            keisan::Transpose::ConjTrans, keisan::Transpose::ConjTrans,
+            M, N, K, alpha, A, M, B, K, beta, C0, N
+        );
+        std::vector<std::complex<double>> C = C0;
+        std::vector<std::complex<double>> scratch(
+            keisan::gemm_scratch_size<std::complex<double>>(M, N, K, custom)
+        );
+        keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::ConjTrans,
+                     M, N, K, alpha, A.data(), M, B.data(), K, beta, C.data(), N,
+                     std::span<std::complex<double>>(scratch), custom);
+        for (std::size_t idx = 0; idx < M * N; ++idx) {
+            expect_complex_elem_near(C[idx], exp_custom[idx], 1e-11);
+        }
+    }
+
+    // 4. Generic non-planar complex path (std::complex<long double>) with ConjTrans.
+    {
+        using CLD = std::complex<long double>;
+        constexpr std::size_t M = 17, N = 16, K = 10;
+        std::vector<CLD> A(K * M, CLD{1.0L, 2.0L});
+        std::vector<CLD> B(N * K, CLD{3.0L, -1.0L});
+        std::vector<CLD> C(M * N, CLD{0.0L, 0.0L});
+        const keisan::GemmBlockParams p_ld{2, 2, 8, 5, 8};
+        std::vector<CLD> scratch(keisan::gemm_scratch_size<CLD>(M, N, K, p_ld));
+        keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::ConjTrans,
+                     M, N, K, CLD{1.0L, 0.0L}, A.data(), M, B.data(), K,
+                     CLD{0.0L, 0.0L}, C.data(), N, std::span<CLD>(scratch), p_ld);
+        // conj(1 + 2i) * conj(3 - i) = (1 - 2i) * (3 + i) = (3 + 2) + (1 - 6)i = 5 - 5i
+        const CLD expected = static_cast<long double>(K) * CLD{5.0L, -5.0L};
+        for (const auto& v : C) {
+            EXPECT_NEAR(static_cast<double>(v.real()), static_cast<double>(expected.real()), 1e-12);
+            EXPECT_NEAR(static_cast<double>(v.imag()), static_cast<double>(expected.imag()), 1e-12);
+        }
+    }
+
+    // 5. Real float/double ConjTrans is bit-identical to Trans across all 9 combinations.
+    auto check_real_conj_eq_trans = [&]<typename Real>() {
+        constexpr std::size_t M = 19, N = 21, K = 17;
+        const auto p_r = keisan::default_gemm_block_params<Real>();
+        const std::size_t need_r = keisan::gemm_scratch_size<Real>(M, N, K, p_r);
+        std::vector<Real> scratch_r(need_r);
+        for (auto op_a : ops) {
+            for (auto op_b : ops) {
+                if (op_a != keisan::Transpose::ConjTrans && op_b != keisan::Transpose::ConjTrans) {
+                    continue;
+                }
+                const auto tr_a = (op_a == keisan::Transpose::ConjTrans) ? keisan::Transpose::Trans : op_a;
+                const auto tr_b = (op_b == keisan::Transpose::ConjTrans) ? keisan::Transpose::Trans : op_b;
+                const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? M : K;
+                const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? K : M;
+                const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? K : N;
+                const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? N : K;
+                std::vector<Real> A(a_rows * a_cols), B(b_rows * b_cols), C_tr(M * N), C_ct(M * N);
+                for (auto& v : A) v = static_cast<Real>(dist(rng));
+                for (auto& v : B) v = static_cast<Real>(dist(rng));
+                for (std::size_t idx = 0; idx < M * N; ++idx) {
+                    const Real v = static_cast<Real>(dist(rng));
+                    C_tr[idx] = v;
+                    C_ct[idx] = v;
+                }
+                keisan::gemm(tr_a, tr_b, M, N, K, static_cast<Real>(1.5),
+                             A.data(), a_cols, B.data(), b_cols,
+                             static_cast<Real>(-0.5), C_tr.data(), N,
+                             std::span<Real>(scratch_r), p_r);
+                keisan::gemm(op_a, op_b, M, N, K, static_cast<Real>(1.5),
+                             A.data(), a_cols, B.data(), b_cols,
+                             static_cast<Real>(-0.5), C_ct.data(), N,
+                             std::span<Real>(scratch_r), p_r);
+                for (std::size_t idx = 0; idx < M * N; ++idx) {
+                    if constexpr (std::is_same_v<Real, float>) {
+                        EXPECT_FLOAT_EQ(C_ct[idx], C_tr[idx]);
+                    } else {
+                        EXPECT_DOUBLE_EQ(C_ct[idx], C_tr[idx]);
+                    }
+                }
+            }
+        }
+    };
+    check_real_conj_eq_trans.template operator()<double>();
+    check_real_conj_eq_trans.template operator()<float>();
 }
 
 } // namespace

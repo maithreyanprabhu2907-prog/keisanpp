@@ -1376,9 +1376,10 @@ void run_eigen_gemm_suite(std::uint64_t seed) {
         // Larger multi-panel shapes
         {113, 97, 73}, {140, 129, 150},
     };
-    const std::array<keisan::Transpose, 2> ops = {
+    const std::array<keisan::Transpose, 3> ops = {
         keisan::Transpose::NoTrans,
-        keisan::Transpose::Trans
+        keisan::Transpose::Trans,
+        keisan::Transpose::ConjTrans
     };
 
     for (std::size_t idx = 0; idx < shapes.size(); ++idx) {
@@ -1401,8 +1402,221 @@ void run_eigen_gemm_suite(std::uint64_t seed) {
     // Explicit alpha == 0 check (tiny and packed).
     run_eigen_gemm_case<T>(rng, 5, 7, 9, keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
                            T{0}, static_cast<T>(2.0), 1, 2, 3, false, false, false);
-    run_eigen_gemm_case<T>(rng, 33, 35, 29, keisan::Transpose::Trans, keisan::Transpose::NoTrans,
+    run_eigen_gemm_case<T>(rng, 33, 35, 29, keisan::Transpose::ConjTrans, keisan::Transpose::NoTrans,
                            T{0}, T{0}, 2, 1, 4, true, true, true);
+}
+
+template<typename Real>
+RowMajorMatrix<std::complex<Real>> make_complex_row_major_matrix(
+    keisan_diff::Rng& rng, std::size_t rows, std::size_t cols, Real lo, Real hi
+) {
+    RowMajorMatrix<std::complex<Real>> mat(
+        static_cast<Eigen::Index>(rows), static_cast<Eigen::Index>(cols)
+    );
+    for (Eigen::Index r = 0; r < mat.rows(); ++r) {
+        for (Eigen::Index c = 0; c < mat.cols(); ++c) {
+            mat(r, c) = std::complex<Real>(rng.uniform<Real>(lo, hi), rng.uniform<Real>(lo, hi));
+        }
+    }
+    return mat;
+}
+
+template<typename Real>
+void run_eigen_complex_gemm_case(
+    keisan_diff::Rng& rng,
+    std::size_t m,
+    std::size_t n,
+    std::size_t k,
+    keisan::Transpose op_a,
+    keisan::Transpose op_b,
+    std::complex<Real> alpha,
+    std::complex<Real> beta,
+    std::size_t extra_lda,
+    std::size_t extra_ldb,
+    std::size_t extra_ldc,
+    bool use_arena,
+    bool use_noalias,
+    bool poison_c_on_zero_beta
+) {
+    using namespace keisan_diff;
+    using C = std::complex<Real>;
+    const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? m : k;
+    const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? k : m;
+    const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? k : n;
+    const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? n : k;
+    const std::size_t lda = a_cols + extra_lda;
+    const std::size_t ldb = b_cols + extra_ldb;
+    const std::size_t ldc = n + extra_ldc;
+
+    const auto A_eig = make_complex_row_major_matrix<Real>(rng, a_rows, a_cols, Real{-1.25}, Real{1.25});
+    const auto B_eig = make_complex_row_major_matrix<Real>(rng, b_rows, b_cols, Real{-1.25}, Real{1.25});
+    const auto C0_eig = make_complex_row_major_matrix<Real>(rng, m, n, Real{-1.0}, Real{1.0});
+
+    const C sentinel(static_cast<Real>(777.25), static_cast<Real>(-555.5));
+    const Real qnan = std::numeric_limits<Real>::quiet_NaN();
+    std::vector<C> A_buf(a_rows * lda, sentinel);
+    std::vector<C> B_buf(b_rows * ldb, sentinel);
+    std::vector<C> C_buf(m * ldc, sentinel);
+
+    for (std::size_t i = 0; i < a_rows; ++i) {
+        for (std::size_t j = 0; j < a_cols; ++j) {
+            A_buf[i * lda + j] = A_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+    for (std::size_t i = 0; i < b_rows; ++i) {
+        for (std::size_t j = 0; j < b_cols; ++j) {
+            B_buf[i * ldb + j] = B_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            C_buf[i * ldc + j] = (beta == C{Real{0}, Real{0}} && poison_c_on_zero_beta)
+                ? C(qnan, qnan)
+                : C0_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+
+    auto apply_op = [](const RowMajorMatrix<C>& M_in, keisan::Transpose op) -> RowMajorMatrix<C> {
+        if (op == keisan::Transpose::NoTrans) {
+            return M_in;
+        }
+        if (op == keisan::Transpose::Trans) {
+            return RowMajorMatrix<C>(M_in.transpose());
+        }
+        return RowMajorMatrix<C>(M_in.adjoint());
+    };
+    const RowMajorMatrix<C> A_eff = apply_op(A_eig, op_a);
+    const RowMajorMatrix<C> B_eff = apply_op(B_eig, op_b);
+    const RowMajorMatrix<C> expected = (beta == C{Real{0}, Real{0}})
+        ? RowMajorMatrix<C>(alpha * (A_eff * B_eff))
+        : RowMajorMatrix<C>(alpha * (A_eff * B_eff) + beta * C0_eig);
+
+    const auto params = keisan::default_gemm_block_params<C>();
+    if (use_noalias) {
+        keisan::MatrixView<const C> vA(A_buf.data(), a_rows, a_cols, lda);
+        keisan::MatrixView<const C> vB(B_buf.data(), b_rows, b_cols, ldb);
+        keisan::MatrixView<C> vC(C_buf.data(), m, n, ldc);
+        if (use_arena) {
+            const std::size_t bytes = (keisan::gemm_scratch_size<C>(m, n, k, params) + 64) * sizeof(C);
+            keisan::WorkspaceArena arena(bytes);
+            keisan::gemm(op_a, op_b, alpha, vA, vB, beta, keisan::noalias(vC), arena, params);
+        } else {
+            keisan::gemm(op_a, op_b, alpha, vA, vB, beta, keisan::noalias(vC), params);
+        }
+    } else if (use_arena) {
+        const std::size_t bytes = (keisan::gemm_scratch_size<C>(m, n, k, params) + 64) * sizeof(C);
+        keisan::WorkspaceArena arena(bytes);
+        keisan::gemm(op_a, op_b, m, n, k, alpha, A_buf.data(), lda, B_buf.data(), ldb,
+                     beta, C_buf.data(), ldc, arena, params);
+    } else {
+        std::vector<C> scratch(keisan::gemm_scratch_size<C>(m, n, k, params));
+        keisan::gemm(op_a, op_b, m, n, k, alpha, A_buf.data(), lda, B_buf.data(), ldb,
+                     beta, C_buf.data(), ldc, std::span<C>(scratch), params);
+    }
+
+    const double base_tol = std::is_same_v<Real, float> ? 1e-4 : 1e-11;
+    const double tol = base_tol * std::max<double>(1.0, static_cast<double>(k) * 0.5);
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            expect_complex_near(
+                C_buf[i * ldc + j],
+                expected(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                tol, "complex gemm vs Eigen"
+            );
+        }
+        for (std::size_t j = n; j < ldc; ++j) {
+            EXPECT_EQ(C_buf[i * ldc + j].real(), sentinel.real());
+            EXPECT_EQ(C_buf[i * ldc + j].imag(), sentinel.imag());
+        }
+    }
+}
+
+template<typename Real>
+void run_eigen_complex_gemm_suite(std::uint64_t seed) {
+    using C = std::complex<Real>;
+    keisan_diff::Rng rng(seed);
+    struct Shape { std::size_t m, n, k; };
+    const std::vector<Shape> shapes = {
+        // Tiny shapes (pack-free fast path)
+        {1, 1, 1}, {3, 5, 7}, {4, 8, 5}, {12, 13, 11},
+        // Odd/rectangular shapes around tile boundaries (planar packed path)
+        {17, 23, 19}, {31, 49, 17},
+        // Larger multi-panel shape
+        {65, 53, 49},
+    };
+    const std::array<keisan::Transpose, 3> ops = {
+        keisan::Transpose::NoTrans,
+        keisan::Transpose::Trans,
+        keisan::Transpose::ConjTrans
+    };
+
+    for (std::size_t idx = 0; idx < shapes.size(); ++idx) {
+        const auto s = shapes[idx];
+        for (auto op_a : ops) {
+            for (auto op_b : ops) {
+                const bool use_arena = ((idx + static_cast<std::size_t>(op_a)) & 1U) != 0U;
+                const bool use_noalias = ((idx + static_cast<std::size_t>(op_b)) & 1U) != 0U;
+                const C alpha = (idx % 4 == 0)
+                    ? C(Real{1}, Real{0})
+                    : C(static_cast<Real>(1.25), static_cast<Real>(-0.5));
+                const C beta = (idx % 3 == 0)
+                    ? C(Real{0}, Real{0})
+                    : ((idx % 3 == 1)
+                           ? C(Real{1}, Real{0})
+                           : C(static_cast<Real>(-0.5), static_cast<Real>(0.75)));
+                run_eigen_complex_gemm_case<Real>(
+                    rng, s.m, s.n, s.k, op_a, op_b, alpha, beta,
+                    (idx % 3), ((idx + 1) % 4), ((idx + 2) % 5),
+                    use_arena, use_noalias, /*poison_c_on_zero_beta=*/true
+                );
+            }
+        }
+    }
+
+    // Explicit alpha == 0 and pure-imaginary alpha/beta edge cases.
+    run_eigen_complex_gemm_case<Real>(
+        rng, 5, 7, 9, keisan::Transpose::ConjTrans, keisan::Transpose::NoTrans,
+        C(Real{0}, Real{0}), C(Real{2}, Real{-1}), 1, 2, 3, false, false, false
+    );
+    run_eigen_complex_gemm_case<Real>(
+        rng, 21, 25, 19, keisan::Transpose::ConjTrans, keisan::Transpose::ConjTrans,
+        C(Real{0}, Real{1}), C(Real{0}, Real{-1}), 2, 1, 3, true, true, false
+    );
+    run_eigen_complex_gemm_case<Real>(
+        rng, 21, 25, 19, keisan::Transpose::Trans, keisan::Transpose::ConjTrans,
+        C(Real{0}, Real{0}), C(Real{0}, Real{0}), 1, 1, 2, false, true, true
+    );
+
+    // Aliased in-place complex GEMM (C == A) vs Eigen.
+    constexpr std::size_t n = 18;
+    const auto A_eig = make_complex_row_major_matrix<Real>(rng, n, n, Real{-1.0}, Real{1.0});
+    const auto B_eig = make_complex_row_major_matrix<Real>(rng, n, n, Real{-1.0}, Real{1.0});
+    std::vector<C> A_buf(n * n);
+    std::vector<C> B_buf(n * n);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            A_buf[i * n + j] = A_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+            B_buf[i * n + j] = B_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+    const C alpha(static_cast<Real>(1.25), static_cast<Real>(-0.5));
+    const C beta(static_cast<Real>(-0.25), static_cast<Real>(0.75));
+    const RowMajorMatrix<C> expected_alias = alpha * (A_eig.adjoint() * B_eig.transpose()) + beta * A_eig;
+    const auto params = keisan::default_gemm_block_params<C>();
+    std::vector<C> scratch(keisan::gemm_scratch_size<C>(n, n, n, params));
+    keisan::gemm(keisan::Transpose::ConjTrans, keisan::Transpose::Trans,
+                 n, n, n, alpha, A_buf.data(), n, B_buf.data(), n, beta, A_buf.data(), n,
+                 std::span<C>(scratch), params);
+    const double tol = std::is_same_v<Real, float> ? 1e-3 : 1e-11;
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            expect_complex_near(
+                A_buf[i * n + j],
+                expected_alias(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j)),
+                tol, "aliased complex gemm vs Eigen"
+            );
+        }
+    }
 }
 
 } // namespace
@@ -1411,4 +1625,10 @@ TEST(EigenViewsTest, GemmDoubleAndFloatTinyOddRectangularLargeVsEigen) {
     KEISAN_CONTRACT("gemm.checks");
     run_eigen_gemm_suite<double>(0x6465676D6D3734ULL);
     run_eigen_gemm_suite<float>(0x7367656D6D3734ULL);
+}
+
+TEST(EigenViewsTest, GemmComplexDoubleAndFloatAll9TransposeCombosVsEigen) {
+    KEISAN_CONTRACT("gemm.checks");
+    run_eigen_complex_gemm_suite<double>(0x7A67656D6D3737ULL);
+    run_eigen_complex_gemm_suite<float>(0x6367656D6D3737ULL);
 }

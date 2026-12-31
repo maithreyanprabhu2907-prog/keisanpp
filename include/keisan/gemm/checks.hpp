@@ -384,4 +384,97 @@ namespace keisan::detail {
         return mnk <= max_ops;
     }
 
+    struct GemmPlanarPanelLayout {
+        std::size_t panel_elems = 0;      // complex elements in this panel
+        std::size_t total_real_elems = 0; // 2 * panel_elems (exact byte match)
+    };
+
+    // Checked split real/imag (planar) sizing for a packed panel buffer of
+    // panel_elems complex elements (== 2 * panel_elems real scalars).
+    // Guarantees zero extra byte overhead compared to interleaved storage.
+    [[nodiscard]] constexpr GemmCheckStatus compute_gemm_planar_panel_layout_checked(
+        std::size_t panel_elems,
+        GemmPlanarPanelLayout& out
+    ) noexcept {
+        out = GemmPlanarPanelLayout{};
+        std::size_t total_real = 0;
+        if (!gemm_checked_mul(panel_elems, 2, total_real)) {
+            return GemmCheckStatus::overflow;
+        }
+        out.panel_elems = panel_elems;
+        out.total_real_elems = total_real;
+        return GemmCheckStatus::ok;
+    }
+
+    // Per-micro-panel split real/imag offset within a planar packed buffer:
+    // panel p starts at 2 * panel_start * kc (in Real scalars), with the real
+    // plane covering [0, tile * kc) and the imag plane covering [tile * kc, 2 * tile * kc).
+    [[nodiscard]] constexpr std::size_t gemm_planar_panel_re_offset(
+        std::size_t panel_start,
+        std::size_t kc,
+        std::size_t k_idx,
+        std::size_t lane_idx,
+        std::size_t tile
+    ) noexcept {
+        return 2 * panel_start * kc + k_idx * tile + lane_idx;
+    }
+
+    [[nodiscard]] constexpr std::size_t gemm_planar_panel_im_offset(
+        std::size_t panel_start,
+        std::size_t kc,
+        std::size_t k_idx,
+        std::size_t lane_idx,
+        std::size_t tile
+    ) noexcept {
+        return 2 * panel_start * kc + tile * kc + k_idx * tile + lane_idx;
+    }
+
+    // Checked per-micro-panel split real/imag offsets inside a planar panel buffer.
+    // Guarantees both offsets stay strictly within [0, 2 * padded_extent * kc) and
+    // within disjoint real/imag halves of the active micro-panel.
+    [[nodiscard]] constexpr GemmCheckStatus gemm_planar_panel_split_offsets_checked(
+        std::size_t panel_start,
+        std::size_t kc,
+        std::size_t k_idx,
+        std::size_t lane_idx,
+        std::size_t tile,
+        std::size_t padded_extent,
+        std::size_t& out_re_off,
+        std::size_t& out_im_off
+    ) noexcept {
+        out_re_off = 0;
+        out_im_off = 0;
+        if (tile == 0 || k_idx >= kc || lane_idx >= tile ||
+            panel_start >= padded_extent ||
+            (padded_extent % tile) != 0 || (panel_start % tile) != 0) {
+            return GemmCheckStatus::invalid_dimension;
+        }
+        std::size_t total_complex = 0;
+        std::size_t total_real = 0;
+        std::size_t panel_base_half = 0;
+        std::size_t panel_base = 0;
+        std::size_t plane_stride = 0;
+        std::size_t k_off = 0;
+        std::size_t inner = 0;
+        std::size_t re_off = 0;
+        std::size_t im_off = 0;
+        if (!gemm_checked_mul(padded_extent, kc, total_complex) ||
+            !gemm_checked_mul(total_complex, 2, total_real) ||
+            !gemm_checked_mul(panel_start, kc, panel_base_half) ||
+            !gemm_checked_mul(panel_base_half, 2, panel_base) ||
+            !gemm_checked_mul(tile, kc, plane_stride) ||
+            !gemm_checked_mul(k_idx, tile, k_off) ||
+            !gemm_checked_add(k_off, lane_idx, inner) ||
+            !gemm_checked_add(panel_base, inner, re_off) ||
+            !gemm_checked_add(re_off, plane_stride, im_off)) {
+            return GemmCheckStatus::overflow;
+        }
+        if (inner >= plane_stride || im_off >= total_real) {
+            return GemmCheckStatus::buffer_too_small;
+        }
+        out_re_off = re_off;
+        out_im_off = im_off;
+        return GemmCheckStatus::ok;
+    }
+
 } // namespace keisan::detail

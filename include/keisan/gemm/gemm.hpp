@@ -171,6 +171,8 @@ namespace keisan {
                 }
             }
 
+            const bool conj_a = (op_a == Transpose::ConjTrans);
+            const bool conj_b = (op_b == Transpose::ConjTrans);
             if (op_a == Transpose::NoTrans) {
                 if (op_b == Transpose::NoTrans) {
                     for (std::size_t i = 0; i < m; ++i) {
@@ -192,7 +194,7 @@ namespace keisan {
                             const T* b_row = B + j * ldb;
                             T acc{0};
                             for (std::size_t p = 0; p < k; ++p) {
-                                acc = acc + a_row[p] * b_row[p];
+                                acc = acc + a_row[p] * gemm_maybe_conj(b_row[p], conj_b);
                             }
                             gemm_small_store_elem(c_row + j, alpha, acc, beta);
                         }
@@ -205,7 +207,7 @@ namespace keisan {
                         for (std::size_t j = 0; j < n; ++j) {
                             T acc{0};
                             for (std::size_t p = 0; p < k; ++p) {
-                                acc = acc + A[p * lda + i] * B[p * ldb + j];
+                                acc = acc + gemm_maybe_conj(A[p * lda + i], conj_a) * B[p * ldb + j];
                             }
                             gemm_small_store_elem(c_row + j, alpha, acc, beta);
                         }
@@ -217,7 +219,8 @@ namespace keisan {
                             const T* b_row = B + j * ldb;
                             T acc{0};
                             for (std::size_t p = 0; p < k; ++p) {
-                                acc = acc + A[p * lda + i] * b_row[p];
+                                acc = acc + gemm_maybe_conj(A[p * lda + i], conj_a) *
+                                      gemm_maybe_conj(b_row[p], conj_b);
                             }
                             gemm_small_store_elem(c_row + j, alpha, acc, beta);
                         }
@@ -268,28 +271,62 @@ namespace keisan {
                     const T* b_tile = (op_b == Transpose::NoTrans)
                         ? (B + pc * ldb + jc)
                         : (B + jc * ldb + pc);
-                    pack_panel_b(op_b, b_tile, ldb, kb, nb, nr, pack_b_buf);
 
-                    for (std::size_t ic = 0; ic < m; ic += mc_blk) {
-                        const std::size_t mb = std::min(mc_blk, m - ic);
-                        const T* a_tile = (op_a == Transpose::NoTrans)
-                            ? (A + ic * lda + pc)
-                            : (A + pc * lda + ic);
-                        pack_panel_a(op_a, a_tile, lda, mb, kb, mr, pack_a_buf);
+                    if constexpr (is_gemm_planar_complex_v<T>) {
+                        using Real = gemm_complex_real_t<T>;
+                        Real* pack_a_real = reinterpret_cast<Real*>(pack_a_buf);
+                        Real* pack_b_real = reinterpret_cast<Real*>(pack_b_buf);
+                        pack_panel_b_complex_planar(op_b, b_tile, ldb, kb, nb, nr, pack_b_real);
 
-                        for (std::size_t jr = 0; jr < nb; jr += nr) {
-                            const std::size_t valid_n = std::min(nr, nb - jr);
-                            const T* b_micro = pack_b_buf + jr * kb;
-                            for (std::size_t ir = 0; ir < mb; ir += mr) {
-                                const std::size_t valid_m = std::min(mr, mb - ir);
-                                const T* a_micro = pack_a_buf + ir * kb;
-                                dispatch_gemm_micro_kernel(
-                                    mr, nr, kb,
-                                    alpha, a_micro, b_micro,
-                                    beta_step,
-                                    C + (ic + ir) * ldc + (jc + jr), ldc,
-                                    valid_m, valid_n
-                                );
+                        for (std::size_t ic = 0; ic < m; ic += mc_blk) {
+                            const std::size_t mb = std::min(mc_blk, m - ic);
+                            const T* a_tile = (op_a == Transpose::NoTrans)
+                                ? (A + ic * lda + pc)
+                                : (A + pc * lda + ic);
+                            pack_panel_a_complex_planar(op_a, a_tile, lda, mb, kb, mr, pack_a_real);
+
+                            for (std::size_t jr = 0; jr < nb; jr += nr) {
+                                const std::size_t valid_n = std::min(nr, nb - jr);
+                                const Real* b_re = pack_b_real + 2 * jr * kb;
+                                const Real* b_im = b_re + nr * kb;
+                                for (std::size_t ir = 0; ir < mb; ir += mr) {
+                                    const std::size_t valid_m = std::min(mr, mb - ir);
+                                    const Real* a_re = pack_a_real + 2 * ir * kb;
+                                    const Real* a_im = a_re + mr * kb;
+                                    dispatch_gemm_micro_kernel_complex_planar(
+                                        mr, nr, kb,
+                                        alpha, a_re, a_im, b_re, b_im,
+                                        beta_step,
+                                        C + (ic + ir) * ldc + (jc + jr), ldc,
+                                        valid_m, valid_n
+                                    );
+                                }
+                            }
+                        }
+                    } else {
+                        pack_panel_b(op_b, b_tile, ldb, kb, nb, nr, pack_b_buf);
+
+                        for (std::size_t ic = 0; ic < m; ic += mc_blk) {
+                            const std::size_t mb = std::min(mc_blk, m - ic);
+                            const T* a_tile = (op_a == Transpose::NoTrans)
+                                ? (A + ic * lda + pc)
+                                : (A + pc * lda + ic);
+                            pack_panel_a(op_a, a_tile, lda, mb, kb, mr, pack_a_buf);
+
+                            for (std::size_t jr = 0; jr < nb; jr += nr) {
+                                const std::size_t valid_n = std::min(nr, nb - jr);
+                                const T* b_micro = pack_b_buf + jr * kb;
+                                for (std::size_t ir = 0; ir < mb; ir += mr) {
+                                    const std::size_t valid_m = std::min(mr, mb - ir);
+                                    const T* a_micro = pack_a_buf + ir * kb;
+                                    dispatch_gemm_micro_kernel(
+                                        mr, nr, kb,
+                                        alpha, a_micro, b_micro,
+                                        beta_step,
+                                        C + (ic + ir) * ldc + (jc + jr), ldc,
+                                        valid_m, valid_n
+                                    );
+                                }
                             }
                         }
                     }

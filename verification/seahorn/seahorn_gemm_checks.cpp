@@ -209,6 +209,71 @@ int main() {
             sassert(layout6.nc_pad >= layout6.nc && (layout6.nc_pad - layout6.nc) < 8);
             sassert(layout6.total_elems == layout6.pack_a_elems + layout6.pack_b_elems);
         }
+    } else if (sel == 5) {
+        // 6. Planar complex panel sizing, split-offset bounds, and overflow leaf checks.
+        const std::size_t panel_elems = nd_size_t();
+        keisan::detail::GemmPlanarPanelLayout planar{};
+        if (keisan::detail::compute_gemm_planar_panel_layout_checked(
+                panel_elems, planar
+            ) == keisan::detail::GemmCheckStatus::ok) {
+            sassert(planar.panel_elems == panel_elems);
+            sassert(planar.total_real_elems >= panel_elems);
+            sassert(planar.total_real_elems == panel_elems + panel_elems);
+            sassert((planar.total_real_elems & 1u) == 0u);
+        }
+
+        // Branch A: unconstrained panel_start/padded_extent/k_idx/lane_idx with
+        // representative kc values and power-of-two tile (avoids nonlinear 64-bit
+        // BVMUL/BVUDIV blowup in BV2 while checking full 64-bit extent overflow).
+        const std::size_t tile = nd_bool() ? 4 : 8;
+        const std::size_t kc = nd_bool()
+            ? (nd_bool() ? 1 : 7)
+            : (nd_bool() ? 64 : 256);
+        const std::size_t padded_extent = nd_size_t();
+        const std::size_t panel_start = nd_size_t();
+        const std::size_t k_idx = nd_size_t();
+        const std::size_t lane_idx = nd_size_t();
+        std::size_t re_off = 0;
+        std::size_t im_off = 0;
+        if (keisan::detail::gemm_planar_panel_split_offsets_checked(
+                panel_start, kc, k_idx, lane_idx, tile, padded_extent, re_off, im_off
+            ) == keisan::detail::GemmCheckStatus::ok) {
+            sassert(k_idx < kc);
+            sassert(lane_idx < tile);
+            sassert(panel_start < padded_extent);
+            sassert((padded_extent & (tile - 1)) == 0);
+            sassert((panel_start & (tile - 1)) == 0);
+            sassert(panel_start <= padded_extent - tile);
+            sassert(re_off < im_off);
+            sassert(im_off - re_off == tile * kc);
+            sassert(re_off == keisan::detail::gemm_planar_panel_re_offset(
+                panel_start, kc, k_idx, lane_idx, tile
+            ));
+            sassert(im_off == keisan::detail::gemm_planar_panel_im_offset(
+                panel_start, kc, k_idx, lane_idx, tile
+            ));
+            const std::size_t total_real = 2 * padded_extent * kc;
+            sassert(re_off < total_real);
+            sassert(im_off < total_real);
+        }
+
+        // Branch B: unconstrained 64-bit kc (including overflow near SIZE_MAX)
+        // with fixed panel geometry (keeps all multiplications linear in BV2).
+        const std::size_t sym_kc = nd_size_t();
+        const std::size_t sym_k_idx = nd_size_t();
+        const std::size_t sym_lane_idx = nd_size_t();
+        std::size_t sym_re_off = 0;
+        std::size_t sym_im_off = 0;
+        if (keisan::detail::gemm_planar_panel_split_offsets_checked(
+                4, sym_kc, sym_k_idx, sym_lane_idx, 4, 16, sym_re_off, sym_im_off
+            ) == keisan::detail::GemmCheckStatus::ok) {
+            sassert(sym_k_idx < sym_kc);
+            sassert(sym_lane_idx < 4);
+            sassert(sym_re_off < sym_im_off);
+            sassert(sym_im_off - sym_re_off == 4 * sym_kc);
+            sassert(sym_re_off < 32 * sym_kc);
+            sassert(sym_im_off < 32 * sym_kc);
+        }
     }
 
 #ifdef KEISAN_VACUITY_CHECK

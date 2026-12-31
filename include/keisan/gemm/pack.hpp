@@ -8,6 +8,7 @@
 #include "../ksimd.hpp"
 
 #include <algorithm>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -18,7 +19,8 @@ namespace keisan {
 
     enum class Transpose : std::uint8_t {
         NoTrans = 0,
-        Trans = 1
+        Trans = 1,
+        ConjTrans = 2
     };
 
     // L1/L2/L3 cache-blocking geometry for GEMM micro-kernels.
@@ -62,9 +64,73 @@ namespace keisan {
         }
 
         template<typename T>
+        struct is_gemm_std_complex : std::false_type {};
+
+        template<typename R>
+        struct is_gemm_std_complex<std::complex<R>> : std::true_type {};
+
+        template<typename T>
+        inline constexpr bool is_gemm_std_complex_v =
+            is_gemm_std_complex<std::remove_cvref_t<T>>::value;
+
+        template<typename T>
+        struct gemm_complex_real {
+            using type = std::remove_cvref_t<T>;
+        };
+
+        template<typename R>
+        struct gemm_complex_real<std::complex<R>> {
+            using type = R;
+        };
+
+        template<typename T>
+        using gemm_complex_real_t = typename gemm_complex_real<std::remove_cvref_t<T>>::type;
+
+        template<typename T>
+        inline constexpr bool is_gemm_planar_complex_v =
+            std::is_same_v<std::remove_cvref_t<T>, std::complex<float>> ||
+            std::is_same_v<std::remove_cvref_t<T>, std::complex<double>>;
+
+        template<typename T>
+        [[nodiscard]] KEISAN_FORCE_INLINE constexpr T gemm_maybe_conj(T v, bool do_conj) noexcept {
+            if constexpr (is_gemm_std_complex_v<T>) {
+                return do_conj ? std::conj(v) : v;
+            } else {
+                (void)do_conj;
+                return v;
+            }
+        }
+
+        template<typename T>
         [[nodiscard]] constexpr std::size_t gemm_default_mr() noexcept {
-            if constexpr (simd::is_supported_v<T> &&
-                          (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
+            if constexpr (is_gemm_planar_complex_v<T>) {
+                using R = gemm_complex_real_t<T>;
+                if constexpr (simd::is_supported_v<R>) {
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+                    // 32 ZMM registers: 4 x 2 complex = 16 real accumulators + 4 B + 2 A = 22/32.
+                    return 4;
+#elif defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__)
+                    // 16 YMM registers: 4 x 1 complex = 8 real accumulators + 2 B + 2 A = 12/16.
+                    return 4;
+#elif defined(KEISAN_HAS_NEON)
+                    // 32 NEON V registers: 4 x 2 complex = 16 real accumulators + 4 B + 2 A = 22/32.
+                    return 4;
+#elif defined(KEISAN_HAS_X86_INTRIN) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#if defined(__x86_64__) || defined(_M_X64)
+                    // 16 XMM registers: 4 x 1 complex = 8 real accumulators + 2 B + 2 A = 12/16.
+                    return 4;
+#else
+                    // 8 XMM registers (32-bit x86): 2 x 1 complex = 4 real accumulators.
+                    return 2;
+#endif
+#else
+                    return 4;
+#endif
+                } else {
+                    return 4;
+                }
+            } else if constexpr (simd::is_supported_v<T> &&
+                                 (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
 #if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
                 // 32 ZMM registers: 8 x 2 = 16 accumulators, leaving 16 registers free.
                 return 8;
@@ -92,8 +158,30 @@ namespace keisan {
 
         template<typename T>
         [[nodiscard]] constexpr std::size_t gemm_default_nr() noexcept {
-            if constexpr (simd::is_supported_v<T> &&
-                          (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
+            if constexpr (is_gemm_planar_complex_v<T>) {
+                using R = gemm_complex_real_t<T>;
+                if constexpr (simd::is_supported_v<R>) {
+                    constexpr std::size_t W = simd::SimdVec<R>::width;
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+                    // double: 4 x 16 (W=8, NV=2), float: 4 x 32 (W=16, NV=2).
+                    return 2 * W;
+#elif defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__)
+                    // double: 4 x 4 (W=4, NV=1), float: 4 x 8 (W=8, NV=1).
+                    return W;
+#elif defined(KEISAN_HAS_NEON)
+                    // double: 4 x 4 (W=2, NV=2), float: 4 x 8 (W=4, NV=2).
+                    return 2 * W;
+#elif defined(KEISAN_HAS_X86_INTRIN) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+                    // double: W=2 (NV=1), float: W=4 (NV=1).
+                    return W;
+#else
+                    return (W == 1) ? 4 : W;
+#endif
+                } else {
+                    return 4;
+                }
+            } else if constexpr (simd::is_supported_v<T> &&
+                                 (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
                 constexpr std::size_t W = simd::SimdVec<T>::width;
 #if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
                 // double: 8 x 16 (W=8, NV=2), float: 8 x 32 (W=16, NV=2).
@@ -178,11 +266,12 @@ namespace keisan {
                         }
                     }
                 } else {
+                    const bool do_conj = (op_a == Transpose::ConjTrans);
                     for (std::size_t k = 0; k < cols; ++k) {
                         const T* a_row = A + k * lda + i;
                         std::size_t r = 0;
                         for (; r < ib; ++r) {
-                            panel[k * mr + r] = a_row[r];
+                            panel[k * mr + r] = gemm_maybe_conj(a_row[r], do_conj);
                         }
                         for (; r < mr; ++r) {
                             panel[k * mr + r] = T{0};
@@ -221,13 +310,118 @@ namespace keisan {
                         }
                     }
                 } else {
+                    const bool do_conj = (op_b == Transpose::ConjTrans);
                     for (std::size_t k = 0; k < rows; ++k) {
                         std::size_t c = 0;
                         for (; c < jb; ++c) {
-                            panel[k * nr + c] = B[(j + c) * ldb + k];
+                            panel[k * nr + c] = gemm_maybe_conj(B[(j + c) * ldb + k], do_conj);
                         }
                         for (; c < nr; ++c) {
                             panel[k * nr + c] = T{0};
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pack a (rows x cols) tile of complex op(A) into split real/imag (planar)
+        // MR-row micro-panels inside an existing complex-sized buffer (2 * mc_pad * kc Reals).
+        // Per micro-panel p (base = 2 * p * cols):
+        //   real plane: [base, base + mr * cols)
+        //   imag plane: [base + mr * cols, base + 2 * mr * cols)
+        // Conjugation for ConjTrans is applied once during packing.
+        template<typename Real>
+        inline void pack_panel_a_complex_planar(
+            Transpose op_a,
+            const std::complex<Real>* A,
+            std::size_t lda,
+            std::size_t rows,
+            std::size_t cols,
+            std::size_t mr,
+            Real* KEISAN_RESTRICT out_pack_real
+        ) noexcept {
+            const bool do_conj = (op_a == Transpose::ConjTrans);
+            for (std::size_t i = 0; i < rows; i += mr) {
+                const std::size_t ib = std::min(mr, rows - i);
+                Real* panel_re = out_pack_real + 2 * i * cols;
+                Real* panel_im = panel_re + mr * cols;
+                if (op_a == Transpose::NoTrans) {
+                    for (std::size_t k = 0; k < cols; ++k) {
+                        std::size_t r = 0;
+                        for (; r < ib; ++r) {
+                            const std::complex<Real> val = A[(i + r) * lda + k];
+                            panel_re[k * mr + r] = val.real();
+                            panel_im[k * mr + r] = val.imag();
+                        }
+                        for (; r < mr; ++r) {
+                            panel_re[k * mr + r] = Real{0};
+                            panel_im[k * mr + r] = Real{0};
+                        }
+                    }
+                } else {
+                    for (std::size_t k = 0; k < cols; ++k) {
+                        const std::complex<Real>* a_row = A + k * lda + i;
+                        std::size_t r = 0;
+                        for (; r < ib; ++r) {
+                            const std::complex<Real> val = a_row[r];
+                            panel_re[k * mr + r] = val.real();
+                            panel_im[k * mr + r] = do_conj ? -val.imag() : val.imag();
+                        }
+                        for (; r < mr; ++r) {
+                            panel_re[k * mr + r] = Real{0};
+                            panel_im[k * mr + r] = Real{0};
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pack a (rows x cols) tile of complex op(B) into split real/imag (planar)
+        // NR-col micro-panels inside an existing complex-sized buffer (2 * kc * nc_pad Reals).
+        // Per micro-panel p (base = 2 * p * rows):
+        //   real plane: [base, base + nr * rows)
+        //   imag plane: [base + nr * rows, base + 2 * nr * rows)
+        // Conjugation for ConjTrans is applied once during packing.
+        template<typename Real>
+        inline void pack_panel_b_complex_planar(
+            Transpose op_b,
+            const std::complex<Real>* B,
+            std::size_t ldb,
+            std::size_t rows,
+            std::size_t cols,
+            std::size_t nr,
+            Real* KEISAN_RESTRICT out_pack_real
+        ) noexcept {
+            const bool do_conj = (op_b == Transpose::ConjTrans);
+            for (std::size_t j = 0; j < cols; j += nr) {
+                const std::size_t jb = std::min(nr, cols - j);
+                Real* panel_re = out_pack_real + 2 * j * rows;
+                Real* panel_im = panel_re + nr * rows;
+                if (op_b == Transpose::NoTrans) {
+                    for (std::size_t k = 0; k < rows; ++k) {
+                        const std::complex<Real>* b_row = B + k * ldb + j;
+                        std::size_t c = 0;
+                        for (; c < jb; ++c) {
+                            const std::complex<Real> val = b_row[c];
+                            panel_re[k * nr + c] = val.real();
+                            panel_im[k * nr + c] = val.imag();
+                        }
+                        for (; c < nr; ++c) {
+                            panel_re[k * nr + c] = Real{0};
+                            panel_im[k * nr + c] = Real{0};
+                        }
+                    }
+                } else {
+                    for (std::size_t k = 0; k < rows; ++k) {
+                        std::size_t c = 0;
+                        for (; c < jb; ++c) {
+                            const std::complex<Real> val = B[(j + c) * ldb + k];
+                            panel_re[k * nr + c] = val.real();
+                            panel_im[k * nr + c] = do_conj ? -val.imag() : val.imag();
+                        }
+                        for (; c < nr; ++c) {
+                            panel_re[k * nr + c] = Real{0};
+                            panel_im[k * nr + c] = Real{0};
                         }
                     }
                 }
