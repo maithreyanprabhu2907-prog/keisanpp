@@ -137,6 +137,78 @@ int main() {
             sassert(panel_j <= nc_pad - nr);
             sassert(off_b == keisan::detail::packed_panel_offset_b(panel_j, kc, k_idx, c_idx, nr));
         }
+    } else if (sel == 3) {
+        // 4. Micro-panel alignment and checked aligned panel placement invariants.
+        const std::size_t align_bytes = nd_bool() ? 64 : 32;
+        const std::size_t elem_size = 8;
+        const std::size_t base_addr = nd_size_t();
+        const std::size_t panel_bytes = nd_size_t();
+        if (keisan::detail::gemm_micro_panel_is_aligned(base_addr, panel_bytes, align_bytes)) {
+            sassert(keisan::detail::gemm_is_power_of_two(align_bytes));
+            sassert((base_addr & (align_bytes - 1)) == 0);
+            sassert((panel_bytes & (align_bytes - 1)) == 0);
+        }
+
+        const std::size_t pack_a_elems = nd_size_t();
+        const std::size_t pack_b_elems = nd_size_t();
+        const std::size_t avail_elems = nd_size_t();
+        std::size_t a_off = 0;
+        std::size_t b_off = 0;
+        if (keisan::detail::gemm_align_panel_offsets_checked(
+                base_addr, elem_size, pack_a_elems, pack_b_elems, avail_elems, align_bytes,
+                a_off, b_off
+            ) == keisan::detail::GemmCheckStatus::ok) {
+            sassert(a_off <= b_off);
+            sassert(b_off - a_off >= pack_a_elems);
+            sassert(b_off <= avail_elems);
+            sassert(avail_elems - b_off >= pack_b_elems);
+            if (a_off > 0) {
+                sassert(((base_addr + a_off * elem_size) & (align_bytes - 1)) == 0);
+                sassert(((base_addr + b_off * elem_size) & (align_bytes - 1)) == 0);
+            }
+        }
+    } else if (sel == 4) {
+        // 5. Tail-tile valid bounds, small-GEMM threshold/overflow, and non-pow2 MR=6 layout.
+        const std::size_t m = nd_size_t();
+        const std::size_t n = nd_size_t();
+        const std::size_t k = nd_size_t();
+        const std::size_t start_i = nd_size_t();
+        const std::size_t start_j = nd_size_t();
+        const std::size_t mr = nd_bool() ? 6 : 8;
+        const std::size_t nr = nd_bool() ? 8 : 16;
+        std::size_t valid_m = 0;
+        std::size_t valid_n = 0;
+        if (keisan::detail::gemm_tail_tile_valid_bounds_checked(
+                start_i, start_j, mr, nr, m, n, valid_m, valid_n
+            ) == keisan::detail::GemmCheckStatus::ok) {
+            sassert(start_i < m && start_j < n);
+            sassert(valid_m >= 1 && valid_m <= mr);
+            sassert(valid_n >= 1 && valid_n <= nr);
+            sassert(valid_m <= m - start_i);
+            sassert(valid_n <= n - start_j);
+        }
+
+        const std::size_t max_dim = keisan::detail::kGemmSmallMaxDim;
+        const std::size_t max_ops = keisan::detail::kGemmSmallMaxOps;
+        if (keisan::detail::gemm_should_use_small_fast_path(m, n, k, max_dim, max_ops)) {
+            sassert(m >= 1 && m <= max_dim);
+            sassert(n >= 1 && n <= max_dim);
+            sassert(k >= 1 && k <= max_dim);
+            sassert(m * n <= max_ops);
+            sassert((m * n) * k <= max_ops);
+        }
+
+        keisan::detail::GemmPanelLayout layout6{};
+        if (keisan::detail::compute_gemm_panel_layout_checked(
+                m, n, k, 6, 8, 108, 144, 904, layout6
+            ) == keisan::detail::GemmCheckStatus::ok && m > 0 && n > 0 && k > 0) {
+            sassert(layout6.mr == 6 && layout6.nr == 8);
+            sassert((layout6.mc_pad % 6) == 0);
+            sassert((layout6.nc_pad % 8) == 0);
+            sassert(layout6.mc_pad >= layout6.mc && (layout6.mc_pad - layout6.mc) < 6);
+            sassert(layout6.nc_pad >= layout6.nc && (layout6.nc_pad - layout6.nc) < 8);
+            sassert(layout6.total_elems == layout6.pack_a_elems + layout6.pack_b_elems);
+        }
     }
 
 #ifdef KEISAN_VACUITY_CHECK

@@ -63,15 +63,59 @@ namespace keisan {
 
         template<typename T>
         [[nodiscard]] constexpr std::size_t gemm_default_mr() noexcept {
-            return 4;
+            if constexpr (simd::is_supported_v<T> &&
+                          (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+                // 32 ZMM registers: 8 x 2 = 16 accumulators, leaving 16 registers free.
+                return 8;
+#elif defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__)
+                // 16 YMM registers: 6 x 2 = 12 accumulators + 2 B + 1 A broadcast = 15/16.
+                return 6;
+#elif defined(KEISAN_HAS_NEON)
+                // 32 NEON V registers: 6 x 4 = 24 accumulators + 4 B + 1 A broadcast = 29/32.
+                return 6;
+#elif defined(KEISAN_HAS_X86_INTRIN) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#if defined(__x86_64__) || defined(_M_X64)
+                // 16 XMM registers (no FMA): 4 x 2 = 8 accumulators + 2 B + 1 A + tmp = 12/16.
+                return 4;
+#else
+                // 8 XMM registers (32-bit x86): keep accumulators <= 4 to prevent spilling.
+                return 2;
+#endif
+#else
+                return 4;
+#endif
+            } else {
+                return 4;
+            }
         }
 
         template<typename T>
         [[nodiscard]] constexpr std::size_t gemm_default_nr() noexcept {
-            if constexpr (simd::is_supported_v<T>) {
+            if constexpr (simd::is_supported_v<T> &&
+                          (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
                 constexpr std::size_t W = simd::SimdVec<T>::width;
-                // Keep MR * (NR / W) <= 8 vector accumulators to avoid register spilling.
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+                // double: 8 x 16 (W=8, NV=2), float: 8 x 32 (W=16, NV=2).
+                return 2 * W;
+#elif defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__)
+                // double: 6 x 8 (W=4, NV=2), float: 6 x 16 (W=8, NV=2).
+                return 2 * W;
+#elif defined(KEISAN_HAS_NEON)
+                // double: 6 x 8 (W=2, NV=4), float: 6 x 16 (W=4, NV=4).
+                return 4 * W;
+#elif defined(KEISAN_HAS_X86_INTRIN) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+#if defined(__x86_64__) || defined(_M_X64)
+                // double: 4 x 4 (W=2, NV=2), float: 4 x 8 (W=4, NV=2).
+                return 2 * W;
+#else
+                // 32-bit x86 SSE2: double 2 x 4 (NV=2), float 2 x 4 (NV=1).
+                return (W >= 4) ? W : (2 * W);
+#endif
+#else
+                // Generic SIMD fallback (e.g. non-x86/non-NEON std::simd).
                 return (W >= 8) ? W : (2 * W);
+#endif
             } else {
                 return 4;
             }

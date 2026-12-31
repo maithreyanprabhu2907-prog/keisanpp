@@ -1259,3 +1259,156 @@ TEST(EigenViewsTest, TensorViewNDBroadcastElementwiseAndNoAlias) {
         "TensorViewND broadcast exp+sin+clamp vs Eigen"
     );
 }
+
+namespace {
+
+template<typename T>
+void run_eigen_gemm_case(
+    keisan_diff::Rng& rng,
+    std::size_t m,
+    std::size_t n,
+    std::size_t k,
+    keisan::Transpose op_a,
+    keisan::Transpose op_b,
+    T alpha,
+    T beta,
+    std::size_t extra_lda,
+    std::size_t extra_ldb,
+    std::size_t extra_ldc,
+    bool use_arena,
+    bool use_noalias,
+    bool poison_c_on_zero_beta
+) {
+    using namespace keisan_diff;
+    const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? m : k;
+    const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? k : m;
+    const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? k : n;
+    const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? n : k;
+    const std::size_t lda = a_cols + extra_lda;
+    const std::size_t ldb = b_cols + extra_ldb;
+    const std::size_t ldc = n + extra_ldc;
+
+    const auto A_eig = make_row_major_matrix<T>(rng, a_rows, a_cols, T{-1.25}, T{1.25});
+    const auto B_eig = make_row_major_matrix<T>(rng, b_rows, b_cols, T{-1.25}, T{1.25});
+    const auto C0_eig = make_row_major_matrix<T>(rng, m, n, T{-1.0}, T{1.0});
+
+    const T sentinel = static_cast<T>(777.25);
+    std::vector<T> A_buf(a_rows * lda, sentinel);
+    std::vector<T> B_buf(b_rows * ldb, sentinel);
+    std::vector<T> C_buf(m * ldc, sentinel);
+
+    for (std::size_t i = 0; i < a_rows; ++i) {
+        for (std::size_t j = 0; j < a_cols; ++j) {
+            A_buf[i * lda + j] = A_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+    for (std::size_t i = 0; i < b_rows; ++i) {
+        for (std::size_t j = 0; j < b_cols; ++j) {
+            B_buf[i * ldb + j] = B_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            C_buf[i * ldc + j] = (beta == T{0} && poison_c_on_zero_beta)
+                ? std::numeric_limits<T>::quiet_NaN()
+                : C0_eig(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(j));
+        }
+    }
+
+    RowMajorMatrix<T> A_eff = (op_a == keisan::Transpose::NoTrans)
+        ? A_eig
+        : RowMajorMatrix<T>(A_eig.transpose());
+    RowMajorMatrix<T> B_eff = (op_b == keisan::Transpose::NoTrans)
+        ? B_eig
+        : RowMajorMatrix<T>(B_eig.transpose());
+    RowMajorMatrix<T> expected = (beta == T{0})
+        ? RowMajorMatrix<T>(alpha * (A_eff * B_eff))
+        : RowMajorMatrix<T>(alpha * (A_eff * B_eff) + beta * C0_eig);
+
+    const auto params = keisan::default_gemm_block_params<T>();
+    if (use_noalias) {
+        keisan::MatrixView<const T> vA(A_buf.data(), a_rows, a_cols, lda);
+        keisan::MatrixView<const T> vB(B_buf.data(), b_rows, b_cols, ldb);
+        keisan::MatrixView<T> vC(C_buf.data(), m, n, ldc);
+        if (use_arena) {
+            const std::size_t bytes = (keisan::gemm_scratch_size<T>(m, n, k, params) + 64) * sizeof(T);
+            keisan::WorkspaceArena arena(bytes);
+            keisan::gemm(op_a, op_b, alpha, vA, vB, beta, keisan::noalias(vC), arena, params);
+        } else {
+            keisan::gemm(op_a, op_b, alpha, vA, vB, beta, keisan::noalias(vC), params);
+        }
+    } else if (use_arena) {
+        const std::size_t bytes = (keisan::gemm_scratch_size<T>(m, n, k, params) + 64) * sizeof(T);
+        keisan::WorkspaceArena arena(bytes);
+        keisan::gemm(op_a, op_b, m, n, k, alpha, A_buf.data(), lda, B_buf.data(), ldb,
+                     beta, C_buf.data(), ldc, arena, params);
+    } else {
+        std::vector<T> scratch(keisan::gemm_scratch_size<T>(m, n, k, params));
+        keisan::gemm(op_a, op_b, m, n, k, alpha, A_buf.data(), lda, B_buf.data(), ldb,
+                     beta, C_buf.data(), ldc, std::span<T>(scratch), params);
+    }
+
+    // Scale tolerance with inner dimension k for GEMM accumulation.
+    const double base_tol = std::is_same_v<T, float> ? 1e-4 : 1e-11;
+    const Tolerance tol{base_tol * std::max<double>(1.0, static_cast<double>(k) * 0.25),
+                        base_tol * std::max<double>(1.0, std::sqrt(static_cast<double>(k)))};
+    keisan::MatrixView<const T> C_view(C_buf.data(), m, n, ldc);
+    expect_matrices_near(C_view, expected, tol, "gemm vs Eigen");
+
+    // Verify padding columns after n were never overwritten.
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = n; j < ldc; ++j) {
+            EXPECT_EQ(C_buf[i * ldc + j], sentinel);
+        }
+    }
+}
+
+template<typename T>
+void run_eigen_gemm_suite(std::uint64_t seed) {
+    keisan_diff::Rng rng(seed);
+    struct Shape { std::size_t m, n, k; };
+    const std::vector<Shape> shapes = {
+        // Tiny shapes (pack-free fast path)
+        {1, 1, 1}, {1, 7, 3}, {5, 1, 9}, {3, 5, 7}, {6, 8, 4}, {6, 16, 5},
+        {8, 16, 8}, {12, 13, 11}, {16, 16, 16}, {1, 64, 32},
+        // Odd/rectangular shapes around tile boundaries (packed path)
+        {17, 23, 19}, {19, 33, 21}, {31, 49, 17}, {65, 37, 29},
+        // Larger multi-panel shapes
+        {113, 97, 73}, {140, 129, 150},
+    };
+    const std::array<keisan::Transpose, 2> ops = {
+        keisan::Transpose::NoTrans,
+        keisan::Transpose::Trans
+    };
+
+    for (std::size_t idx = 0; idx < shapes.size(); ++idx) {
+        const auto s = shapes[idx];
+        for (auto op_a : ops) {
+            for (auto op_b : ops) {
+                const bool use_arena = ((idx + static_cast<std::size_t>(op_a)) & 1U) != 0U;
+                const bool use_noalias = ((idx + static_cast<std::size_t>(op_b)) & 1U) != 0U;
+                const T alpha = static_cast<T>(1.25);
+                const T beta = (idx % 3 == 0) ? T{0} : static_cast<T>(-0.5);
+                run_eigen_gemm_case<T>(
+                    rng, s.m, s.n, s.k, op_a, op_b, alpha, beta,
+                    (idx % 4), ((idx + 1) % 5), ((idx + 2) % 7),
+                    use_arena, use_noalias, /*poison_c_on_zero_beta=*/true
+                );
+            }
+        }
+    }
+
+    // Explicit alpha == 0 check (tiny and packed).
+    run_eigen_gemm_case<T>(rng, 5, 7, 9, keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                           T{0}, static_cast<T>(2.0), 1, 2, 3, false, false, false);
+    run_eigen_gemm_case<T>(rng, 33, 35, 29, keisan::Transpose::Trans, keisan::Transpose::NoTrans,
+                           T{0}, T{0}, 2, 1, 4, true, true, true);
+}
+
+} // namespace
+
+TEST(EigenViewsTest, GemmDoubleAndFloatTinyOddRectangularLargeVsEigen) {
+    KEISAN_CONTRACT("gemm.checks");
+    run_eigen_gemm_suite<double>(0x6465676D6D3734ULL);
+    run_eigen_gemm_suite<float>(0x7367656D6D3734ULL);
+}

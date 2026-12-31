@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "support/contract.hpp"
+#include "support/zero_malloc.hpp"
 
 #include <keisan/gemm/checks.hpp>
 #include <keisan/matrix_free/checks.hpp>
@@ -7,9 +8,11 @@
 #include <keisan/matrix_free.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace {
@@ -359,6 +362,325 @@ TEST(MatrixFreeChecksTest, CentrosymmetrySymmetricAndSkewModes) {
     EXPECT_EQ(check_centrosymmetric_1d(sym3.data(), 4, 2, std::numeric_limits<std::size_t>::max(),
                                        CentrosymmetryMode::symmetric, 1e-12),
               MatrixFreeCheckStatus::overflow);
+}
+
+// ---------------------------------------------------------------------------
+// Issue #74: ISA-tuned GEMM micro-kernels, alignment, tail bounds, fast path
+// ---------------------------------------------------------------------------
+
+TEST(GemmChecksTest, AlignmentTailBoundsAndSmallThresholdHelpers) {
+    KEISAN_CONTRACT("gemm.checks");
+    constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
+
+    EXPECT_TRUE(keisan::detail::gemm_is_power_of_two(1));
+    EXPECT_TRUE(keisan::detail::gemm_is_power_of_two(16));
+    EXPECT_TRUE(keisan::detail::gemm_is_power_of_two(32));
+    EXPECT_TRUE(keisan::detail::gemm_is_power_of_two(64));
+    EXPECT_FALSE(keisan::detail::gemm_is_power_of_two(0));
+    EXPECT_FALSE(keisan::detail::gemm_is_power_of_two(6));
+    EXPECT_FALSE(keisan::detail::gemm_is_power_of_two(48));
+
+    EXPECT_TRUE(keisan::detail::gemm_micro_panel_is_aligned(0x1000, 64, 64));
+    EXPECT_TRUE(keisan::detail::gemm_micro_panel_is_aligned(0x1020, 32, 32));
+    EXPECT_FALSE(keisan::detail::gemm_micro_panel_is_aligned(0x1008, 64, 64));
+    EXPECT_FALSE(keisan::detail::gemm_micro_panel_is_aligned(0x1000, 48, 64));
+    EXPECT_FALSE(keisan::detail::gemm_micro_panel_is_aligned(0x1000, 64, 0));
+    EXPECT_FALSE(keisan::detail::gemm_micro_panel_is_aligned(0x1000, 64, 12));
+
+    // Align panels with slack vs exact size vs unaligned base vs overflow.
+    std::size_t a_off = 0;
+    std::size_t b_off = 0;
+    EXPECT_EQ(
+        keisan::detail::gemm_align_panel_offsets_checked(0x1008, 8, 10, 16, 64, 64, a_off, b_off),
+        GemmCheckStatus::ok
+    );
+    EXPECT_EQ((0x1008 + a_off * 8) % 64, 0u);
+    EXPECT_EQ((0x1008 + b_off * 8) % 64, 0u);
+    EXPECT_GE(b_off - a_off, 10u);
+    EXPECT_LE(b_off + 16, 64u);
+
+    // Exact buffer without slack falls back cleanly to (0, pack_a_elems).
+    EXPECT_EQ(
+        keisan::detail::gemm_align_panel_offsets_checked(0x1008, 8, 10, 16, 26, 64, a_off, b_off),
+        GemmCheckStatus::ok
+    );
+    EXPECT_EQ(a_off, 0u);
+    EXPECT_EQ(b_off, 10u);
+
+    EXPECT_EQ(
+        keisan::detail::gemm_align_panel_offsets_checked(0x1000, 8, 10, 16, 25, 64, a_off, b_off),
+        GemmCheckStatus::buffer_too_small
+    );
+    EXPECT_EQ(
+        keisan::detail::gemm_align_panel_offsets_checked(0x1000, 8, kMax, 1, kMax, 64, a_off, b_off),
+        GemmCheckStatus::overflow
+    );
+    EXPECT_EQ(
+        keisan::detail::gemm_align_panel_offsets_checked(0x1000, 0, 4, 4, 16, 64, a_off, b_off),
+        GemmCheckStatus::invalid_dimension
+    );
+
+    // Tail-tile valid bounds checks (including non-power-of-two MR=6).
+    std::size_t vm = 0;
+    std::size_t vn = 0;
+    EXPECT_EQ(keisan::detail::gemm_tail_tile_valid_bounds_checked(0, 0, 6, 8, 10, 13, vm, vn),
+              GemmCheckStatus::ok);
+    EXPECT_EQ(vm, 6u);
+    EXPECT_EQ(vn, 8u);
+    EXPECT_EQ(keisan::detail::gemm_tail_tile_valid_bounds_checked(6, 8, 6, 8, 10, 13, vm, vn),
+              GemmCheckStatus::ok);
+    EXPECT_EQ(vm, 4u);
+    EXPECT_EQ(vn, 5u);
+    EXPECT_EQ(keisan::detail::gemm_tail_tile_valid_bounds_checked(10, 0, 6, 8, 10, 13, vm, vn),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_tail_tile_valid_bounds_checked(0, 13, 6, 8, 10, 13, vm, vn),
+              GemmCheckStatus::invalid_dimension);
+    EXPECT_EQ(keisan::detail::gemm_tail_tile_valid_bounds_checked(0, 0, 0, 8, 10, 13, vm, vn),
+              GemmCheckStatus::invalid_dimension);
+
+    // Small-GEMM threshold and overflow checks.
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(0, 4, 4));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(4, 0, 4));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(4, 4, 0));
+    EXPECT_TRUE(keisan::detail::gemm_should_use_small_fast_path(1, 1, 1));
+    EXPECT_TRUE(keisan::detail::gemm_should_use_small_fast_path(12, 12, 12));
+    EXPECT_TRUE(keisan::detail::gemm_should_use_small_fast_path(1, 64, 32));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(16, 16, 16));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(1, 65, 1));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(17, 23, 19));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(kMax, kMax, kMax));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(32, 32, 32, 64, 4096));
+    EXPECT_FALSE(keisan::detail::gemm_should_use_small_fast_path(kMax, kMax, 1, kMax, kMax));
+}
+
+template<typename T>
+void verify_micro_kernel_vs_scalar(std::uint64_t seed) {
+    constexpr std::size_t MR = keisan::detail::gemm_default_mr<T>();
+    constexpr std::size_t NR = keisan::detail::gemm_default_nr<T>();
+    constexpr std::size_t W = keisan::simd::SimdVec<T>::width;
+    static_assert(NR % W == 0, "default NR must be a multiple of SIMD width");
+
+    const auto params = keisan::default_gemm_block_params<T>();
+    EXPECT_EQ(params.mr, MR);
+    EXPECT_EQ(params.nr, NR);
+    EXPECT_EQ(params.mc % MR, 0u);
+    EXPECT_EQ(params.nc % NR, 0u);
+
+    std::mt19937_64 rng(seed);
+    std::uniform_real_distribution<double> dist(-1.5, 1.5);
+
+    const std::array<std::size_t, 9> k_vals = {0, 1, 2, 3, 4, 5, 7, 13, 21};
+    const std::array<std::size_t, 3> m_vals = {1, std::max<std::size_t>(1, MR - 1), MR};
+    const std::array<std::size_t, 3> n_vals = {1, std::max<std::size_t>(1, NR - 1), NR};
+    const T tol = std::is_same_v<T, float> ? static_cast<T>(1e-4) : static_cast<T>(1e-11);
+    const T sentinel = static_cast<T>(9876.5);
+
+    for (std::size_t kc : k_vals) {
+        keisan::aligned_vector<T> pa(std::max<std::size_t>(1, kc) * MR);
+        // Over-allocate B with +1 offset to exercise unaligned (loadu) path as well.
+        keisan::aligned_vector<T> pb_aligned(std::max<std::size_t>(1, kc) * NR + 16);
+        for (std::size_t i = 0; i < kc * MR; ++i) {
+            pa[i] = static_cast<T>(dist(rng));
+        }
+        for (std::size_t i = 0; i < kc * NR; ++i) {
+            pb_aligned[i] = static_cast<T>(dist(rng));
+        }
+        std::vector<T> pb_unaligned(std::max<std::size_t>(1, kc) * NR + 1);
+        for (std::size_t i = 0; i < kc * NR; ++i) {
+            pb_unaligned[i + 1] = pb_aligned[i];
+        }
+
+        for (std::size_t vm : m_vals) {
+            for (std::size_t vn : n_vals) {
+                const std::size_t ldc = NR + 3;
+                const std::size_t c_size = (MR + 2) * ldc;
+                std::vector<T> c_ref(c_size, sentinel);
+                std::vector<T> c_al(c_size, sentinel);
+                std::vector<T> c_un(c_size, sentinel);
+
+                for (T alpha : {T{0}, static_cast<T>(1.25)}) {
+                    for (T beta : {T{0}, T{1}, static_cast<T>(-0.75)}) {
+                        std::fill(c_ref.begin(), c_ref.end(), sentinel);
+                        std::fill(c_al.begin(), c_al.end(), sentinel);
+                        std::fill(c_un.begin(), c_un.end(), sentinel);
+
+                        for (std::size_t i = 0; i < vm; ++i) {
+                            for (std::size_t j = 0; j < vn; ++j) {
+                                const T v = (beta == T{0})
+                                    ? std::numeric_limits<T>::quiet_NaN()
+                                    : static_cast<T>(dist(rng));
+                                c_ref[i * ldc + j] = v;
+                                c_al[i * ldc + j] = v;
+                                c_un[i * ldc + j] = v;
+                            }
+                        }
+
+                        keisan::detail::gemm_micro_kernel_scalar(
+                            MR, NR, kc, alpha, pa.data(), pb_aligned.data(), beta,
+                            c_ref.data(), ldc, vm, vn
+                        );
+                        keisan::detail::dispatch_gemm_micro_kernel(
+                            MR, NR, kc, alpha, pa.data(), pb_aligned.data(), beta,
+                            c_al.data(), ldc, vm, vn
+                        );
+                        keisan::detail::dispatch_gemm_micro_kernel(
+                            MR, NR, kc, alpha, pa.data(), pb_unaligned.data() + 1, beta,
+                            c_un.data(), ldc, vm, vn
+                        );
+
+                        for (std::size_t i = 0; i < MR + 2; ++i) {
+                            for (std::size_t j = 0; j < ldc; ++j) {
+                                if (i < vm && j < vn) {
+                                    ASSERT_TRUE(std::isfinite(c_al[i * ldc + j]));
+                                    ASSERT_TRUE(std::isfinite(c_un[i * ldc + j]));
+                                    EXPECT_NEAR(c_al[i * ldc + j], c_ref[i * ldc + j], tol);
+                                    EXPECT_NEAR(c_un[i * ldc + j], c_ref[i * ldc + j], tol);
+                                } else {
+                                    EXPECT_EQ(c_al[i * ldc + j], sentinel);
+                                    EXPECT_EQ(c_un[i * ldc + j], sentinel);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(GemmChecksTest, MicroKernelAlignedUnalignedTailAndKUnroll) {
+    KEISAN_CONTRACT("gemm.checks");
+    verify_micro_kernel_vs_scalar<double>(0x74756E656464ULL);
+    verify_micro_kernel_vs_scalar<float>(0x74756E656466ULL);
+}
+
+TEST(GemmChecksTest, SmallFastPathZeroMallocAliasingAndUnalignedScratch) {
+    KEISAN_CONTRACT("gemm.checks");
+    std::mt19937_64 rng(0x736D616C6CULL);
+    std::uniform_real_distribution<double> dist(-1.5, 1.5);
+
+    struct Shape { std::size_t m, n, k; };
+    const std::array<Shape, 5> small_shapes = {
+        Shape{1, 1, 1}, {5, 7, 9}, {6, 16, 13}, {12, 12, 12}, {8, 16, 15}
+    };
+    const std::array<keisan::Transpose, 2> ops = {
+        keisan::Transpose::NoTrans,
+        keisan::Transpose::Trans
+    };
+
+    // Compare pack-free small fast path directly against packed blocked kernel across all 4 transpose combos.
+    for (const auto& s : small_shapes) {
+        ASSERT_TRUE(keisan::detail::gemm_should_use_small_fast_path(s.m, s.n, s.k));
+        for (auto op_a : ops) {
+            for (auto op_b : ops) {
+                const std::size_t a_rows = (op_a == keisan::Transpose::NoTrans) ? s.m : s.k;
+                const std::size_t a_cols = (op_a == keisan::Transpose::NoTrans) ? s.k : s.m;
+                const std::size_t b_rows = (op_b == keisan::Transpose::NoTrans) ? s.k : s.n;
+                const std::size_t b_cols = (op_b == keisan::Transpose::NoTrans) ? s.n : s.k;
+                const std::size_t lda = a_cols + 2;
+                const std::size_t ldb = b_cols + 3;
+                const std::size_t ldc = s.n + 4;
+
+                std::vector<double> A(a_rows * lda, 0.0);
+                std::vector<double> B(b_rows * ldb, 0.0);
+                std::vector<double> C_fast(s.m * ldc, 0.0);
+                std::vector<double> C_blk(s.m * ldc, 0.0);
+                for (auto& v : A) v = dist(rng);
+                for (auto& v : B) v = dist(rng);
+                for (std::size_t i = 0; i < C_fast.size(); ++i) {
+                    const double v = dist(rng);
+                    C_fast[i] = v;
+                    C_blk[i] = v;
+                }
+
+                const auto params = keisan::default_gemm_block_params<double>();
+                keisan::aligned_vector<double> scratch(keisan::gemm_scratch_size<double>(s.m, s.n, s.k, params));
+                keisan::detail::gemm_blocked_noalias(
+                    op_a, op_b, s.m, s.n, s.k, 1.5, A.data(), lda, B.data(), ldb,
+                    -0.25, C_blk.data(), ldc,
+                    scratch.data(),
+                    scratch.data() + keisan::detail::round_up_mult(s.m, params.mr) * s.k,
+                    params
+                );
+
+                // Convenience overload bypasses panel allocation & arena completely.
+                {
+                    ZeroMallocGuard guard("small_gemm_fast_path");
+                    keisan::gemm(op_a, op_b, s.m, s.n, s.k, 1.5, A.data(), lda, B.data(), ldb,
+                                 -0.25, C_fast.data(), ldc);
+                }
+
+                for (std::size_t i = 0; i < s.m; ++i) {
+                    for (std::size_t j = 0; j < s.n; ++j) {
+                        EXPECT_NEAR(C_fast[i * ldc + j], C_blk[i * ldc + j], 1e-12);
+                    }
+                }
+            }
+        }
+    }
+
+    // Small GEMM must leave WorkspaceArena untouched (capacity 0 still succeeds).
+    {
+        keisan::WorkspaceArena empty_arena(0);
+        std::array<double, 12> A{};
+        std::array<double, 12> B{};
+        std::array<double, 9> C{};
+        A.fill(1.0);
+        B.fill(2.0);
+        C.fill(std::numeric_limits<double>::quiet_NaN());
+        ZeroMallocGuard guard("small_gemm_empty_arena");
+        keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                     3, 3, 4, 1.0, A.data(), 4, B.data(), 3, 0.0, C.data(), 3, empty_arena);
+        for (double v : C) {
+            EXPECT_DOUBLE_EQ(v, 8.0);
+        }
+    }
+
+    // Aliasing on small GEMM fast path (C == A, in-place square multiply) with ZeroMallocGuard.
+    {
+        constexpr std::size_t N = 9;
+        std::vector<double> A(N * N);
+        std::vector<double> C_ref(N * N, 0.0);
+        for (auto& v : A) v = dist(rng);
+        for (std::size_t i = 0; i < N; ++i) {
+            for (std::size_t j = 0; j < N; ++j) {
+                double acc = 0.0;
+                for (std::size_t p = 0; p < N; ++p) {
+                    acc += A[i * N + p] * A[p * N + j];
+                }
+                C_ref[i * N + j] = 2.0 * acc - 0.5 * A[i * N + j];
+            }
+        }
+        {
+            ZeroMallocGuard guard("small_gemm_aliased");
+            keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                         N, N, N, 2.0, A.data(), N, A.data(), N, -0.5, A.data(), N);
+        }
+        for (std::size_t i = 0; i < N * N; ++i) {
+            EXPECT_NEAR(A[i], C_ref[i], 1e-12);
+        }
+    }
+
+    // Larger packed GEMM with intentionally unaligned exact-size scratch (offset +1).
+    {
+        constexpr std::size_t M = 21, N = 25, K = 19;
+        const auto params = keisan::default_gemm_block_params<float>();
+        const std::size_t need = keisan::gemm_scratch_size<float>(M, N, K, params);
+        std::vector<float> scratch_raw(need + 1, 0.0f);
+        std::vector<float> A(M * K, 1.25f);
+        std::vector<float> B(K * N, -0.5f);
+        std::vector<float> C(M * N, std::numeric_limits<float>::quiet_NaN());
+        {
+            ZeroMallocGuard guard("packed_gemm_unaligned_scratch");
+            keisan::gemm(keisan::Transpose::NoTrans, keisan::Transpose::NoTrans,
+                         M, N, K, 2.0f, A.data(), K, B.data(), N, 0.0f, C.data(), N,
+                         std::span<float>(scratch_raw.data() + 1, need), params);
+        }
+        const float expected = 2.0f * static_cast<float>(K) * 1.25f * -0.5f;
+        for (float v : C) {
+            EXPECT_FLOAT_EQ(v, expected);
+        }
+    }
 }
 
 } // namespace
