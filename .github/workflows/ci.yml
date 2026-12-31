@@ -582,6 +582,35 @@ jobs:
             echo "ERROR: sorry detected in Lean proof build" >&2
             exit 1
           fi
-      - name: Run SeaHorn LLVM-IR Verification (Docker)
+      - name: Cache ESBMC v9.0.2
+        id: cache-esbmc
+        uses: actions/cache@v4
+        with:
+          path: /tmp/esbmc-v9.0.2
+          key: esbmc-v9.0.2-2bbee873a85f4ba41b769365a1832fe37c1ae3f0d35351c6f004f282e7d1d8a3-${{ runner.os }}
+      - name: Download & Verify ESBMC v9.0.2
+        if: steps.cache-esbmc.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          ESBMC_URL="https://github.com/esbmc/esbmc/releases/download/v9.0.2/esbmc-linux.zip"
+          ESBMC_SHA256="2bbee873a85f4ba41b769365a1832fe37c1ae3f0d35351c6f004f282e7d1d8a3"
+          mkdir -p /tmp/esbmc-v9.0.2
+          curl -fsSL -o /tmp/esbmc-linux.zip "${ESBMC_URL}"
+          echo "${ESBMC_SHA256}  /tmp/esbmc-linux.zip" | sha256sum -c -
+          unzip -q /tmp/esbmc-linux.zip -d /tmp/esbmc-v9.0.2
+          rm -f /tmp/esbmc-linux.zip
+          chmod +x /tmp/esbmc-v9.0.2/release/bin/esbmc
+      - name: Run ESBMC+Bitwuzla Bounded Verification
+        run: |
+          set -euo pipefail
+          ESBMC_BIN="/tmp/esbmc-v9.0.2/release/bin/esbmc"
+          if [[ ! -x "${ESBMC_BIN}" ]]; then
+            echo "ERROR: ESBMC binary missing or not executable at ${ESBMC_BIN}" >&2
+            exit 1
+          fi
+          KEISAN_ESBMC_BIN="${ESBMC_BIN}" bash verification/scripts/run_esbmc.sh
+      - name: Run SeaHorn LLVM-IR Verification (non-esbmc, Docker)
+        env:
+          KEISAN_SEAHORN_MODE: non-esbmc
         run: |
           bash verification/scripts/run_seahorn.sh

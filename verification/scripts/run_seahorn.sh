@@ -135,7 +135,19 @@ is_esbmc_covered_case() {
     dg_sumfact_checks_centrosym|\
     contract_nd_checks_coalesce|\
     contract_nd_checks_matrix_layout|\
-    contract_nd_checks_overflow)
+    contract_nd_checks_overflow|\
+    views_nd|\
+    views_nd_ops|\
+    views_nd_offset|\
+    nd_broadcast|\
+    views_noalias_2d|\
+    views_noalias_3d|\
+    views_noalias_nd|\
+    views_noalias_disjoint|\
+    views_noalias_signed|\
+    self_adjoint_view|\
+    diagonal_view|\
+    triangular_view)
       return 0
       ;;
     *)

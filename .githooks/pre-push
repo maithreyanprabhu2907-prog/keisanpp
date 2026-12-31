@@ -144,10 +144,38 @@ if [[ -f "${MATRIX_DIR}/CMakeCache.txt" ]]; then
         write_push_failure "Pre-Push 5: Macro-Matrix Tests" "ctest --test-dir ${MATRIX_DIR} --output-on-failure"
 fi
 
-# 6. Formal Assurance Suite (SeaHorn + Lean 4 + Alive2 + FPTaylor + 256-bit MPFR)
-if [[ -x "verification/scripts/run_all.sh" ]]; then
-    bash verification/scripts/run_all.sh > "${LOG_FILE}" 2>&1 || \
-        write_push_failure "Pre-Push 6: Formal Assurance Suite" "bash verification/scripts/run_all.sh"
+# 6. Formal Assurance Suite (ESBMC+Bitwuzla + SeaHorn + Lean 4 + Alive2 + FPTaylor + 256-bit MPFR)
+ESBMC_AVAILABLE=0
+if [[ -n "${KEISAN_ESBMC_BIN:-}" ]]; then
+    if [[ ! -x "${KEISAN_ESBMC_BIN}" ]]; then
+        printf "KEISAN_ESBMC_BIN='%s' does not exist or is not executable.\n" "${KEISAN_ESBMC_BIN}" > "${LOG_FILE}"
+        write_push_failure "Pre-Push 6a: ESBMC+Bitwuzla Bounded Verification" "bash verification/scripts/run_esbmc.sh"
+    fi
+    ESBMC_AVAILABLE=1
+elif command -v esbmc >/dev/null 2>&1; then
+    ESBMC_AVAILABLE=1
+fi
+
+if (( ESBMC_AVAILABLE )); then
+    if [[ -x "verification/scripts/run_esbmc.sh" ]]; then
+        bash verification/scripts/run_esbmc.sh > "${LOG_FILE}" 2>&1 || \
+            write_push_failure "Pre-Push 6a: ESBMC+Bitwuzla Bounded Verification" "bash verification/scripts/run_esbmc.sh"
+    fi
+    if [[ -x "verification/scripts/run_all.sh" ]]; then
+        KEISAN_SEAHORN_MODE=non-esbmc bash verification/scripts/run_all.sh > "${LOG_FILE}" 2>&1 || \
+            write_push_failure "Pre-Push 6b: Formal Assurance Suite (SeaHorn non-esbmc)" "KEISAN_SEAHORN_MODE=non-esbmc bash verification/scripts/run_all.sh"
+    elif [[ -x "verification/scripts/run_seahorn.sh" ]]; then
+        KEISAN_SEAHORN_MODE=non-esbmc bash verification/scripts/run_seahorn.sh > "${LOG_FILE}" 2>&1 || \
+            write_push_failure "Pre-Push 6b: SeaHorn Verification (non-esbmc)" "KEISAN_SEAHORN_MODE=non-esbmc bash verification/scripts/run_seahorn.sh"
+    fi
+else
+    if [[ -x "verification/scripts/run_all.sh" ]]; then
+        KEISAN_SEAHORN_MODE=all bash verification/scripts/run_all.sh > "${LOG_FILE}" 2>&1 || \
+            write_push_failure "Pre-Push 6: Formal Assurance Suite" "KEISAN_SEAHORN_MODE=all bash verification/scripts/run_all.sh"
+    elif [[ -x "verification/scripts/run_seahorn.sh" ]]; then
+        KEISAN_SEAHORN_MODE=all bash verification/scripts/run_seahorn.sh > "${LOG_FILE}" 2>&1 || \
+            write_push_failure "Pre-Push 6: SeaHorn Verification (all)" "KEISAN_SEAHORN_MODE=all bash verification/scripts/run_seahorn.sh"
+    fi
 fi
 
 rm -f "${REPORT_FILE}"

@@ -2,6 +2,7 @@
 
 // keisan/views/diagonal_view.hpp - Dense-backed non-owning DiagonalView<T, Extent>
 
+#include "../config/platform.hpp"
 #include "leaf_checks.hpp"
 #include "matrix_view.hpp"
 #include "structured_status.hpp"

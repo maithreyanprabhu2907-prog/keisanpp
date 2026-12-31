@@ -234,14 +234,27 @@ add_case "contract_nd_checks_coalesce" "verification/seahorn/seahorn_contract_nd
 add_case "contract_nd_checks_matrix_layout" "verification/seahorn/seahorn_contract_nd_checks.cpp" 6 "-DKEISAN_CND_CHECKS_CASE=1"
 add_case "contract_nd_checks_overflow" "verification/seahorn/seahorn_contract_nd_checks.cpp" 6 "-DKEISAN_CND_CHECKS_CASE=2"
 
-# Pending include/keisan/views/leaf_checks.hpp decoupling (currently kept in run_seahorn.sh non-esbmc):
-#   views_nd, views_nd_ops, views_nd_offset, nd_broadcast, views_noalias_{2d,3d,nd,disjoint,signed,reversed},
-#   noalias, self_adjoint_view, diagonal_view (-DKEISAN_ESBMC_ND_BOOL_INT),
-#   triangular_view (-DKEISAN_ESBMC_ND_BOOL_INT), views_bv
-#
-# Kept in run_seahorn.sh non-esbmc (ESBMC /esbmc-vfs/cpp lacks aligned nothrow operator new
-# via mem/allocator.hpp and std::bool_constant via core/assign.hpp; transitively included by kcore.hpp):
-#   sparse, sparse_spmv, ktensor_bounds, ktensor_lu
+# Decoupled view/noalias leaf checks (12 cases, --unwind 10):
+add_case "views_nd" "verification/seahorn/seahorn_views_nd.cpp" 10
+add_case "views_nd_ops" "verification/seahorn/seahorn_views_nd_ops.cpp" 10
+add_case "views_nd_offset" "verification/seahorn/seahorn_views_nd_offset.cpp" 10
+add_case "nd_broadcast" "verification/seahorn/seahorn_nd_broadcast.cpp" 10
+add_case "views_noalias_2d" "verification/seahorn/seahorn_views_noalias.cpp" 10 "-DKEISAN_VIEWS_NOALIAS_CASE=0"
+add_case "views_noalias_3d" "verification/seahorn/seahorn_views_noalias.cpp" 10 "-DKEISAN_VIEWS_NOALIAS_CASE=1"
+add_case "views_noalias_nd" "verification/seahorn/seahorn_views_noalias.cpp" 10 "-DKEISAN_VIEWS_NOALIAS_CASE=2"
+add_case "views_noalias_disjoint" "verification/seahorn/seahorn_views_noalias.cpp" 10 "-DKEISAN_VIEWS_NOALIAS_CASE=3"
+add_case "views_noalias_signed" "verification/seahorn/seahorn_views_noalias.cpp" 10 "-DKEISAN_VIEWS_NOALIAS_CASE=4"
+add_case "self_adjoint_view" "verification/seahorn/seahorn_self_adjoint_view.cpp" 10
+add_case "diagonal_view" "verification/seahorn/seahorn_diagonal_view.cpp" 10 "-DKEISAN_ESBMC_ND_BOOL_INT"
+add_case "triangular_view" "verification/seahorn/seahorn_triangular_view.cpp" 10 "-DKEISAN_ESBMC_ND_BOOL_INT"
+
+# Kept in run_seahorn.sh non-esbmc (11 cases total: 4 sea pf + 7 sea bpf):
+#   Unbounded CHC proofs (sea pf): views, kcore, kcore_overlap, kmem
+#   Intentionally kept in SeaHorn for solver speed (Bitwuzla timed out at 90s / ran 79.4s):
+#     views_bv, views_noalias_reversed
+#   kcore.hpp-dependent harnesses (ESBMC /esbmc-vfs/cpp lacks aligned nothrow operator new
+#   via mem/allocator.hpp and std::bool_constant via core/assign.hpp):
+#     noalias, sparse, sparse_spmv, ktensor_bounds, ktensor_lu
 
 TOTAL_CASES="${#CASE_NAMES[@]}"
 if (( TOTAL_CASES == 0 )); then

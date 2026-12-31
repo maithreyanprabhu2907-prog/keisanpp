@@ -10,6 +10,7 @@
 // - Reuses keisan::StructuredSolveStatus and leaf helpers from structured_status.hpp.
 // - Supports keisan::noalias(dst) fast paths and scratch/WorkspaceArena aliasing safety.
 
+#include "../config/platform.hpp"
 #include "leaf_checks.hpp"
 #include "structured_status.hpp"
 #include "view_ops.hpp"

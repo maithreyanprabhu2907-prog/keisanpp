@@ -15,6 +15,7 @@
 // - Zero heap allocation, zero extra storage, TriviallyCopyable, strictly reads only the
 //   referenced triangle.
 
+#include "../config/platform.hpp"
 #include "leaf_checks.hpp"
 #include "view_ops.hpp"
 
