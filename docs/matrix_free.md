@@ -43,4 +43,18 @@ Uses CSR DoF→entity incidence for $O(\sum \text{degrees})$ exact deterministic
 - `cell_loop` — executes a cell operator over batched, conflict-free color partitions.
 - `interior_face_loop` — executes an interior-face integral operator over colored interior faces.
 - `boundary_face_loop` — executes a boundary-face integral operator over colored boundary faces.
-- `matrix_free_loop` — orchestrates cell, interior-face, and boundary-face sweeps in one entry point.
+- `matrix_free_loop` / `try_matrix_free_loop` — orchestrates cell, interior-face, and boundary-face sweeps in one entry point (`matrix_free_loop_scratch_size`).
+- `workstream_loop` / `try_workstream_loop` — deterministic WorkStream splitter–worker–copier ring-buffer scheduler (`workstream_default_ring_slots`, `workstream_loop_scratch_size`, `workstream_loop_arena_bytes`).
+
+---
+
+## Stateless DG Sum-Factorization & Face Trace Helpers
+
+[`include/keisan/matrix_free/dg_sumfact.hpp`](../include/keisan/matrix_free/dg_sumfact.hpp) provides stateless tensor-product operators directly over `EntityBatchView`:
+
+- `DgTensorExtents`, `TensorAxis`, `CentrosymmetryMode`, `even_odd_mul_count`
+- `contract_axis` / `try_contract_axis` (plus `*_1d`, `*_2d`, `*_3d`)
+- `even_odd_contract_axis` / `try_even_odd_contract_axis` (plus `*_1d`, `*_2d`, `*_3d`) for symmetric/skew-symmetric centrosymmetric operators
+- `interpolate_cell_to_face_trace` / `project_face_trace_to_cell` and `try_*` (plus `*_1d`, `*_2d`)
+
+Non-throwing `try_color_entities_exact`, `try_build_{cell,interior_face,boundary_face}_coloring`, `color_entities_exact_scratch_size`, and `color_entities_exact_arena_bytes` return `MatrixFreeStatus` for zero-malloc checked setups.

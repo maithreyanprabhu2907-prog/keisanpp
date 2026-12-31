@@ -88,6 +88,45 @@ cmake --build build --target bench_core_reduce bench_tensor_views bench_sparse -
 | **`bench_core_reduce`** | [`benchmarks/bench_core_reduce.cpp`](../benchmarks/bench_core_reduce.cpp) | `WorkspaceArena` vs `std::vector`/`aligned_vector` scratch allocation and partial-overlap `assign`; `StridedSpan` (`stride=3`) vs contiguous `std::span` (`assign`, `sum`, `dot`); `sum`, `dot`/`dot_conj`, `norm_l1`, `norm_inf`, `reduce_min`, `reduce_max` across `FAST`, `REPRODUCIBLE`, `COMPENSATED`, and `*_parallel(FAST)` (`float`, `double`, `std::complex<double>`). |
 | **`bench_tensor_views`** | [`benchmarks/bench_tensor_views.cpp`](../benchmarks/bench_tensor_views.cpp) | `matvec`, `matvec_static<16,16>`, `matvec_transposed`, and `MatrixView` (contiguous vs strided subview); `contract_axis_batched` along `Axis::X`/`Y`/`Z` (`N=4,6,8`, `float`/`double`) and `TensorView3D` overloads; `solve_batched_soa` vs amortized `lu_factor_batched_soa` + `lu_solve_batched_soa` (`N=4,8,16`); `transpose_aos_to_soa`/`transpose_soa_to_aos`, `gather`, and `scatter_add`. |
 | **`bench_sparse`** | [`benchmarks/bench_sparse.cpp`](../benchmarks/bench_sparse.cpp) | `spmv` across 2D (`128×128`, `256×256`) and 3D (`32×32×32`) Laplacians (`float`/`double`, `uint32_t`/`size_t`); `JacobiPreconditioner`, `BlockJacobiPreconditioner(bs=4)`, and `Ilu0Preconditioner` setup/factorize/apply; `cg_solve` (2D SPD Laplacian) and `gmres_solve(30)` / `bicgstab_solve` (nonsymmetric 2D convection-diffusion) comparing unpreconditioned, Jacobi, BlockJacobi, and ILU(0) (ms/solve and iterations). |
+| **`bench_roadmap_33`** | [`benchmarks/bench_roadmap_33.cpp`](../benchmarks/bench_roadmap_33.cpp) | §3.3 kernels: real serial/parallel & complex `ConjTrans` `gemm`, `contract_nd` (matricizable zero-copy & general packed), `matrix_free::cell_loop` + `even_odd_contract_axis` vs dense `contract_axis`, colored parallel `scatter_add`, `workstream_loop`, and runtime-`N` `batched_soa` (`N=4,16,40`). Optional Eigen 5.0 head-to-head comparisons when `-DKEISAN_BUILD_EIGEN_TESTS=ON`. |
+
+---
+
+## §3.3 Roadmap Benchmarks (`bench_roadmap_33`)
+
+Build and run with optional Eigen 5.0 head-to-head comparisons (reuses the existing `KEISAN_BUILD_EIGEN_TESTS` flag):
+
+```bash
+# Standalone keisan++ run
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_BENCHMARKS=ON -DKEISAN_ENABLE_AVX2=ON
+cmake --build build --target bench_roadmap_33 -j
+./build/bench_roadmap_33 --quick --threads 12
+
+# With Eigen 5.0 head-to-head comparisons (real/complex GEMM & runtime-N LU solve)
+cmake -B build-eigen -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EIGEN_TESTS=ON \
+    -DKEISAN_BUILD_BENCHMARKS=ON -DKEISAN_ENABLE_AVX2=ON
+cmake --build build-eigen --target bench_roadmap_33 -j
+./build-eigen/bench_roadmap_33 --threads 12
+```
+
+### §3.3 Measured Numbers (Clang 23.1.4, Release `-O3 -mavx2 -mfma`, `bench_roadmap_33 --quick --threads 12`, `OPENMP=1`, `EIGEN_BENCH=1`, `STATUS=OK`)
+
+| Kernel | `keisan++` | Eigen 5.0 baseline | Notes |
+|---|---:|---:|---|
+| `gemm<double> 16x16x16 (serial)` | **16.512 GFLOP/s** | — | Small fast path (`min=0.0005 ms`, spread 1.24x) |
+| `gemm<double> 128x128x128 (serial / par 12t)` | **44.697 / 88.449 GFLOP/s** | **88.938 GFLOP/s** | Blocked L1/L2/L3 & OpenMP (par spread 1.03x; Eigen spread 1.21x) |
+| `gemm<double> 256x256x256 (serial / par 12t)` | **50.869 / 152.353 GFLOP/s** | **164.699 GFLOP/s** | Blocked L1/L2/L3 & OpenMP (par spread 1.02x; Eigen spread 1.92x) |
+| `gemm<complex<double>> ConjTrans 128` | **43.646 GFLOP/s** | **79.076 GFLOP/s** | Planar real-SIMD micro-kernel vs `Eigen::adjoint` (`min=0.3844 ms` vs `0.2122 ms`) |
+| `contract_nd matricizable (8,8,32)x(32,8,8)` | **66.534 GFLOP/s** | — | Zero-copy GEMM lowering (`min=0.0039 ms`, spread 1.25x) |
+| `contract_nd general packed (8,32,8)x(8,32,8)` | **27.341 GFLOP/s** | — | Axis coalescing & contiguous pack (`min=0.0096 ms`, spread 1.08x) |
+| `matrix_free::cell_loop (4^3, even_odd X)` | **8.476 Mcell/s** | — | Colored atomic-free DG sweep (`min=0.0604 ms`, spread 2.19x) |
+| `dg contract_axis 3D p=6 X (dense)` | **16.336 GFLOP/s** | — | Dense axis contraction (`min=0.0006 ms`, spread 1.00x) |
+| `dg even_odd_contract_axis 3D p=6 X` | **4.585 GFLOP/s** | — | Centrosymmetric split (effective GFLOP/s computed from full dense flop count; `min=0.0023 ms`, spread 1.00x) |
+| `colored scatter_add (parallel)` | **17.680 GB/s** | — | Conflict-free `ColorPartitionView` (`min=0.1186 ms`, spread 1.65x) |
+| `matrix_free::workstream_loop (ring)` | **231.491 Ment/s** | — | Deterministic splitter–worker–copier (`min=0.0177 ms`, spread 1.08x) |
+| `batched_soa runtime solve / lu_factor / lu_solve (N=4, B=128)` | **34.235 Msolv/s / 38.374 Mfac/s / 67.847 Msolv/s** | **3.541 Msolv/s** | `Eigen5 PartialPivLU` loop (`min=0.0037 ms` solve vs `0.0361 ms`, spread 1.00x) |
+| `batched_soa runtime solve / lu_factor / lu_solve (N=16, B=128)` | **2.293 Msolv/s / 2.307 Mfac/s / 6.358 Msolv/s** | **0.554 Msolv/s** | `Eigen5 PartialPivLU` loop (`min=0.0558 ms` solve vs `0.2312 ms`, spread 1.00x) |
+| `batched_soa runtime solve / lu_factor / lu_solve (N=40, B=64)` | **0.220 Msolv/s / 0.180 Mfac/s / 0.909 Msolv/s** | **0.086 Msolv/s** | Exceeds legacy `N <= 32` ceiling (`min=0.2912 ms` solve vs `0.7454 ms`) |
 
 ---
 

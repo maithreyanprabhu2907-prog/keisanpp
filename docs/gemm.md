@@ -14,12 +14,12 @@ with GEBP-style L1/L2/L3 cache-panel packing (`pack_panel_a`, `pack_panel_b`) an
 
 | Symbol | Purpose |
 |---|---|
-| `Transpose` | `Transpose::NoTrans` or `Transpose::Trans` |
+| `Transpose` | `Transpose::NoTrans`, `Transpose::Trans`, or `Transpose::ConjTrans` (complex conjugate transpose) |
 | `GemmBlockParams` | Block geometry `{mr, nr, mc, kc, nc}` (defaults target ~32 KiB L1, ~256 KiB L2, ~2 MiB L3) |
 | `default_gemm_block_params<T>()` | Returns architecture/type-appropriate default blocking parameters |
-| `gemm_scratch_size<T>(m, n, k, params)` | Computes exact packed-panel scratch capacity in elements of `T` |
-| `gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, scratch, params)` | Zero-allocation overload using caller `std::span<T>` scratch |
-| `gemm(..., WorkspaceArena& arena, params)` | Zero-allocation overload using a scoped `WorkspaceArena` |
+| `gemm_scratch_size<T>(m, n, k, params [, max_threads])` | Computes exact packed-panel scratch capacity in elements of `T` (single- or multi-thread) |
+| `gemm(op_a, op_b, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc, scratch [, params [, max_threads]])` | Zero-allocation overload using caller `std::span<T>` scratch (supports ISA-tuned real, planar real-SIMD `std::complex`, small-GEMM fast path, and OpenMP parallel tiles) |
+| `gemm(..., WorkspaceArena& arena [, params [, max_threads]])` | Zero-allocation overload using a scoped `WorkspaceArena` |
 | `gemm(..., params)` | Convenience overload using a stack panel buffer up to 8192 elements, then temporary heap panels (or tiny in-stack blocks under `KEISAN_STRICT_ZERO_MALLOC`) |
 
 `MatrixView` overloads (including `keisan::noalias(C)`) live in [`include/keisan/views/view_ops.hpp`](../include/keisan/views/view_ops.hpp) and are documented in [views.md](views.md).

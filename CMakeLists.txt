@@ -255,7 +255,7 @@ if(KEISAN_BUILD_BENCHMARKS)
         -Wall -Wextra -Wpedantic -Werror
     )
 
-    foreach(bench_name bench_core_reduce bench_tensor_views bench_sparse)
+    foreach(bench_name bench_core_reduce bench_tensor_views bench_sparse bench_roadmap_33)
         add_executable(${bench_name} benchmarks/${bench_name}.cpp)
         target_link_libraries(${bench_name} PRIVATE keisan::keisan)
         if(TARGET OpenMP::OpenMP_CXX)
@@ -267,6 +267,16 @@ if(KEISAN_BUILD_BENCHMARKS)
             -Wall -Wextra -Wpedantic -Werror
         )
     endforeach()
+
+    if(KEISAN_BUILD_EIGEN_TESTS)
+        if(TARGET Eigen3::Eigen)
+            target_link_libraries(bench_roadmap_33 PRIVATE Eigen3::Eigen)
+            target_compile_definitions(bench_roadmap_33 PRIVATE KEISAN_HAS_EIGEN_BENCH=1)
+        elseif(TARGET support_eigen)
+            target_link_libraries(bench_roadmap_33 PRIVATE support_eigen)
+            target_compile_definitions(bench_roadmap_33 PRIVATE KEISAN_HAS_EIGEN_BENCH=1)
+        endif()
+    endif()
 
     add_executable(odd_bench benchmarks/odd_bench.cpp)
     target_link_libraries(odd_bench PRIVATE keisan::keisan)

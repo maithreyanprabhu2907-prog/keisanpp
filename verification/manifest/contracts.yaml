@@ -3741,3 +3741,36 @@ contracts:
   - tests/unit/roadmap_33_checks_test.cpp::CentrosymmetrySymmetricAndSkewModes
   status: active
   known_gap: null
+- id: roadmap33.e2e.composed
+  owner: maithreyanprabhu2907-prog
+  symbols:
+  - keisan::gemm
+  - keisan::contract_nd
+  - keisan::ContractNdOptions
+  - keisan::SoaDynamicBatchView
+  - keisan::SoaDynamicLuWorkspace
+  - keisan::try_lu_solve_batched_soa
+  - keisan::matrix_free::even_odd_contract_axis
+  - keisan::matrix_free::interpolate_cell_to_face_trace
+  - keisan::matrix_free::project_face_trace_to_cell
+  - keisan::matrix_free::try_matrix_free_loop
+  - keisan::matrix_free::try_workstream_loop
+  - keisan::scatter_add
+  validation_semantics: Cross-feature §3.3 pipelines (colored matrix_free DG loop with even_odd_contract_axis and face traces,
+    deterministic workstream_loop + colored parallel scatter_add, contract_nd + parallel complex gemm, and runtime-N batched_soa
+    with mixed singular/non-finite lanes) execute deterministically with zero heap allocations.
+  supported_modes:
+  - default
+  - no_checks
+  - no_exceptions
+  - strict_zero_malloc
+  sweep_mode: boundary
+  required_gate: full
+  test_mapping_expectation: Executed by keisan_roadmap_33_integration_test in required_gate full.
+  legacy_tests:
+  - tests/unit/roadmap_33_integration_test.cpp::ColoredMatrixFreeDgLoopWithEvenOddAndFaceTracesZeroMalloc
+  - tests/unit/roadmap_33_integration_test.cpp::WorkStreamLoopDeterminismAndColoredScatterAddZeroMalloc
+  - tests/unit/roadmap_33_integration_test.cpp::ContractNdAndParallelComplexGemmPipelineZeroMalloc
+  - tests/unit/roadmap_33_integration_test.cpp::RuntimeNBatchedSoaMixedSingularAndNonFiniteLanesZeroMalloc
+  status: active
+  known_gap: null

@@ -176,6 +176,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_roadmap_33_integration_test
+    SOURCES unit/roadmap_33_integration_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_matrix_free_hardening_test
     SOURCES unit/matrix_free_hardening_test.cpp
     LABELS unit full

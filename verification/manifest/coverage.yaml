@@ -143,6 +143,59 @@ modules:
       evidence:
         - "verification/lean/KeisanProofs/SolverStates.lean"
         - "verification/lean/KeisanProofs/SparseKrylov.lean"
+  gemm:
+    - symbol: "keisan::gemm / pack_panel_a / pack_panel_b / gemm_scratch_size (real, planar complex ConjTrans, parallel tile grid)"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_gemm_checks.cpp (sea bpf)"
+        - "tests/unit/roadmap_33_checks_test.cpp"
+        - "tests/unit/roadmap_33_integration_test.cpp"
+    - symbol: "GEMM micro-kernels (real, planar complex), panel offset alignment, and parallel tile partitioning"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/gemm_micro_kernel_equiv.cpp"
+        - "verification/alive2/gemm_complex_micro_kernel_equiv.cpp"
+        - "verification/alive2/gemm_panel_offset_equiv.cpp"
+        - "verification/alive2/gemm_parallel_tile_equiv.cpp"
+  matrix_free:
+    - symbol: "Coloring, scheduler, WorkStream ring buffer, and DG sum-factorization / even-odd / face trace leaf checks"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_matrix_free_checks.cpp (sea bpf)"
+        - "verification/seahorn/seahorn_workstream_checks.cpp (sea bpf)"
+        - "verification/seahorn/seahorn_dg_sumfact_checks.cpp (sea bpf)"
+        - "tests/unit/matrix_free_hardening_test.cpp"
+        - "tests/unit/workstream_test.cpp"
+        - "tests/unit/dg_sumfact_test.cpp"
+        - "tests/unit/roadmap_33_integration_test.cpp"
+    - symbol: "Matrix-free batch gather/scatter, WorkStream ring indexing, and DG sum-factorization / even-odd kernels"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/matrix_free_batch_equiv.cpp"
+        - "verification/alive2/workstream_ring_equiv.cpp"
+        - "verification/alive2/dg_sumfact_equiv.cpp"
+  contract_nd:
+    - symbol: "keisan::contract_nd / ContractNdOptions (zero-copy GEMM lowering, axis coalescing, contiguous packing, parallel/complex)"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_contract_nd_checks.cpp (sea bpf)"
+        - "tests/unit/contract_nd_test.cpp"
+        - "tests/unit/roadmap_33_integration_test.cpp"
+    - symbol: "contract_nd packing vs reference contraction equivalence"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/contract_nd_pack_equiv.cpp"
+  batched_soa_runtime:
+    - symbol: "keisan::SoaDynamicBatchView / SoaDynamicLuWorkspace / runtime-N try_solve/try_lu_factor/try_lu_solve_batched_soa"
+      tier: "Tested"
+      evidence:
+        - "verification/seahorn/seahorn_batched_soa_runtime.cpp (sea bpf)"
+        - "tests/unit/batched_soa_runtime_test.cpp"
+        - "tests/unit/roadmap_33_integration_test.cpp"
+    - symbol: "Runtime-N batched SoA elimination kernel equivalence"
+      tier: "Equivalence-Checked"
+      evidence:
+        - "verification/alive2/batched_soa_elim_equiv.cpp"
 
 # Numeric branch/line coverage ratchet (enforced by verification/scripts/check_coverage.py).
 # Separate top-level key so formal-proof `modules:` entries above remain untouched.

@@ -798,3 +798,28 @@ legacy_files:
     ported_to: keisan_roadmap_33_checks_test::MatrixFreeChecksTest.CentrosymmetrySymmetricAndSkewModes
     owner: maithreyanprabhu2907-prog
     target_contract_ids: [matrix_free.checks]
+- path: tests/unit/roadmap_33_integration_test.cpp
+  cmake_target: keisan_roadmap_33_integration_test
+  priority: 2
+  notes: Native GoogleTest end-to-end integration coverage for §3.3 roadmap pipelines (issue #82).
+  cases:
+  - id: tests/unit/roadmap_33_integration_test.cpp::ColoredMatrixFreeDgLoopWithEvenOddAndFaceTracesZeroMalloc
+    status: ported
+    ported_to: keisan_roadmap_33_integration_test::Roadmap33IntegrationTest.ColoredMatrixFreeDgLoopWithEvenOddAndFaceTracesZeroMalloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [roadmap33.e2e.composed, matrix_free.checks]
+  - id: tests/unit/roadmap_33_integration_test.cpp::WorkStreamLoopDeterminismAndColoredScatterAddZeroMalloc
+    status: ported
+    ported_to: keisan_roadmap_33_integration_test::Roadmap33IntegrationTest.WorkStreamLoopDeterminismAndColoredScatterAddZeroMalloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [roadmap33.e2e.composed, matrix_free.checks]
+  - id: tests/unit/roadmap_33_integration_test.cpp::ContractNdAndParallelComplexGemmPipelineZeroMalloc
+    status: ported
+    ported_to: keisan_roadmap_33_integration_test::Roadmap33IntegrationTest.ContractNdAndParallelComplexGemmPipelineZeroMalloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [roadmap33.e2e.composed, gemm.checks]
+  - id: tests/unit/roadmap_33_integration_test.cpp::RuntimeNBatchedSoaMixedSingularAndNonFiniteLanesZeroMalloc
+    status: ported
+    ported_to: keisan_roadmap_33_integration_test::Roadmap33IntegrationTest.RuntimeNBatchedSoaMixedSingularAndNonFiniteLanesZeroMalloc
+    owner: maithreyanprabhu2907-prog
+    target_contract_ids: [roadmap33.e2e.composed]

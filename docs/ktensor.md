@@ -42,11 +42,11 @@ Dense matrix-vector products, 3D grid contractions, batched small-system solvers
 
 ## `contract_nd`
 
-`contract_nd(A, axes_A, B, axes_B, C [, scratch | arena])` contracts arbitrary-rank `TensorViewND` and `DynTensorView` views (canonically defined in [`include/keisan/views/tensor_view_nd.hpp`](../include/keisan/views/tensor_view_nd.hpp) and re-exported by `contract_nd.hpp`). Supports `keisan::noalias(C)` to skip runtime overlap checks and assert signed bounding-range disjointness in checked debug builds.
+`contract_nd(A, axes_A, B, axes_B, C [, scratch | arena] [, opts])` contracts arbitrary-rank `TensorViewND` and `DynTensorView` views (canonically defined in [`include/keisan/views/tensor_view_nd.hpp`](../include/keisan/views/tensor_view_nd.hpp) and re-exported by `contract_nd.hpp`). Features zero-copy GEMM lowering for disjoint matricizable operands, axis coalescing, contiguous inner-axis packing, `ContractNdOptions{max_threads, conj_a, conj_b}` for complex conjugation and OpenMP parallel GEMM lowering, and `keisan::noalias(C)`.
 
 ## `solve_batched_soa`
 
-`solve_batched_soa<N>(A, b, x, count)` solves `count` systems of size `N x N` with SIMD across the batch; `1 <= N <= 32`. The `try_` form returns `BatchSolveResult{ok, failed_batch_index}` instead of throwing on a singular or non-finite element.
+`solve_batched_soa<N>(A, b, x, count)` solves `count` systems of size `N x N` with SIMD across the batch (`1 <= N <= 32`). For arbitrary runtime `N`, use `SoaDynamicBatchView<T>`, `SoaDynamicLuWorkspace<T, PivotIndexT>`, `batched_soa_{solve,lu_factor,lu_solve}_scratch_size<T>(n)`, and the runtime-`N` `try_solve_batched_soa` / `try_lu_factor_batched_soa` / `try_lu_solve_batched_soa` overloads (no `N <= 32` ceiling). The `try_` forms return `BatchSolveResult{ok, failed_batch_index}` instead of throwing on a singular or non-finite element and leave failed lanes untouched.
 
 ## `lu_factor_batched_soa` / `lu_solve_batched_soa`
 
@@ -54,7 +54,7 @@ Dense matrix-vector products, 3D grid contractions, batched small-system solvers
 
 ## `gather` / `scatter_add`
 
-`gather(dst, src, indices, count)` copies indexed elements; `scatter_add(dst, src, indices, count)` adds into indexed positions. Span overloads accept an optional scratch buffer for the aliased in-place case.
+`gather(dst, src, indices, count)` copies indexed elements; `scatter_add(dst, src, indices, count)` adds into indexed positions. Span overloads accept an optional scratch buffer for the aliased in-place case, and a conflict-free atomic-free OpenMP parallel overload accepts a `matrix_free::ColorPartitionView`.
 
 ## `broadcast_multiply`
 

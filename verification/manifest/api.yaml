@@ -232,6 +232,16 @@ public_namespaces:
 - name: keisan::ops
 - name: keisan::simd
 public_macros:
+- name: KEISAN_CND_ALWAYS_INLINE
+  header: include/keisan/ktensor.hpp
+  lines:
+  - 15
+  - 17
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/contract_nd_test.cpp
+  - verification/seahorn/seahorn_contract_nd_checks.cpp
 - name: KEISAN_ASSERT_NO_ALIAS
   header: include/keisan/kcore.hpp
   lines:
@@ -6803,4 +6813,814 @@ symbols:
   evidence:
   - tests/unit/nd_expr_test.cpp
   - tests/differential/eigen/test_views.cpp
+  reason: null
+- symbol: keisan::ContractNdOptions
+  kind: struct
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/contract_nd.hpp
+    line: 40
+    ast_kind: CXXRecordDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/contract_nd_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/seahorn/seahorn_contract_nd_checks.cpp
+  reason: null
+- symbol: keisan::SoaDynamicBatchView
+  kind: class_template
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/batched_soa.hpp
+    line: 1238
+    ast_kind: ClassTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/batched_soa_runtime_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/seahorn/seahorn_batched_soa_runtime.cpp
+  reason: null
+- symbol: keisan::SoaDynamicLuWorkspace
+  kind: class_template
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/batched_soa.hpp
+    line: 2226
+    ast_kind: ClassTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/batched_soa_runtime_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/seahorn/seahorn_batched_soa_runtime.cpp
+  reason: null
+- symbol: keisan::batched_soa_solve_scratch_size
+  kind: function_template
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/batched_soa.hpp
+    line: 2359
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/batched_soa_runtime_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::batched_soa_lu_factor_scratch_size
+  kind: function_template
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/batched_soa.hpp
+    line: 2368
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/batched_soa_runtime_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::batched_soa_lu_solve_scratch_size
+  kind: function_template
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/batched_soa.hpp
+    line: 2377
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/batched_soa_runtime_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::try_lu_solve_batched_soa
+  kind: function_template
+  headers:
+  - include/keisan/ktensor.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/tensor/batched_soa.hpp
+    line: 2785
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/batched_soa_runtime_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/alive2/batched_soa_elim_equiv.cpp
+  reason: null
+- symbol: keisan::matrix_free::MatrixFreeStatus
+  kind: type
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/cell_batch.hpp
+    line: 18
+    ast_kind: TypeAliasDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/seahorn/seahorn_matrix_free_checks.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_color_entities_exact_scratch_size
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 57
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  - verification/seahorn/seahorn_matrix_free_checks.cpp
+  reason: null
+- symbol: keisan::matrix_free::color_entities_exact_scratch_size
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 74
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::color_entities_exact_arena_bytes
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 91
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_color_entities_exact
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 301
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_build_cell_coloring
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 681
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_build_interior_face_coloring
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 714
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_build_boundary_face_coloring
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/coloring.hpp
+    line: 747
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::matrix_free_loop_scratch_size
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/scheduler.hpp
+    line: 62
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_matrix_free_loop
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/scheduler.hpp
+    line: 794
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/matrix_free_hardening_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/alive2/matrix_free_batch_equiv.cpp
+  reason: null
+- symbol: keisan::matrix_free::workstream_default_ring_slots
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/workstream.hpp
+    line: 33
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/workstream_test.cpp
+  - verification/seahorn/seahorn_workstream_checks.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_workstream_loop_scratch_size
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/workstream.hpp
+    line: 43
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/workstream_test.cpp
+  - verification/seahorn/seahorn_workstream_checks.cpp
+  reason: null
+- symbol: keisan::matrix_free::workstream_loop_scratch_size
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/workstream.hpp
+    line: 57
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/workstream_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::workstream_loop_arena_bytes
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/workstream.hpp
+    line: 74
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/workstream_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_workstream_loop
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/workstream.hpp
+    line: 228
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/workstream_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - verification/alive2/workstream_ring_equiv.cpp
+  reason: null
+- symbol: keisan::matrix_free::workstream_loop
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/workstream.hpp
+    line: 305
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/workstream_test.cpp
+  - verification/alive2/workstream_ring_equiv.cpp
+  reason: null
+- symbol: keisan::matrix_free::CentrosymmetryMode
+  kind: type
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 22
+    ast_kind: TypeAliasDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - verification/seahorn/seahorn_dg_sumfact_checks.cpp
+  reason: null
+- symbol: keisan::matrix_free::TensorAxis
+  kind: enum
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 26
+    ast_kind: EnumDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::DgTensorExtents
+  kind: struct
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 36
+    ast_kind: CXXRecordDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::even_odd_mul_count
+  kind: function
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 64
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_contract_axis
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 608
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/differential/eigen/test_dg_sumfact.cpp
+  - verification/alive2/dg_sumfact_equiv.cpp
+  reason: null
+- symbol: keisan::matrix_free::contract_axis
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 639
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - tests/differential/eigen/test_dg_sumfact.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_contract_axis_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 680
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::contract_axis_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 696
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_contract_axis_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 712
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::contract_axis_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 730
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_contract_axis_3d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 748
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::contract_axis_3d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 767
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_even_odd_contract_axis
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 790
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/differential/eigen/test_dg_sumfact.cpp
+  - verification/alive2/dg_sumfact_equiv.cpp
+  reason: null
+- symbol: keisan::matrix_free::even_odd_contract_axis
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 839
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  - tests/differential/eigen/test_dg_sumfact.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_even_odd_contract_axis_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 886
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::even_odd_contract_axis_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 905
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_even_odd_contract_axis_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 924
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::even_odd_contract_axis_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 945
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_even_odd_contract_axis_3d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 966
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::even_odd_contract_axis_3d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 988
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_interpolate_cell_to_face_trace
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1030
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/differential/eigen/test_dg_sumfact.cpp
+  reason: null
+- symbol: keisan::matrix_free::interpolate_cell_to_face_trace
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1085
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_project_face_trace_to_cell
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1132
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/differential/eigen/test_dg_sumfact.cpp
+  reason: null
+- symbol: keisan::matrix_free::project_face_trace_to_cell
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1197
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  - tests/unit/roadmap_33_integration_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_interpolate_face_trace_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1250
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::interpolate_face_trace_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1266
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_project_face_trace_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1284
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::project_face_trace_1d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1300
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_interpolate_face_trace_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1319
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::interpolate_face_trace_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1371
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::try_project_face_trace_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1427
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::matrix_free::project_face_trace_2d
+  kind: function_template
+  headers:
+  - include/keisan/matrix_free.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/matrix_free/dg_sumfact.hpp
+    line: 1449
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dg_sumfact_test.cpp
   reason: null
