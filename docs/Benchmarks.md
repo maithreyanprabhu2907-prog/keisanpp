@@ -89,6 +89,7 @@ cmake --build build --target bench_core_reduce bench_tensor_views bench_sparse -
 | **`bench_tensor_views`** | [`benchmarks/bench_tensor_views.cpp`](../benchmarks/bench_tensor_views.cpp) | `matvec`, `matvec_static<16,16>`, `matvec_transposed`, and `MatrixView` (contiguous vs strided subview); `contract_axis_batched` along `Axis::X`/`Y`/`Z` (`N=4,6,8`, `float`/`double`) and `TensorView3D` overloads; `solve_batched_soa` vs amortized `lu_factor_batched_soa` + `lu_solve_batched_soa` (`N=4,8,16`); `transpose_aos_to_soa`/`transpose_soa_to_aos`, `gather`, and `scatter_add`. |
 | **`bench_sparse`** | [`benchmarks/bench_sparse.cpp`](../benchmarks/bench_sparse.cpp) | `spmv` across 2D (`128×128`, `256×256`) and 3D (`32×32×32`) Laplacians (`float`/`double`, `uint32_t`/`size_t`); `JacobiPreconditioner`, `BlockJacobiPreconditioner(bs=4)`, and `Ilu0Preconditioner` setup/factorize/apply; `cg_solve` (2D SPD Laplacian) and `gmres_solve(30)` / `bicgstab_solve` (nonsymmetric 2D convection-diffusion) comparing unpreconditioned, Jacobi, BlockJacobi, and ILU(0) (ms/solve and iterations). |
 | **`bench_roadmap_33`** | [`benchmarks/bench_roadmap_33.cpp`](../benchmarks/bench_roadmap_33.cpp) | §3.3 kernels: real serial/parallel & complex `ConjTrans` `gemm`, `contract_nd` (matricizable zero-copy & general packed), `matrix_free::cell_loop` + `even_odd_contract_axis` vs dense `contract_axis`, colored parallel `scatter_add`, `workstream_loop`, and runtime-`N` `batched_soa` (`N=4,16,40`). Optional Eigen 5.0 head-to-head comparisons when `-DKEISAN_BUILD_EIGEN_TESTS=ON`. |
+| **`bench_peer_eigen`** | [`benchmarks/bench_peer_eigen.cpp`](../benchmarks/bench_peer_eigen.cpp) | Non-§3.3 Eigen 5.0 peer baselines: `kcore` fused 1D & complex expressions, `kreduce` (`sum`, `dot`, `norm_l2`), `sparse` (CSR `spmv`, `cg_solve`, `gmres_solve(30)`, `bicgstab_solve`), and `views` (`matvec`, `DiagonalView`, `TriangularView`, `SelfAdjointView`). Completely Eigen-free by default; enables Eigen 5.0 peers when `-DKEISAN_BUILD_EIGEN_TESTS=ON`. |
 
 ---
 
@@ -127,6 +128,50 @@ cmake --build build-eigen --target bench_roadmap_33 -j
 | `batched_soa runtime solve / lu_factor / lu_solve (N=4, B=128)` | **34.235 Msolv/s / 38.374 Mfac/s / 67.847 Msolv/s** | **3.541 Msolv/s** | `Eigen5 PartialPivLU` loop (`min=0.0037 ms` solve vs `0.0361 ms`, spread 1.00x) |
 | `batched_soa runtime solve / lu_factor / lu_solve (N=16, B=128)` | **2.293 Msolv/s / 2.307 Mfac/s / 6.358 Msolv/s** | **0.554 Msolv/s** | `Eigen5 PartialPivLU` loop (`min=0.0558 ms` solve vs `0.2312 ms`, spread 1.00x) |
 | `batched_soa runtime solve / lu_factor / lu_solve (N=40, B=64)` | **0.220 Msolv/s / 0.180 Mfac/s / 0.909 Msolv/s** | **0.086 Msolv/s** | Exceeds legacy `N <= 32` ceiling (`min=0.2912 ms` solve vs `0.7454 ms`) |
+
+---
+
+## Non-§3.3 Eigen 5.0 Peer Benchmarks (`bench_peer_eigen`)
+
+[`benchmarks/bench_peer_eigen.cpp`](../benchmarks/bench_peer_eigen.cpp) extends optional Eigen 5.0 peer comparisons (reusing `KEISAN_BUILD_EIGEN_TESTS`, zero runtime dependency added, completely Eigen-free by default) to `kcore`, `kreduce`, `sparse`, and `views`:
+
+```bash
+# Standalone keisan++ run (Eigen-free, KEISAN_BUILD_EIGEN_TESTS=OFF)
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_BENCHMARKS=ON -DKEISAN_ENABLE_AVX2=ON
+cmake --build build --target bench_peer_eigen -j
+./build/bench_peer_eigen --quick --threads 12
+
+# With Eigen 5.0 head-to-head peer comparisons
+cmake -B build-eigen -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EIGEN_TESTS=ON \
+    -DKEISAN_BUILD_BENCHMARKS=ON -DKEISAN_ENABLE_AVX2=ON
+cmake --build build-eigen --target bench_peer_eigen -j
+./build-eigen/bench_peer_eigen --quick --threads 12
+```
+
+### Non-§3.3 Peer Measured Numbers (GCC 16.2.1, Release `-O3 -mavx2 -mfma`, `bench_peer_eigen --quick --threads 12`, `OPENMP=1`, `EIGEN_BENCH=1`, `STATUS=OK`)
+
+| Module / Kernel | `keisan++` | Eigen 5.0 baseline | Notes |
+|---|---:|---:|---|
+| `kcore fused 1D expr (noalias)` | **116.348 GB/s** | **117.693 GB/s** | `N=65536`; `min=0.0180 ms` (1.21x) vs `0.0178 ms` (1.04x) |
+| `kcore fused axpy 2.25*x + y (noalias)` | **105.517 GB/s** | **105.458 GB/s** | `N=65536`; `min=0.0149 ms` (1.01x) vs `0.0149 ms` (1.01x) |
+| `kcore complex conj(a)*b + 0.5*a` | **61.163 GB/s** | **48.473 GB/s** | `N=65536`; `min=0.0514 ms` (1.01x) vs `0.0649 ms` (1.01x) |
+| `kreduce::sum (FAST / REPRODUCIBLE)` | **29.826 / 5.432 GB/s** | **89.433 GB/s** | `N=262144`; `min=0.0703 / 0.3861 ms` vs `0.0234 ms` |
+| `kreduce::dot (FAST / REPRODUCIBLE)` | **56.112 / 11.641 GB/s** | **123.291 GB/s** | `N=262144`; `min=0.0747 / 0.3603 ms` vs `0.0340 ms` |
+| `kreduce::norm_l2 (FAST / REPRODUCIBLE)` | **5.356 / 2.848 GB/s** | **67.018 GB/s** | `N=262144`; `min=0.3915 / 0.7364 ms` vs `0.0313 ms` |
+| `sparse::spmv 2D 128x128 (double/u32)` | **25.993 GB/s** | **84.970 GB/s** | `min=0.0502 ms` (1.18x) vs `0.0154 ms` (1.07x) |
+| `sparse::cg_solve / +Jacobi (32x32)` | **0.544 ms (80 it) / 0.649 ms (80 it)** | **0.391 ms (79 it) / 0.294 ms (79 it)** | vs `Eigen5 CG Identity / Diagonal` |
+| `sparse::gmres_solve(30) / +Jacobi (32x32)` | **0.996 ms (75 it) / 1.080 ms (75 it)** | — | Nonsymmetric conv-diff; Eigen core lacks GMRES (see BiCGSTAB below) |
+| `sparse::bicgstab_solve / +Jacobi (32x32)` | **0.656 ms (46 it) / 0.731 ms (46 it)** | **0.384 ms (51 it) / 0.387 ms (51 it)** | vs `Eigen5 BiCGSTAB Identity / Diagonal` |
+| `views::MatrixView matvec (128x128)` | **32.272 GFLOP/s** | **32.264 GFLOP/s** | `min=0.0010 ms` (1.01x) vs `0.0010 ms` (1.01x) |
+| `views::DiagonalView matvec (N=65536)` | **116.436 GB/s** | **104.242 GB/s** | `min=0.0135 ms` (1.34x) vs `0.0151 ms` (1.03x) |
+| `views::DiagonalView diagonal_solve (N=65536)` | **17.832 GB/s** | **88.668 GB/s** | `min=0.0882 ms` (1.02x) vs `0.0177 ms` (1.05x) |
+| `views::DiagonalView left_scale (D*A, 128x128)` | **130.106 GB/s** | **108.417 GB/s** | `min=0.0020 ms` (1.01x) vs `0.0024 ms` (1.01x) |
+| `views::DiagonalView right_scale (A*D, 128x128)` | **133.106 GB/s** | **96.904 GB/s** | `min=0.0020 ms` (1.01x) vs `0.0027 ms` (1.01x) |
+| `views::TriangularView(L) matvec (128x128)` | **17.408 GFLOP/s** | **22.309 GFLOP/s** | `min=0.0009 ms` (1.01x) vs `0.0007 ms` (1.01x) |
+| `views::TriangularView(L) solve (128x128)` | **9.468 GFLOP/s** | **11.224 GFLOP/s** | `min=0.0017 ms` (1.01x) vs `0.0015 ms` (1.01x) |
+| `views::TriangularView(L) product L*B (128x32)` | **18.773 GFLOP/s** | **37.007 GFLOP/s** | `min=0.0281 ms` (1.00x) vs `0.0143 ms` (1.01x) |
+| `views::SelfAdjointView(L) matvec (128x128)` | **25.225 GFLOP/s** | **24.816 GFLOP/s** | `min=0.0013 ms` (1.01x) vs `0.0013 ms` (1.01x) |
+| `views::SelfAdjointView(L) product S*B (128x32)` | **19.166 GFLOP/s** | **46.493 GFLOP/s** | `min=0.0547 ms` (1.00x) vs `0.0226 ms` (1.03x) |
 
 ---
 
