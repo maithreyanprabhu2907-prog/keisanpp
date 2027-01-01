@@ -8,9 +8,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#if defined(_OPENMP)
-#include <omp.h>
-#endif
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -644,12 +641,6 @@ TEST(DgSumFactTest, VolumeFaceTraceRoundTripAndFaceLoopsComposition) {
     constexpr std::size_t max_threads = 2;
     std::vector<double> scratch(face_loop_scratch_size<double, W>(n_dofs_face, max_threads), 0.0);
 
-#if defined(_OPENMP)
-    int warmup_sum = 0;
-    #pragma omp parallel reduction(+:warmup_sum)
-    { warmup_sum += 1; }
-    (void)warmup_sum;
-#endif
     {
         ZeroMallocGuard guard("face_loops_with_dg_trace");
         interior_face_loop<double, W>(

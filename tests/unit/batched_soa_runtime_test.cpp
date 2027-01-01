@@ -9,9 +9,6 @@
 #include <limits>
 #include <random>
 #include <span>
-#if defined(_OPENMP)
-#include <omp.h>
-#endif
 #include <vector>
 
 #include "keisan/ktensor.hpp"
@@ -229,12 +226,6 @@ TEST(BatchedSoaRuntimeChecksTest, LayoutOverflowAndBoundsLeafKernels) {
 
 TEST(BatchedSoaRuntimeTest, AccuracyAcrossSizesDoubleAndFloat) {
     KEISAN_CONTRACT("tensor.batched_soa.lu_accuracy");
-#if defined(_OPENMP)
-    int warmup_sum = 0;
-    #pragma omp parallel reduction(+:warmup_sum)
-    { warmup_sum += 1; }
-    (void)warmup_sum;
-#endif
     const std::size_t dims[] = {1, 17, 32, 48, 64, 96};
     const std::size_t batches[] = {1, 5, 11, 19};
     std::uint64_t seed = 9100;

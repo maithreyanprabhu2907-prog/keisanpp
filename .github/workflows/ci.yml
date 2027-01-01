@@ -506,40 +506,20 @@ jobs:
           LLVM_PROFILE_FILE="$PWD/build-cov/keisan-%m-%p.profraw" \
             ctest --test-dir build-cov -R '^fuzz_replay_' --output-on-failure
           llvm-profdata merge -sparse build-cov/keisan-*.profraw -o build-cov/keisan.profdata
-          GTEST_BINS=(
-            keisan_support_pilot_test
-            keisan_views_kmem_contract_test
-            keisan_core_math_contract_test
-            keisan_reduce_contract_test
-            keisan_views_kmem_contract_ext_test
-            keisan_tensor_contract_test
-            keisan_sparse_contract_test
-            keisan_api_sycl_contract_test
-            keisan_e2e_test
-            keisan_property_contracts_test
-            keisan_arch_overhaul_test
-            keisan_tensor_view_nd_test
-            keisan_nd_expr_test
-            keisan_evaluator_traits_noalias_test
-            keisan_views_noalias_test
-            keisan_self_adjoint_view_test
-            keisan_diagonal_view_test
-            keisan_triangular_view_test
-            keisan_roadmap_32_e2e_test
-            keisan_roadmap_33_checks_test
-            keisan_simd_types_test
-            keisan_simd_math_elementary_test
-            keisan_simd_math_special_test
-            keisan_eigen_kcore_test
-            keisan_eigen_kreduce_test
-            keisan_eigen_ktensor_test
-            keisan_eigen_views_test
-            keisan_eigen_sparse_test
-            keisan_mpfr_oracle_gtest
-            keisan_elementary_math_oracle_test
-            keisan_special_math_oracle_test
-            keisan_deterministic_abort_death_test
+          GTEST_BINS=()
+          while IFS= read -r -d '' path; do
+            GTEST_BINS+=("$(basename "${path}")")
+          done < <(
+            find build-cov/tests -maxdepth 1 -type f -executable -name 'keisan_*' \
+              ! -name '*.json' ! -name '*.cmake' ! -name '*.so' ! -name '*.so.*' \
+              ! -name '*.a' ! -name '*.o' ! -name '*.profraw' ! -name '*.profdata' \
+              ! -name '*.txt' ! -name '*.log' \
+              -print0 | LC_ALL=C sort -z
           )
+          if [[ "${#GTEST_BINS[@]}" -eq 0 ]]; then
+            echo "ERROR: no executable keisan_* test binaries found in build-cov/tests" >&2
+            exit 1
+          fi
           FUZZ_BINS=(fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse)
           OBJECTS=()
           for bin in "${GTEST_BINS[@]:1}"; do

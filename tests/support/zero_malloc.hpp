@@ -27,9 +27,29 @@
 #define KEISAN_TEST_NO_ALLOC_TRACKING 1
 #endif
 
+#if !defined(KEISAN_TEST_NO_ALLOC_TRACKING) && defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+#include <omp.h>
+#endif
+
 namespace keisan_test {
 inline std::atomic<bool> g_track_allocs{false};
 inline std::atomic<std::size_t> g_alloc_count{0};
+#if !defined(KEISAN_TEST_NO_ALLOC_TRACKING) && defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+inline std::atomic<bool> g_omp_warmed_up{false};
+#endif
+
+inline void warmup_openmp_once() noexcept {
+#if !defined(KEISAN_TEST_NO_ALLOC_TRACKING) && defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)
+    if (omp_in_parallel() == 0 && !g_omp_warmed_up.exchange(true, std::memory_order_acq_rel)) {
+        int warmup_sum = 0;
+        #pragma omp parallel reduction(+ : warmup_sum)
+        {
+            warmup_sum += 1;
+        }
+        (void)warmup_sum;
+    }
+#endif
+}
 } // namespace keisan_test
 
 struct ZeroMallocGuard {
@@ -37,8 +57,11 @@ struct ZeroMallocGuard {
     std::size_t start;
 
     explicit ZeroMallocGuard(const char* n) noexcept
-        : name(n), start(keisan_test::g_alloc_count.load(std::memory_order_acquire)) {
+        : name(n), start(0) {
 #if !defined(KEISAN_TEST_NO_ALLOC_TRACKING)
+        // Warm up OpenMP's lazy thread pool before arming allocation tracking.
+        keisan_test::warmup_openmp_once();
+        start = keisan_test::g_alloc_count.load(std::memory_order_acquire);
         keisan_test::g_track_allocs.store(true, std::memory_order_release);
 #else
         (void)name;
