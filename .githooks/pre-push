@@ -7,13 +7,13 @@ set -uo pipefail
 # If any check errors out, aborts git push with [AGENT_ACTION_REQUIRED].
 
 GIT_DIR="$(git rev-parse --git-dir)"
+GIT_COMMON_DIR="$(git rev-parse --git-common-dir)"
 CACHE_DIR="${GIT_DIR}/keisan-prepush-cache"
 PRECOMMIT_CACHE="${GIT_DIR}/keisan-precommit-cache"
 REPORT_FILE="${GIT_DIR}/keisan-prepush-last-report.md"
 LOG_FILE="${CACHE_DIR}/last_prepush.log"
 
 mkdir -p "${CACHE_DIR}"
-JOBS="$(nproc 2>/dev/null || echo 4)"
 
 write_push_failure() {
     local gate_name="$1"
@@ -49,9 +49,46 @@ EOF
     exit 1
 }
 
+DEFAULT_JOBS="$(nproc 2>/dev/null || echo 4)"
+if [[ ! "${DEFAULT_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+    DEFAULT_JOBS=4
+fi
+if [[ -n "${KEISAN_BUILD_JOBS:-}" ]]; then
+    if [[ ! "${KEISAN_BUILD_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Invalid KEISAN_BUILD_JOBS='${KEISAN_BUILD_JOBS}'; expected a positive integer." > "${LOG_FILE}"
+        write_push_failure "Configuration (KEISAN_BUILD_JOBS)" "KEISAN_BUILD_JOBS=${DEFAULT_JOBS} git push"
+    fi
+    JOBS="${KEISAN_BUILD_JOBS}"
+else
+    JOBS="${DEFAULT_JOBS}"
+fi
+export CMAKE_BUILD_PARALLEL_LEVEL="${JOBS}"
+
+# Serialize CMake/build/test/formal phases across all worktrees sharing this repo.
+LOCK_FILE="${GIT_COMMON_DIR}/keisan-build.lock"
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"${LOCK_FILE}"
+    if ! flock -n -x 9; then
+        echo "[pre-push] Waiting for build lock (${LOCK_FILE})..." >&2
+        flock -x 9 || {
+            echo "Failed to acquire build lock: ${LOCK_FILE}" > "${LOG_FILE}"
+            write_push_failure "Build Lock (${LOCK_FILE})" "flock -x ${LOCK_FILE}"
+        }
+    fi
+else
+    echo "[pre-push] Note: flock not installed; proceeding without cross-worktree build lock." >&2
+fi
+
 GEN_ARGS=()
 if command -v ninja >/dev/null 2>&1; then
     GEN_ARGS=(-G Ninja)
+fi
+
+# Auto-enable ccache when installed (set KEISAN_NO_CCACHE=1 to disable).
+# Note: existing cached build dirs pick up CMAKE_CXX_COMPILER_LAUNCHER on reconfigure.
+LAUNCHER_ARGS=()
+if [[ "${KEISAN_NO_CCACHE:-0}" != "1" ]] && command -v ccache >/dev/null 2>&1; then
+    LAUNCHER_ARGS=(-DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
 CXX_CLANG="g++"
@@ -63,7 +100,7 @@ fi
 GCC_REL_DIR="${CACHE_DIR}/gcc-release"
 REPRO_GCC_REL="cmake -B ${GCC_REL_DIR} -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF -DKEISAN_ENABLE_AVX2=ON && cmake --build ${GCC_REL_DIR} && ctest --test-dir ${GCC_REL_DIR} --output-on-failure"
 if [[ ! -f "${GCC_REL_DIR}/CMakeCache.txt" ]]; then
-    cmake -B "${GCC_REL_DIR}" "${GEN_ARGS[@]}" \
+    cmake -B "${GCC_REL_DIR}" "${GEN_ARGS[@]}" "${LAUNCHER_ARGS[@]}" \
         -DCMAKE_CXX_COMPILER=g++ \
         -DCMAKE_BUILD_TYPE=Release \
         -DKEISAN_BUILD_TESTS=ON \
@@ -73,8 +110,27 @@ if [[ ! -f "${GCC_REL_DIR}/CMakeCache.txt" ]]; then
 fi
 cmake --build "${GCC_REL_DIR}" -j "${JOBS}" > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 1: GCC Release Build" "${REPRO_GCC_REL}"
+rm -f "${GCC_REL_DIR}"/gtest-json/*.json
 ctest --test-dir "${GCC_REL_DIR}" -j "${JOBS}" --output-on-failure > "${LOG_FILE}" 2>&1 || \
     write_push_failure "Pre-Push 1: GCC Release Tests" "${REPRO_GCC_REL}"
+
+# 1b. Contract linkage check on the -L full subset (matches CI full-gate)
+CTEST_FULL_LIST="$(ctest --test-dir "${GCC_REL_DIR}" -L full -N 2>&1)" || {
+    printf '%s\n' "${CTEST_FULL_LIST}" > "${LOG_FILE}"
+    write_push_failure "Pre-Push 1b: Contract Linkage (enumerate -L full)" "ctest --test-dir ${GCC_REL_DIR} -L full -N"
+}
+FULL_JSONS=()
+while IFS= read -r test_name; do
+    [[ -n "${test_name}" ]] || continue
+    FULL_JSONS+=("${GCC_REL_DIR}/gtest-json/${test_name}.json")
+done < <(printf '%s\n' "${CTEST_FULL_LIST}" | sed -nE 's/^[[:space:]]*Test[[:space:]]+#[0-9]+:[[:space:]]*([^[:space:]]+).*$/\1/p')
+if (( ${#FULL_JSONS[@]} == 0 )); then
+    echo "No CTest targets matched label 'full' in ${GCC_REL_DIR}." > "${LOG_FILE}"
+    write_push_failure "Pre-Push 1b: Contract Linkage (full)" "ctest --test-dir ${GCC_REL_DIR} -L full -N"
+fi
+REPRO_LINKAGE="python3 verification/scripts/check_contract_linkage.py --gate full ${FULL_JSONS[*]}"
+python3 verification/scripts/check_contract_linkage.py --gate full "${FULL_JSONS[@]}" > "${LOG_FILE}" 2>&1 || \
+    write_push_failure "Pre-Push 1b: Contract Linkage (full)" "${REPRO_LINKAGE}"
 
 # 2. Differential Optimization Oracle (-O0 vs -O3 vs -O3 no-alias via GoogleTest property suite)
 DIFF_O0="${CACHE_DIR}/diff-o0"
@@ -82,7 +138,7 @@ DIFF_NOALIAS="${CACHE_DIR}/diff-o3-noalias"
 REPRO_DIFF="cmake -B ${DIFF_O0} -DCMAKE_CXX_COMPILER=${CXX_CLANG} -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS='-O0' -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF && cmake --build ${DIFF_O0} --target keisan_property_contracts_test && ctest --test-dir ${DIFF_O0} -R '^keisan_property_contracts_test$' --output-on-failure"
 
 if [[ ! -f "${DIFF_O0}/CMakeCache.txt" ]]; then
-    cmake -B "${DIFF_O0}" "${GEN_ARGS[@]}" \
+    cmake -B "${DIFF_O0}" "${GEN_ARGS[@]}" "${LAUNCHER_ARGS[@]}" \
         -DCMAKE_CXX_COMPILER="${CXX_CLANG}" \
         -DCMAKE_BUILD_TYPE=Debug \
         -DCMAKE_CXX_FLAGS="-O0" \
@@ -96,7 +152,7 @@ ctest --test-dir "${DIFF_O0}" -j "${JOBS}" -R '^keisan_property_contracts_test$'
     write_push_failure "Pre-Push 2: Differential -O0 Tests" "${REPRO_DIFF}"
 
 if [[ ! -f "${DIFF_NOALIAS}/CMakeCache.txt" ]]; then
-    cmake -B "${DIFF_NOALIAS}" "${GEN_ARGS[@]}" \
+    cmake -B "${DIFF_NOALIAS}" "${GEN_ARGS[@]}" "${LAUNCHER_ARGS[@]}" \
         -DCMAKE_CXX_COMPILER="${CXX_CLANG}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_CXX_FLAGS="-O3 -fno-strict-aliasing -DKEISAN_RESTRICT= -DKEISAN_PRAGMA_SIMD=" \
@@ -114,7 +170,7 @@ ctest --test-dir "${DIFF_NOALIAS}" -j "${JOBS}" -R '^keisan_property_contracts_t
 EIGEN_DIR="${CACHE_DIR}/eigen5"
 REPRO_EIGEN="cmake -B ${EIGEN_DIR} -DCMAKE_BUILD_TYPE=Release -DKEISAN_BUILD_TESTS=ON -DKEISAN_BUILD_EIGEN_TESTS=ON -DKEISAN_BUILD_BENCHMARKS=OFF && cmake --build ${EIGEN_DIR} --target keisan_gtest_targets && ctest --test-dir ${EIGEN_DIR} -R '^keisan_eigen_' --output-on-failure"
 if [[ ! -f "${EIGEN_DIR}/CMakeCache.txt" ]]; then
-    cmake -B "${EIGEN_DIR}" "${GEN_ARGS[@]}" \
+    cmake -B "${EIGEN_DIR}" "${GEN_ARGS[@]}" "${LAUNCHER_ARGS[@]}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DKEISAN_BUILD_TESTS=ON \
         -DKEISAN_BUILD_EIGEN_TESTS=ON \
