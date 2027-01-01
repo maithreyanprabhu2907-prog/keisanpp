@@ -241,6 +241,22 @@ keisan_add_gtest(
     LABELS unit full
 )
 
+if(KEISAN_ENABLE_RUNTIME_DISPATCH)
+    find_package(Threads REQUIRED)
+    keisan_add_gtest(
+        keisan_dispatch_test
+        SOURCES unit/dispatch_test.cpp
+        LINK_LIBS keisan::dispatch Threads::Threads
+        LABELS unit full
+    )
+    keisan_add_gtest(
+        keisan_dispatch_init_tsan_test
+        SOURCES unit/dispatch_init_tsan_test.cpp
+        LINK_LIBS keisan::dispatch Threads::Threads
+        LABELS unit full
+    )
+endif()
+
 if(KEISAN_BUILD_EIGEN_TESTS)
     if(NOT TARGET support_eigen)
         message(FATAL_ERROR "KEISAN_BUILD_EIGEN_TESTS=ON requires Eigen3 5.0+ and support_eigen target")

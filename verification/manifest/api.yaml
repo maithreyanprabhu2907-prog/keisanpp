@@ -57,12 +57,26 @@ configuration_macros:
   - .githooks/pre-commit
   - .githooks/pre-push
   notes: Documented compile-time configuration macro exercised by the macro matrix.
+- name: KEISAN_RUNTIME_DISPATCH
+  header: include/keisan/dispatch.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  notes: Opt-in macro defined by keisan::dispatch when CMake option KEISAN_ENABLE_RUNTIME_DISPATCH=ON.
 headers:
 - path: include/keisan/gemm.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/arch_overhaul_test.cpp
+- path: include/keisan/dispatch.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
 - path: include/keisan/kcore.hpp
   status: tested
   owner: maithreyanprabhu2907-prog
@@ -229,6 +243,7 @@ headers:
   - verification/alive2/nd_broadcast_equiv.cpp
 public_namespaces:
 - name: keisan
+- name: keisan::dispatch
 - name: keisan::ops
 - name: keisan::simd
 public_macros:
@@ -7685,4 +7700,241 @@ symbols:
   owner: maithreyanprabhu2907-prog
   evidence:
   - tests/unit/dg_sumfact_test.cpp
+  reason: null
+- symbol: keisan::dispatch::IsaTier
+  kind: enum
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 33
+    ast_kind: EnumDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::isa_tier_name
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 41
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  reason: null
+- symbol: keisan::dispatch::is_tier_compiled
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 55
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::detect_isa
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 59
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  reason: null
+- symbol: keisan::dispatch::active_isa
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 62
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::dot
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 4
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 67
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 68
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 553
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 557
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::dot_for_tier
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 70
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 71
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  reason: null
+- symbol: keisan::dispatch::matvec
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 4
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 76
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 83
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 562
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 585
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::matvec_for_tier
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 91
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 99
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  reason: null
+- symbol: keisan::dispatch::spmv
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 4
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 111
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 120
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 129
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 138
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::spmv_for_tier
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 4
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 148
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 158
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 168
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 178
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  reason: null
+- symbol: keisan::dispatch::contract_axis
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 193
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 206
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
+  - tests/unit/dispatch_init_tsan_test.cpp
+  reason: null
+- symbol: keisan::dispatch::contract_axis_for_tier
+  kind: function
+  headers:
+  - include/keisan/dispatch.hpp
+  declaration_count: 2
+  declarations:
+  - header: include/keisan/dispatch.hpp
+    line: 220
+    ast_kind: FunctionDecl
+  - header: include/keisan/dispatch.hpp
+    line: 234
+    ast_kind: FunctionDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/dispatch_test.cpp
   reason: null

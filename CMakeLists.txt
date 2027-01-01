@@ -58,6 +58,7 @@ option(KEISAN_BUILD_EXAMPLES "Build keisan runnable examples" OFF)
 option(KEISAN_NATIVE_ISA "Auto-detect and verify the best local x86_64 ISA" ${PROJECT_IS_TOP_LEVEL})
 option(KEISAN_ENABLE_AVX2 "Enable AVX2/FMA flags on tests and examples on x86_64" OFF)
 option(KEISAN_ENABLE_AVX512 "Enable AVX-512F/FMA flags on tests, examples, and benchmarks on x86_64" OFF)
+option(KEISAN_ENABLE_RUNTIME_DISPATCH "Build opt-in runtime CPU dispatch library (keisan::dispatch)" OFF)
 option(KEISAN_BUILD_MACRO_MATRIX_TESTS "Build configuration-macro matrix test targets" OFF)
 option(KEISAN_BUILD_SYCL_TESTS "Build optional SYCL kernel test" OFF)
 option(KEISAN_BUILD_MPFR_TESTS "Build 256-bit MPFR differential numerical oracle tests" OFF)
@@ -367,6 +368,69 @@ if(KEISAN_BUILD_EXAMPLES)
         keisan_apply_warnings(${ex_name})
         keisan_apply_arch(${ex_name})
     endforeach()
+endif()
+
+if(KEISAN_ENABLE_RUNTIME_DISPATCH)
+    include(CheckCXXCompilerFlag)
+
+    set(_keisan_dispatch_sources
+        src/dispatch/dispatch.cpp
+        src/dispatch/kernel_scalar.cpp
+    )
+    set_source_files_properties(src/dispatch/kernel_scalar.cpp PROPERTIES
+        COMPILE_DEFINITIONS "KEISAN_NO_INTRINSICS"
+    )
+    set(_keisan_dispatch_defs KEISAN_RUNTIME_DISPATCH=1)
+    set(_keisan_dispatch_tiers "scalar")
+
+    if(NOT "${CMAKE_CXX_FLAGS}" MATCHES "KEISAN_NO_INTRINSICS")
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64|x86_64|AMD64")
+            set(_keisan_saved_req "${CMAKE_REQUIRED_FLAGS}")
+            set(CMAKE_REQUIRED_FLAGS "-mno-avx -mno-avx2 -mno-fma")
+            check_cxx_compiler_flag("-msse2" KEISAN_DISPATCH_CC_SSE2)
+            set(CMAKE_REQUIRED_FLAGS "-mfma")
+            check_cxx_compiler_flag("-mavx2" KEISAN_DISPATCH_CC_AVX2)
+            set(CMAKE_REQUIRED_FLAGS "-mfma")
+            check_cxx_compiler_flag("-mavx512f" KEISAN_DISPATCH_CC_AVX512)
+            set(CMAKE_REQUIRED_FLAGS "${_keisan_saved_req}")
+
+            if(KEISAN_DISPATCH_CC_SSE2)
+                list(APPEND _keisan_dispatch_sources src/dispatch/kernel_sse2.cpp)
+                set_source_files_properties(src/dispatch/kernel_sse2.cpp PROPERTIES
+                    COMPILE_OPTIONS "-msse2;-mno-avx;-mno-avx2;-mno-fma"
+                )
+                list(APPEND _keisan_dispatch_defs KEISAN_DISPATCH_HAS_SSE2=1)
+                list(APPEND _keisan_dispatch_tiers "sse2")
+            endif()
+            if(KEISAN_DISPATCH_CC_AVX2)
+                list(APPEND _keisan_dispatch_sources src/dispatch/kernel_avx2.cpp)
+                set_source_files_properties(src/dispatch/kernel_avx2.cpp PROPERTIES
+                    COMPILE_OPTIONS "-mavx2;-mfma"
+                )
+                list(APPEND _keisan_dispatch_defs KEISAN_DISPATCH_HAS_AVX2=1)
+                list(APPEND _keisan_dispatch_tiers "avx2")
+            endif()
+            if(KEISAN_DISPATCH_CC_AVX512)
+                list(APPEND _keisan_dispatch_sources src/dispatch/kernel_avx512.cpp)
+                set_source_files_properties(src/dispatch/kernel_avx512.cpp PROPERTIES
+                    COMPILE_OPTIONS "-mavx512f;-mfma"
+                )
+                list(APPEND _keisan_dispatch_defs KEISAN_DISPATCH_HAS_AVX512=1)
+                list(APPEND _keisan_dispatch_tiers "avx512")
+            endif()
+        elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
+            list(APPEND _keisan_dispatch_sources src/dispatch/kernel_neon.cpp)
+            list(APPEND _keisan_dispatch_defs KEISAN_DISPATCH_HAS_NEON=1)
+            list(APPEND _keisan_dispatch_tiers "neon")
+        endif()
+    endif()
+
+    add_library(keisan_dispatch STATIC ${_keisan_dispatch_sources})
+    add_library(keisan::dispatch ALIAS keisan_dispatch)
+    target_link_libraries(keisan_dispatch PUBLIC keisan::keisan)
+    target_compile_definitions(keisan_dispatch PUBLIC ${_keisan_dispatch_defs})
+    keisan_apply_warnings(keisan_dispatch)
+    message(STATUS "keisan: runtime CPU dispatch tiers: ${_keisan_dispatch_tiers}")
 endif()
 
 # Installation & find_package(keisan) export rules
