@@ -79,7 +79,7 @@ namespace keisan {
         [[nodiscard]] constexpr std::size_t component_stride() const noexcept { return stride_; }
 
         [[nodiscard]] constexpr T* operator[](std::size_t comp) const noexcept {
-            assert(comp < Components && "keisan: SoaBatchView component index out of bounds");
+            KEISAN_ASSERT_MSG(comp < Components, "keisan: SoaBatchView component index out of bounds");
             return data_ + comp * stride_;
         }
 
@@ -1322,7 +1322,7 @@ namespace keisan {
         [[nodiscard]] constexpr std::size_t component_stride() const noexcept { return stride_; }
 
         [[nodiscard]] constexpr T* operator[](std::size_t comp) const noexcept {
-            assert(comp < components_ && "keisan: SoaDynamicBatchView component index out of bounds");
+            KEISAN_ASSERT_MSG(comp < components_, "keisan: SoaDynamicBatchView component index out of bounds");
             return data_ + comp * stride_;
         }
 

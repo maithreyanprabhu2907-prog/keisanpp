@@ -719,7 +719,7 @@ namespace keisan {
 #if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
                 std::size_t span_bytes = 0;
                 const bool ok = detail::strided_span_byte_size_checked(n, stride, sizeof(T), span_bytes);
-                assert(ok && "keisan: StridedSpan byte size overflow");
+                KEISAN_ASSERT_MSG(ok, "keisan: StridedSpan byte size overflow");
                 detail::assert_expr_no_alias(storage, base, span_bytes);
 #endif
             }
@@ -957,7 +957,7 @@ namespace keisan {
 #if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
             std::size_t span_bytes = 0;
             const bool ok = detail::strided_span_byte_size_checked(n, dst.stride(), sizeof(T), span_bytes);
-            assert(ok && "keisan: StridedSpan byte size overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: StridedSpan byte size overflow");
             detail::assert_expr_no_alias(storage, dst.data(), span_bytes);
 #endif
             T* KEISAN_RESTRICT p = dst.data();

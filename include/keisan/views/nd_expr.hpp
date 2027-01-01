@@ -997,7 +997,7 @@ namespace keisan {
                 sizeof(std::remove_cv_t<SrcT>),
                 src_range
             );
-            assert(st == ViewCheckStatus::ok && "keisan: NDViewRef alias byte range overflow");
+            KEISAN_ASSERT_MSG(st == ViewCheckStatus::ok, "keisan: NDViewRef alias byte range overflow");
             KEISAN_ASSERT_NO_ALIAS(
                 reinterpret_cast<const void*>(dst_range.begin), dst_range.bytes,
                 reinterpret_cast<const void*>(src_range.begin), src_range.bytes
@@ -1291,7 +1291,7 @@ namespace keisan {
 #if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
             NDAliasRange dst_range{};
             const ViewCheckStatus dr_st = dst.alias_range(dst_range);
-            assert(dr_st == ViewCheckStatus::ok && "keisan: TensorViewND destination alias byte range overflow");
+            KEISAN_ASSERT_MSG(dr_st == ViewCheckStatus::ok, "keisan: TensorViewND destination alias byte range overflow");
             nd_assert_expr_no_alias(storage, dst_range);
 #endif
             assign_nd_direct_impl<true, T, Rank>(dst, storage);

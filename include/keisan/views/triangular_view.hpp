@@ -188,7 +188,7 @@ namespace keisan {
         [[nodiscard]] constexpr value_type operator()(std::size_t r, std::size_t c) const noexcept {
             TriangularAccess acc{};
             const auto st = detail::classify_triangular_access(Mode, mat_.rows(), r, c, acc);
-            assert(st == detail::TriangularCheckStatus::ok && "keisan: TriangularView index out of bounds");
+            KEISAN_ASSERT_MSG(st == detail::TriangularCheckStatus::ok, "keisan: TriangularView index out of bounds");
             (void)st;
             if (acc.is_unit_diag) {
                 return value_type{1};
@@ -551,7 +551,7 @@ namespace keisan {
                  TriangularCheckStatus::ok) &&
                 checked_size_mul(n, sizeof(VecInT), b_bytes) &&
                 checked_size_mul(n, sizeof(VecOutT), x_bytes);
-            assert(ok && "keisan: triangular_solve noalias byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: triangular_solve noalias byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(x.data(), x_bytes, b.data(), b_bytes);
             KEISAN_ASSERT_NO_ALIAS(x.data(), x_bytes, tri.data(), mat_bytes);
 #endif
@@ -1220,7 +1220,7 @@ namespace keisan {
              detail::TriangularCheckStatus::ok) &&
             detail::checked_size_mul(n, sizeof(VecInT), x_bytes) &&
             detail::checked_size_mul(n, sizeof(typename decltype(out_span)::value_type), y_bytes);
-        assert(ok && "keisan: TriangularView matvec noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: TriangularView matvec noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(out_span.data(), y_bytes, matrix.data(), mat_bytes);
         KEISAN_ASSERT_NO_ALIAS(out_span.data(), y_bytes, input_vec.data(), x_bytes);
 #endif
@@ -1318,7 +1318,7 @@ namespace keisan {
             (detail::triangular_byte_span_checked(tri.dim(), tri.row_stride(), sizeof(typename MatView::value_type), t_bytes) ==
              detail::TriangularCheckStatus::ok) &&
             detail::matrix_view_byte_span(dst, c_bytes);
-        assert(ok && "keisan: TriangularView to_dense noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: TriangularView to_dense noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(dst.data(), c_bytes, tri.data(), t_bytes);
 #endif
         detail::triangular_to_dense_noalias<Mode>(
@@ -1373,7 +1373,7 @@ namespace keisan {
              detail::TriangularCheckStatus::ok) &&
             (detail::triangular_byte_span_checked(dst.dim(), dst.row_stride(), sizeof(typename DstMat::value_type), d_bytes) ==
              detail::TriangularCheckStatus::ok);
-        assert(ok && "keisan: triangular_copy noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: triangular_copy noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(dst.data(), d_bytes, src.data(), s_bytes);
 #endif
         detail::triangular_copy_triangle_noalias<SrcMode, Op>(
@@ -1440,7 +1440,7 @@ namespace keisan {
             (detail::triangular_byte_span_checked(tri.dim(), tri.row_stride(), sizeof(typename MatView::value_type), t_bytes) ==
              detail::TriangularCheckStatus::ok) &&
             detail::matrix_view_byte_span(dst, c_bytes);
-        assert(ok && "keisan: triangular_scale noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: triangular_scale noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(dst.data(), c_bytes, tri.data(), t_bytes);
 #endif
         detail::triangular_scale_to_dense_noalias<Mode>(
@@ -1501,7 +1501,7 @@ namespace keisan {
              detail::TriangularCheckStatus::ok) &&
             detail::matrix_view_byte_span(B, b_bytes) &&
             detail::matrix_view_byte_span(C, c_bytes);
-        assert(ok && "keisan: triangular_product(op(T)*B) noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: triangular_product(op(T)*B) noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, T.data(), t_bytes);
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, B.data(), b_bytes);
 #endif
@@ -1559,7 +1559,7 @@ namespace keisan {
             (detail::triangular_byte_span_checked(T.dim(), T.row_stride(), sizeof(typename MatView::value_type), t_bytes) ==
              detail::TriangularCheckStatus::ok) &&
             detail::matrix_view_byte_span(C, c_bytes);
-        assert(ok && "keisan: triangular_product(A*op(T)) noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: triangular_product(A*op(T)) noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, A.data(), a_bytes);
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, T.data(), t_bytes);
 #endif

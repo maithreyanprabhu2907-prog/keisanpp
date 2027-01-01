@@ -9,6 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#if !defined(__SYCL_DEVICE_ONLY__)
+#include <cstdio>
+#endif
 #include <limits>
 #include <memory>
 #include <span>
@@ -116,19 +119,95 @@
 #endif
 #endif
 
+namespace keisan::detail {
+
+#if !defined(__SYCL_DEVICE_ONLY__)
+inline constexpr void report_fatal_diagnostic(const char* msg) noexcept {
+    if (!std::is_constant_evaluated()) {
+        if (msg != nullptr && msg[0] != '\0') {
+            (void)std::fputs(msg, stderr);
+            (void)std::fputc('\n', stderr);
+        } else {
+            (void)std::fputs("keisan: fatal error\n", stderr);
+        }
+        (void)std::fflush(stderr);
+    }
+}
+#endif
+
+} // namespace keisan::detail
+
 #if defined(__SYCL_DEVICE_ONLY__)
 #define KEISAN_SYCL_TRAP() do { if (!std::is_constant_evaluated()) { __builtin_trap(); } } while (false)
 #define KEISAN_THROW_OR_ABORT(exc_type, msg) do { (void)(msg); assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
 #define KEISAN_THROW_BAD_ALLOC(msg) do { (void)(msg); assert(false && (msg)); KEISAN_SYCL_TRAP(); } while (false)
 #define KEISAN_DEVICE_ASSERT(cond, msg) do { (void)(msg); if (!(cond)) [[unlikely]] { assert(false && (msg)); KEISAN_SYCL_TRAP(); } } while (false)
 #elif defined(KEISAN_NO_EXCEPTIONS)
-#define KEISAN_THROW_OR_ABORT(exc_type, msg) do { (void)(msg); assert(false && (msg)); std::abort(); } while (false)
-#define KEISAN_THROW_BAD_ALLOC(msg) do { (void)(msg); assert(false && (msg)); std::abort(); } while (false)
-#define KEISAN_DEVICE_ASSERT(cond, msg) do { (void)(msg); if (!(cond)) { assert(false && (msg)); std::abort(); } } while (false)
+#define KEISAN_THROW_OR_ABORT(exc_type, msg) \
+    do { \
+        ::keisan::detail::report_fatal_diagnostic(msg); \
+        assert(false && "keisan: fatal diagnostic"); \
+        std::abort(); \
+    } while (false)
+#define KEISAN_THROW_BAD_ALLOC(msg) \
+    do { \
+        ::keisan::detail::report_fatal_diagnostic(msg); \
+        assert(false && "keisan: fatal diagnostic"); \
+        std::abort(); \
+    } while (false)
+#define KEISAN_DEVICE_ASSERT(cond, msg) \
+    do { \
+        if (!(cond)) [[unlikely]] { \
+            ::keisan::detail::report_fatal_diagnostic(msg); \
+            assert(false && "keisan: fatal diagnostic"); \
+            std::abort(); \
+        } \
+    } while (false)
 #else
 #define KEISAN_THROW_OR_ABORT(exc_type, msg) throw exc_type(msg)
-#define KEISAN_THROW_BAD_ALLOC(msg) throw std::bad_alloc()
+#define KEISAN_THROW_BAD_ALLOC(msg) \
+    do { \
+        ::keisan::detail::report_fatal_diagnostic(msg); \
+        throw std::bad_alloc(); \
+    } while (false)
 #define KEISAN_DEVICE_ASSERT(cond, msg) do { if (!(cond)) { throw std::invalid_argument(msg); } } while (false)
+#endif
+
+// Customizable assertion hooks (analogous to eigen_assert).
+// Define KEISAN_ASSERT(expr) or KEISAN_ASSERT_MSG(expr, msg) before including
+// keisan headers to route assertion failures to a custom handler.
+#if defined(KEISAN_ASSERT) && !defined(KEISAN_ASSERT_MSG)
+#define KEISAN_ASSERT_MSG(expr, msg) \
+    do { \
+        (void)(msg); \
+        KEISAN_ASSERT(expr); \
+    } while (false)
+#elif !defined(KEISAN_ASSERT) && defined(KEISAN_ASSERT_MSG)
+#define KEISAN_ASSERT(expr) KEISAN_ASSERT_MSG(expr, "keisan assertion failed: " #expr)
+#elif !defined(KEISAN_ASSERT) && !defined(KEISAN_ASSERT_MSG)
+#if defined(NDEBUG)
+#define KEISAN_ASSERT(expr) ((void)0)
+#define KEISAN_ASSERT_MSG(expr, msg) ((void)0)
+#elif defined(__SYCL_DEVICE_ONLY__)
+#define KEISAN_ASSERT_MSG(expr, msg) \
+    do { \
+        if (!(expr)) [[unlikely]] { \
+            assert(false && (msg)); \
+            KEISAN_SYCL_TRAP(); \
+        } \
+    } while (false)
+#define KEISAN_ASSERT(expr) KEISAN_ASSERT_MSG(expr, "keisan assertion failed: " #expr)
+#else
+#define KEISAN_ASSERT_MSG(expr, msg) \
+    do { \
+        if (!(expr)) [[unlikely]] { \
+            ::keisan::detail::report_fatal_diagnostic(msg); \
+            assert(false && "keisan: assertion failed"); \
+            std::abort(); \
+        } \
+    } while (false)
+#define KEISAN_ASSERT(expr) KEISAN_ASSERT_MSG(expr, "keisan assertion failed: " #expr)
+#endif
 #endif
 
 #if defined(KEISAN_NO_CHECKS)

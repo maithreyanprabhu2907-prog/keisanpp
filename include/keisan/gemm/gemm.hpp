@@ -448,7 +448,7 @@ namespace keisan {
             const bool a_ok = view_byte_span_2d_checked(a_rows, a_cols, lda, sizeof(T), a_bytes) == ViewSpanStatus::ok;
             const bool b_ok = view_byte_span_2d_checked(b_rows, b_cols, ldb, sizeof(T), b_bytes) == ViewSpanStatus::ok;
             const bool c_ok = view_byte_span_2d_checked(m, n, ldc, sizeof(T), c_bytes) == ViewSpanStatus::ok;
-            assert(a_ok && b_ok && c_ok && "keisan: gemm byte span overflow");
+            KEISAN_ASSERT_MSG(a_ok && b_ok && c_ok, "keisan: gemm byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(C, c_bytes, A, a_bytes);
             KEISAN_ASSERT_NO_ALIAS(C, c_bytes, B, b_bytes);
 #endif
@@ -689,7 +689,7 @@ namespace keisan {
             const bool a_ok = view_byte_span_2d_checked(a_rows, a_cols, lda, sizeof(T), a_bytes) == ViewSpanStatus::ok;
             const bool b_ok = view_byte_span_2d_checked(b_rows, b_cols, ldb, sizeof(T), b_bytes) == ViewSpanStatus::ok;
             const bool c_ok = view_byte_span_2d_checked(m, n, ldc, sizeof(T), c_bytes) == ViewSpanStatus::ok;
-            assert(a_ok && b_ok && c_ok && "keisan: gemm byte span overflow");
+            KEISAN_ASSERT_MSG(a_ok && b_ok && c_ok, "keisan: gemm byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(C, c_bytes, A, a_bytes);
             KEISAN_ASSERT_NO_ALIAS(C, c_bytes, B, b_bytes);
 #endif

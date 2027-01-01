@@ -106,7 +106,7 @@ namespace keisan {
         [[nodiscard]] constexpr value_type operator()(std::size_t r, std::size_t c) const noexcept {
             SelfAdjointIndex idx{};
             const auto st = detail::map_self_adjoint_index(Mode, mat_.rows(), r, c, idx);
-            assert(st == detail::SelfAdjointCheckStatus::ok && "keisan: SelfAdjointView index out of bounds");
+            KEISAN_ASSERT_MSG(st == detail::SelfAdjointCheckStatus::ok, "keisan: SelfAdjointView index out of bounds");
             (void)st;
             const value_type raw = mat_(idx.row, idx.col);
             if (idx.row == idx.col) {
@@ -312,7 +312,7 @@ namespace keisan {
             const bool ok = matrix_view_byte_span(sa.matrix(), mat_bytes) &&
                             checked_size_mul(n, sizeof(VecInT), x_bytes) &&
                             checked_size_mul(n, sizeof(VecOutT), y_bytes);
-            assert(ok && "keisan: SelfAdjointView matvec noalias byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: SelfAdjointView matvec noalias byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(y, y_bytes, A, mat_bytes);
             KEISAN_ASSERT_NO_ALIAS(y, y_bytes, x, x_bytes);
 #endif
@@ -729,7 +729,7 @@ namespace keisan {
         std::size_t s_bytes = 0, c_bytes = 0;
         const bool ok = detail::matrix_view_byte_span(sa.matrix(), s_bytes) &&
                         detail::matrix_view_byte_span(dst, c_bytes);
-        assert(ok && "keisan: SelfAdjointView to_dense noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: SelfAdjointView to_dense noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(dst.data(), c_bytes, sa.data(), s_bytes);
 #endif
         detail::self_adjoint_to_dense_noalias<Mode, Hermitian>(
@@ -782,7 +782,7 @@ namespace keisan {
         const bool ok = detail::matrix_view_byte_span(S.matrix(), s_bytes) &&
                         detail::matrix_view_byte_span(B, b_bytes) &&
                         detail::matrix_view_byte_span(C, c_bytes);
-        assert(ok && "keisan: self_adjoint_product(S*B) noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: self_adjoint_product(S*B) noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, S.data(), s_bytes);
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, B.data(), b_bytes);
 #endif
@@ -836,7 +836,7 @@ namespace keisan {
         const bool ok = detail::matrix_view_byte_span(A, a_bytes) &&
                         detail::matrix_view_byte_span(S.matrix(), s_bytes) &&
                         detail::matrix_view_byte_span(C, c_bytes);
-        assert(ok && "keisan: self_adjoint_product(A*S) noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: self_adjoint_product(A*S) noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, A.data(), a_bytes);
         KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, S.data(), s_bytes);
 #endif

@@ -193,12 +193,12 @@ namespace keisan {
         }
 
         [[nodiscard]] constexpr reference operator()(std::size_t i) const noexcept {
-            assert(i < size() && "keisan: DiagonalView index out of bounds");
+            KEISAN_ASSERT_MSG(i < size(), "keisan: DiagonalView index out of bounds");
             return data_[i * stride_];
         }
 
         [[nodiscard]] constexpr reference operator[](std::size_t i) const noexcept {
-            assert(i < size() && "keisan: DiagonalView index out of bounds");
+            KEISAN_ASSERT_MSG(i < size(), "keisan: DiagonalView index out of bounds");
             return data_[i * stride_];
         }
 
@@ -418,7 +418,7 @@ namespace keisan {
             const bool ok = diagonal_view_byte_span(diag, d_bytes) &&
                             checked_size_mul(n, sizeof(InT), x_bytes) &&
                             checked_size_mul(n, sizeof(OutT), y_bytes);
-            assert(ok && "keisan: DiagonalView matvec byte size overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: DiagonalView matvec byte size overflow");
             KEISAN_ASSERT_NO_ALIAS(y.data(), y_bytes, x.data(), x_bytes);
             KEISAN_ASSERT_NO_ALIAS(y.data(), y_bytes, diag.data(), d_bytes);
 #endif
@@ -589,7 +589,7 @@ namespace keisan {
             const bool ok = diagonal_view_byte_span(diag, d_bytes) &&
                             checked_size_mul(n, sizeof(InT), b_bytes) &&
                             checked_size_mul(n, sizeof(OutT), x_bytes);
-            assert(ok && "keisan: diagonal_solve byte size overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: diagonal_solve byte size overflow");
             KEISAN_ASSERT_NO_ALIAS(x.data(), x_bytes, b.data(), b_bytes);
             KEISAN_ASSERT_NO_ALIAS(x.data(), x_bytes, diag.data(), d_bytes);
 #endif
@@ -848,7 +848,7 @@ namespace keisan {
             const bool ok = diagonal_view_byte_span(diag, d_bytes) &&
                             diagonal_matrix_byte_span(A, a_bytes) &&
                             diagonal_matrix_byte_span(C, c_bytes);
-            assert(ok && "keisan: diagonal_left_scale byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: diagonal_left_scale byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, A.data(), a_bytes);
             KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, diag.data(), d_bytes);
 #endif
@@ -1012,7 +1012,7 @@ namespace keisan {
             const bool ok = diagonal_view_byte_span(diag, d_bytes) &&
                             diagonal_matrix_byte_span(A, a_bytes) &&
                             diagonal_matrix_byte_span(C, c_bytes);
-            assert(ok && "keisan: diagonal_right_scale byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: diagonal_right_scale byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, A.data(), a_bytes);
             KEISAN_ASSERT_NO_ALIAS(C.data(), c_bytes, diag.data(), d_bytes);
 #endif
@@ -1115,7 +1115,7 @@ namespace keisan {
             std::size_t m_bytes = 0;
             const bool ok = diagonal_view_byte_span(diag, d_bytes) &&
                             diagonal_matrix_byte_span(dst, m_bytes);
-            assert(ok && "keisan: to_dense byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: to_dense byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(dst.data(), m_bytes, diag.data(), d_bytes);
 #endif
 

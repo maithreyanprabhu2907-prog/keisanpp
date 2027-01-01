@@ -203,18 +203,18 @@ namespace keisan {
         }
 
         [[nodiscard]] constexpr reference operator()(std::size_t r, std::size_t c) const noexcept {
-            assert(r < rows() && c < cols() && "keisan: MatrixView index out of bounds");
+            KEISAN_ASSERT_MSG(r < rows() && c < cols(), "keisan: MatrixView index out of bounds");
             return data_[r * row_stride_ + c];
         }
 
         [[nodiscard]] constexpr std::span<T, Cols> row(std::size_t r) const noexcept {
-            assert(r < rows() && "keisan: MatrixView row index out of bounds");
+            KEISAN_ASSERT_MSG(r < rows(), "keisan: MatrixView row index out of bounds");
             T* ptr = (cols() == 0 || data_ == nullptr) ? nullptr : (data_ + r * row_stride_);
             return std::span<T, Cols>(ptr, cols());
         }
 
         [[nodiscard]] constexpr StridedSpan<T> col(std::size_t c) const noexcept {
-            assert(c < cols() && "keisan: MatrixView col index out of bounds");
+            KEISAN_ASSERT_MSG(c < cols(), "keisan: MatrixView col index out of bounds");
             T* ptr = (rows() == 0 || data_ == nullptr) ? nullptr : (data_ + c);
             return StridedSpan<T>(ptr, rows(), row_stride_);
         }

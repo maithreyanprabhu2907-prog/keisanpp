@@ -1,5 +1,6 @@
 #include "support/contract.hpp"
 #include "support/death_test.hpp"
+#include "support/zero_malloc.hpp"
 
 #include <keisan/kcore.hpp>
 #include <keisan/kmem.hpp>
@@ -7,6 +8,8 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdlib>
+#include <new>
 
 namespace {
 
@@ -551,5 +554,66 @@ TEST(DeterministicAbortDeath, NoAliasTriangularProductOverlapAbortsInDebug) {
         keisan::triangular_product(L, keisan::MatrixView<const double>(B), keisan::noalias(B));
     };
     KEISAN_EXPECT_ABORT(run());
+#endif
+}
+
+TEST(DeterministicAbortDeath, ThrowBadAllocPreservesDiagnosticAndCatchability) {
+    KEISAN_CONTRACT("core.validation.size_mismatch", "kmem.aligned_allocator.zero_malloc_tracking");
+#if defined(KEISAN_NO_EXCEPTIONS) || defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Requires exceptions enabled and non-TSan death-test environment";
+#else
+    auto run = [] {
+        try {
+            KEISAN_THROW_BAD_ALLOC("keisan: bad_alloc_diag_sentinel");
+        } catch (const std::bad_alloc&) {
+            std::_Exit(42);
+        }
+        std::_Exit(1);
+    };
+    EXPECT_EXIT(
+        run(),
+        ::testing::ExitedWithCode(42),
+        "keisan: bad_alloc_diag_sentinel"
+    );
+#endif
+}
+
+TEST(DeterministicAbortDeath, ThrowBadAllocIsZeroMallocSafe) {
+    KEISAN_CONTRACT("core.validation.size_mismatch", "kmem.aligned_allocator.zero_malloc_tracking");
+#if defined(KEISAN_NO_EXCEPTIONS) || defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Requires exceptions enabled and non-TSan death-test environment";
+#else
+    auto run = [] {
+        bool caught = false;
+        {
+            ZeroMallocGuard guard("keisan_throw_bad_alloc_diag");
+            try {
+                KEISAN_THROW_BAD_ALLOC("keisan: zero_malloc_bad_alloc_sentinel");
+            } catch (const std::bad_alloc&) {
+                caught = true;
+            }
+        }
+        std::_Exit(caught ? 42 : 1);
+    };
+    EXPECT_EXIT(
+        run(),
+        ::testing::ExitedWithCode(42),
+        "keisan: zero_malloc_bad_alloc_sentinel"
+    );
+#endif
+}
+
+TEST(DeterministicAbortDeath, DefaultAssertMsgEmitsDiagnosticAndAbortsInDebug) {
+    KEISAN_CONTRACT("core.validation.size_mismatch");
+#if defined(NDEBUG) || defined(KEISAN_NO_CHECKS) || defined(KEISAN_NO_EXCEPTIONS) || \
+    defined(__SANITIZE_THREAD__)
+    GTEST_SKIP() << "Abort death tests require Debug assertions without TSan/NO_CHECKS/NO_EXCEPTIONS";
+#else
+    bool cond = false;
+    EXPECT_EXIT(
+        KEISAN_ASSERT_MSG(cond, "keisan: assert_msg_diag_sentinel"),
+        ::testing::KilledBySignal(SIGABRT),
+        "keisan: assert_msg_diag_sentinel"
+    );
 #endif
 }

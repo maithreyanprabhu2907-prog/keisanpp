@@ -190,7 +190,7 @@ namespace keisan {
             const bool ok = matrix_view_byte_span(matrix, mat_bytes) &&
                             checked_size_mul(cols, sizeof(VecInT), x_bytes) &&
                             checked_size_mul(rows, sizeof(VecOutT), y_bytes);
-            assert(ok && "keisan: MatrixView::matvec noalias byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: MatrixView::matvec noalias byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(y, y_bytes, A, mat_bytes);
             KEISAN_ASSERT_NO_ALIAS(y, y_bytes, x, x_bytes);
 #endif
@@ -229,7 +229,7 @@ namespace keisan {
             const bool ok = matrix_view_byte_span(matrix, mat_bytes) &&
                             checked_size_mul(rows, sizeof(VecInT), x_bytes) &&
                             checked_size_mul(cols, sizeof(VecOutT), y_bytes);
-            assert(ok && "keisan: MatrixView::matvec_transposed noalias byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: MatrixView::matvec_transposed noalias byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(y, y_bytes, A, mat_bytes);
             KEISAN_ASSERT_NO_ALIAS(y, y_bytes, x, x_bytes);
 #endif
@@ -736,7 +736,7 @@ namespace keisan {
             const bool ok = matrix_view_byte_span(op_matrix, op_bytes) &&
                             tensor_view_3d_byte_span(in_tensor, in_bytes) &&
                             tensor_view_3d_byte_span(out_tensor, out_bytes);
-            assert(ok && "keisan: TensorView3D::contract_axis noalias byte span overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: TensorView3D::contract_axis noalias byte span overflow");
             KEISAN_ASSERT_NO_ALIAS(out_tensor.data(), out_bytes, in_tensor.data(), in_bytes);
             KEISAN_ASSERT_NO_ALIAS(out_tensor.data(), out_bytes, op_matrix.data(), op_bytes);
 #endif
@@ -762,18 +762,18 @@ namespace keisan {
 #if !defined(KEISAN_NO_CHECKS) && !defined(NDEBUG) && !defined(__SYCL_DEVICE_ONLY__)
             std::size_t op_bytes = 0;
             const bool op_ok = matrix_view_byte_span(op_matrix, op_bytes);
-            assert(op_ok && "keisan: contract_axis_batched noalias op_matrix byte span overflow");
+            KEISAN_ASSERT_MSG(op_ok, "keisan: contract_axis_batched noalias op_matrix byte span overflow");
             for (std::size_t b = 0; b < batch_size; ++b) {
                 if (out_tensors[b].empty()) continue;
                 std::size_t out_bytes = 0;
                 const bool out_ok = tensor_view_3d_byte_span(out_tensors[b], out_bytes);
-                assert(out_ok && "keisan: contract_axis_batched noalias output byte span overflow");
+                KEISAN_ASSERT_MSG(out_ok, "keisan: contract_axis_batched noalias output byte span overflow");
                 KEISAN_ASSERT_NO_ALIAS(out_tensors[b].data(), out_bytes, op_matrix.data(), op_bytes);
                 for (std::size_t b2 = 0; b2 < batch_size; ++b2) {
                     if (in_tensors[b2].empty()) continue;
                     std::size_t in_bytes = 0;
                     const bool in_ok = tensor_view_3d_byte_span(in_tensors[b2], in_bytes);
-                    assert(in_ok && "keisan: contract_axis_batched noalias input byte span overflow");
+                    KEISAN_ASSERT_MSG(in_ok, "keisan: contract_axis_batched noalias input byte span overflow");
                     KEISAN_ASSERT_NO_ALIAS(out_tensors[b].data(), out_bytes, in_tensors[b2].data(), in_bytes);
                 }
             }
@@ -986,7 +986,7 @@ namespace keisan {
         const bool ok = detail::matrix_view_byte_span(op_matrix, op_bytes) &&
                         detail::checked_size_mul(total_in, sizeof(InT), in_bytes) &&
                         detail::checked_size_mul(total_out, sizeof(OutT), out_bytes);
-        assert(ok && "keisan: contract_axis_batched noalias byte span overflow");
+        KEISAN_ASSERT_MSG(ok, "keisan: contract_axis_batched noalias byte span overflow");
         KEISAN_ASSERT_NO_ALIAS(out_buffer.data(), out_bytes, op_matrix.data(), op_bytes);
         KEISAN_ASSERT_NO_ALIAS(out_buffer.data(), out_bytes, in_buffer.data(), in_bytes);
 #endif

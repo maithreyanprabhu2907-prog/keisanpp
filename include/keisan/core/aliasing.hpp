@@ -17,7 +17,8 @@ namespace keisan::detail {
         const auto keisan_alias_status_ = ::keisan::detail::check_disjoint_range( \
             reinterpret_cast<std::uintptr_t>(keisan_alias_p1_), keisan_alias_b1_, \
             reinterpret_cast<std::uintptr_t>(keisan_alias_p2_), keisan_alias_b2_); \
-        assert(keisan_alias_status_ == ::keisan::detail::AliasPreconditionStatus::ok && \
+        KEISAN_ASSERT_MSG( \
+            keisan_alias_status_ == ::keisan::detail::AliasPreconditionStatus::ok, \
             "keisan: memory ranges must not alias or overflow"); \
     } while (false)
 #else
@@ -77,7 +78,8 @@ namespace keisan::detail {
         const auto keisan_nd_alias_status_ = ::keisan::detail::check_nd_views_disjoint( \
             static_cast<const void*>(ptr1), shape1, strides1, static_cast<std::size_t>(esz1), \
             static_cast<const void*>(ptr2), shape2, strides2, static_cast<std::size_t>(esz2)); \
-        assert(keisan_nd_alias_status_ == ::keisan::detail::AliasPreconditionStatus::ok && \
+        KEISAN_ASSERT_MSG( \
+            keisan_nd_alias_status_ == ::keisan::detail::AliasPreconditionStatus::ok, \
             "keisan: N-D view memory ranges must not alias or overflow"); \
     } while (false)
 #else
@@ -168,7 +170,7 @@ namespace keisan::detail {
             using SrcT = std::remove_cv_t<typename VecRef<Vec>::value_type>;
             std::size_t src_bytes = 0;
             const bool ok = checked_size_mul(ref.size(), sizeof(SrcT), src_bytes);
-            assert(ok && "keisan: VecRef byte size overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: VecRef byte size overflow");
             KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), src_bytes);
 #else
             (void)ref; (void)dst; (void)dst_bytes;
@@ -184,7 +186,7 @@ namespace keisan::detail {
             using SrcT = std::remove_cv_t<T>;
             std::size_t span_bytes = 0;
             const bool ok = strided_span_byte_size_checked(ref.size(), ref.stride(), sizeof(SrcT), span_bytes);
-            assert(ok && "keisan: StridedSpan byte size overflow");
+            KEISAN_ASSERT_MSG(ok, "keisan: StridedSpan byte size overflow");
             KEISAN_ASSERT_NO_ALIAS(dst, dst_bytes, ref.data(), span_bytes);
 #else
             (void)ref; (void)dst; (void)dst_bytes;

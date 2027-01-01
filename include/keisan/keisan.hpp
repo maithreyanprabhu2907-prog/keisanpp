@@ -35,9 +35,12 @@
  *                                 Own persistent state allocations in setup/analyze remain explicit and may throw bad_alloc.
  *   - KEISAN_NO_INTRINSICS      : Disables SIMD intrinsics and std::simd (uses portable scalar fallback).
  *   - KEISAN_NO_STD_SIMD        : Disables C++26 std::simd (uses C++20 intrinsics or scalar fallback).
- *   - KEISAN_NO_EXCEPTIONS      : Replaces exception throws with assert + std::abort().
+ *   - KEISAN_NO_EXCEPTIONS      : Emits diagnostics via non-allocating host stderr write
+ *                                 (even under NDEBUG) and calls std::abort().
  *   - KEISAN_NO_CHECKS          : Disables runtime validation (size/stride/overflow/CSR/aliasing checks)
  *                                 in public entry points; callers must satisfy documented preconditions.
+ *   - KEISAN_ASSERT(expr)       : Optional user-redefinable assertion hook (analogous to eigen_assert).
+ *   - KEISAN_ASSERT_MSG(e, msg) : Optional user-redefinable assertion hook receiving diagnostic text.
  */
 
 #include "kcore.hpp"

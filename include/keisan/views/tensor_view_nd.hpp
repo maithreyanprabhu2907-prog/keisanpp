@@ -702,7 +702,7 @@ namespace keisan {
         }
 
         [[nodiscard]] KEISAN_FORCE_INLINE constexpr T& operator()(std::span<const std::size_t> idx) const noexcept {
-            assert(idx.size() == strides_.size());
+            KEISAN_ASSERT(idx.size() == strides_.size());
             std::size_t off = 0;
             for (std::size_t d = 0; d < idx.size(); ++d) {
                 off += idx[d] * static_cast<std::size_t>(strides_[d]);

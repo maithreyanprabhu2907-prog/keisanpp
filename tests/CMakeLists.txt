@@ -229,6 +229,18 @@ keisan_add_gtest(
     LABELS unit
 )
 
+keisan_add_gtest(
+    keisan_custom_assert_hook_test
+    SOURCES unit/custom_assert_hook_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
+    keisan_custom_assert_msg_hook_test
+    SOURCES unit/custom_assert_msg_hook_test.cpp
+    LABELS unit full
+)
+
 if(KEISAN_BUILD_EIGEN_TESTS)
     if(NOT TARGET support_eigen)
         message(FATAL_ERROR "KEISAN_BUILD_EIGEN_TESTS=ON requires Eigen3 5.0+ and support_eigen target")
@@ -318,6 +330,18 @@ else()
         SOURCES death/deterministic_abort_death_test.cpp
         LABELS full death
     )
+    keisan_add_gtest(
+        keisan_fatal_diagnostics_noexcept_ndebug_death_test
+        SOURCES death/fatal_diagnostics_noexcept_ndebug_death_test.cpp
+        LABELS full death
+    )
+    target_compile_definitions(keisan_fatal_diagnostics_noexcept_ndebug_death_test PRIVATE
+        KEISAN_NO_EXCEPTIONS
+        NDEBUG
+    )
+    if(NOT MSVC)
+        target_compile_options(keisan_fatal_diagnostics_noexcept_ndebug_death_test PRIVATE -fno-exceptions)
+    endif()
 endif()
 
 if(KEISAN_BUILD_MACRO_MATRIX_TESTS)

@@ -271,30 +271,30 @@ namespace keisan {
         }
 
         [[nodiscard]] constexpr reference operator()(std::size_t x, std::size_t y, std::size_t z) const noexcept {
-            assert(x < nx() && y < ny() && z < nz() && "keisan: TensorView3D index out of bounds");
+            KEISAN_ASSERT_MSG(x < nx() && y < ny() && z < nz(), "keisan: TensorView3D index out of bounds");
             return data_[x + y * stride_y_ + z * stride_z_];
         }
 
         [[nodiscard]] constexpr MatrixView<T, Ny, Nx> slice_z(std::size_t z) const noexcept {
-            assert(z < nz() && "keisan: TensorView3D z-slice out of bounds");
+            KEISAN_ASSERT_MSG(z < nz(), "keisan: TensorView3D z-slice out of bounds");
             T* ptr = (nx() == 0 || ny() == 0 || data_ == nullptr) ? nullptr : (data_ + z * stride_z_);
             return MatrixView<T, Ny, Nx>(ptr, ny(), nx(), stride_y_);
         }
 
         [[nodiscard]] constexpr std::span<T, Nx> pencil_x(std::size_t y, std::size_t z) const noexcept {
-            assert(y < ny() && z < nz() && "keisan: TensorView3D pencil_x index out of bounds");
+            KEISAN_ASSERT_MSG(y < ny() && z < nz(), "keisan: TensorView3D pencil_x index out of bounds");
             T* ptr = (nx() == 0 || data_ == nullptr) ? nullptr : (data_ + y * stride_y_ + z * stride_z_);
             return std::span<T, Nx>(ptr, nx());
         }
 
         [[nodiscard]] constexpr StridedSpan<T> pencil_y(std::size_t x, std::size_t z) const noexcept {
-            assert(x < nx() && z < nz() && "keisan: TensorView3D pencil_y index out of bounds");
+            KEISAN_ASSERT_MSG(x < nx() && z < nz(), "keisan: TensorView3D pencil_y index out of bounds");
             T* ptr = (ny() == 0 || data_ == nullptr) ? nullptr : (data_ + x + z * stride_z_);
             return StridedSpan<T>(ptr, ny(), stride_y_);
         }
 
         [[nodiscard]] constexpr StridedSpan<T> pencil_z(std::size_t x, std::size_t y) const noexcept {
-            assert(x < nx() && y < ny() && "keisan: TensorView3D pencil_z index out of bounds");
+            KEISAN_ASSERT_MSG(x < nx() && y < ny(), "keisan: TensorView3D pencil_z index out of bounds");
             T* ptr = (nz() == 0 || data_ == nullptr) ? nullptr : (data_ + x + y * stride_y_);
             return StridedSpan<T>(ptr, nz(), stride_z_);
         }

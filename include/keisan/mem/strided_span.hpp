@@ -129,7 +129,7 @@ namespace keisan {
         }
 
         [[nodiscard]] constexpr reference operator[](std::size_t index) const noexcept {
-            assert(index < size_ && "keisan: StridedSpan index out of bounds");
+            KEISAN_ASSERT_MSG(index < size_, "keisan: StridedSpan index out of bounds");
             return ptr_[index * stride_];
         }
 
