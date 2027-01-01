@@ -242,6 +242,36 @@ public_macros:
   evidence:
   - tests/unit/contract_nd_test.cpp
   - verification/seahorn/seahorn_contract_nd_checks.cpp
+- name: KEISAN_LEAF_HOST_DEVICE
+  header: include/keisan/kcore.hpp
+  lines:
+  - 15
+  - 17
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - verification/seahorn/seahorn_views_noalias.cpp
+  - verification/scripts/run_esbmc.sh
+- name: KEISAN_LEAF_HOST_DEVICE_INLINE
+  header: include/keisan/kcore.hpp
+  lines:
+  - 28
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - verification/seahorn/seahorn_views_noalias.cpp
+  - verification/scripts/run_esbmc.sh
+- name: KEISAN_LEAF_INLINE
+  header: include/keisan/kcore.hpp
+  lines:
+  - 21
+  - 23
+  - 25
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - verification/seahorn/seahorn_views_noalias.cpp
+  - verification/scripts/run_esbmc.sh
 - name: KEISAN_ASSERT_NO_ALIAS
   header: include/keisan/kcore.hpp
   lines:
