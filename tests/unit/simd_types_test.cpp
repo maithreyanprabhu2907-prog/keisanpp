@@ -812,7 +812,254 @@ namespace {
         }
     }
 
+    template<typename T>
+    void test_fp_simd_mask_and_math_suite() {
+        using V = keisan::simd::SimdVec<T>;
+        using M = keisan::simd::SimdMask<T>;
+        using Bits = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
+        constexpr std::size_t W = V::width;
+
+        const T inf = std::numeric_limits<T>::infinity();
+        const T qnan = std::numeric_limits<T>::quiet_NaN();
+        const T nqnan = std::copysign(qnan, T{-1});
+        const T fmax = std::numeric_limits<T>::max();
+        const T flowest = std::numeric_limits<T>::lowest();
+        const T fmin = std::numeric_limits<T>::min();
+        const T fden = std::numeric_limits<T>::denorm_min();
+        const T eps = std::numeric_limits<T>::epsilon();
+        const T neg0 = -T{0};
+
+        // 1. Exhaustive first_true_lane checks (all-false, single-lane, multi-lane lowest wins)
+        {
+            ZeroMallocGuard guard("fp_first_true_lane");
+
+            const M all_false(false);
+            const M all_true(true);
+            EXPECT_FALSE(keisan::simd::any_of(all_false));
+            EXPECT_EQ(keisan::simd::first_true_lane(all_false), W);
+            EXPECT_TRUE(keisan::simd::any_of(all_true));
+            EXPECT_EQ(keisan::simd::first_true_lane(all_true), std::size_t{0});
+
+            const M cmp_false = V(T{0}) > V(T{1});
+            EXPECT_FALSE(keisan::simd::any_of(cmp_false));
+            EXPECT_EQ(keisan::simd::first_true_lane(cmp_false), W);
+
+            // Every single-lane position
+            for (std::size_t pos = 0; pos < W; ++pos) {
+                std::array<T, W> lanes{};
+                lanes[pos] = T{1};
+                const M mask = V::loadu(lanes.data()) > V(T{0});
+                EXPECT_TRUE(keisan::simd::any_of(mask)) << "pos=" << pos;
+                EXPECT_EQ(keisan::simd::first_true_lane(mask), pos) << "pos=" << pos;
+            }
+
+            // Every two-lane combination (lowest lane must win)
+            for (std::size_t i = 0; i < W; ++i) {
+                for (std::size_t j = i + 1; j < W; ++j) {
+                    std::array<T, W> lanes{};
+                    lanes[i] = T{1};
+                    lanes[j] = T{1};
+                    const M mask = V::loadu(lanes.data()) > V(T{0});
+                    EXPECT_TRUE(keisan::simd::any_of(mask)) << "i=" << i << " j=" << j;
+                    EXPECT_EQ(keisan::simd::first_true_lane(mask), i) << "i=" << i << " j=" << j;
+                }
+            }
+
+            // Every suffix [start, W) set true
+            for (std::size_t start = 0; start < W; ++start) {
+                std::array<T, W> lanes{};
+                for (std::size_t k = start; k < W; ++k) lanes[k] = T{1};
+                const M mask = V::loadu(lanes.data()) > V(T{0});
+                EXPECT_TRUE(keisan::simd::any_of(mask)) << "start=" << start;
+                EXPECT_EQ(keisan::simd::first_true_lane(mask), start) << "start=" << start;
+            }
+
+            // Exhaustive sweep of all 2^W patterns for W <= 8; broad sweep for wider ISA (e.g. AVX-512)
+            if constexpr (W <= 8) {
+                const std::size_t total_masks = std::size_t{1} << W;
+                for (std::size_t bits = 0; bits < total_masks; ++bits) {
+                    std::array<T, W> lanes{};
+                    std::size_t expected = W;
+                    for (std::size_t k = 0; k < W; ++k) {
+                        if ((bits >> k) & std::size_t{1}) {
+                            lanes[k] = T{1};
+                            if (expected == W) expected = k;
+                        }
+                    }
+                    const M mask = V::loadu(lanes.data()) > V(T{0});
+                    EXPECT_EQ(keisan::simd::any_of(mask), expected != W) << "bits=" << bits;
+                    EXPECT_EQ(keisan::simd::first_true_lane(mask), expected) << "bits=" << bits;
+                }
+            } else {
+                for (std::uint64_t pat : {0ULL, 0xAAAAULL, 0x5555ULL, 0xF0F0ULL, 0x8000ULL, 0xFFFFULL}) {
+                    std::array<T, W> lanes{};
+                    std::size_t expected = W;
+                    for (std::size_t k = 0; k < W; ++k) {
+                        if ((pat >> (k % 16)) & 1ULL) {
+                            lanes[k] = T{1};
+                            if (expected == W) expected = k;
+                        }
+                    }
+                    const M mask = V::loadu(lanes.data()) > V(T{0});
+                    EXPECT_EQ(keisan::simd::any_of(mask), expected != W) << "pat=" << pat;
+                    EXPECT_EQ(keisan::simd::first_true_lane(mask), expected) << "pat=" << pat;
+                }
+            }
+
+            // NaN lanes compare false for > 0.0 and true for !(x > 0.0)
+            std::array<T, W> nan_lanes{};
+            for (std::size_t k = 0; k < W; ++k) nan_lanes[k] = T{1};
+            nan_lanes[W - 1] = qnan;
+            const M gt_zero = V::loadu(nan_lanes.data()) > V(T{0});
+            const M not_gt_zero = !gt_zero;
+            EXPECT_EQ(keisan::simd::first_true_lane(not_gt_zero), W - 1);
+
+#if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
+            // Verify raw non-all-ones non-zero lanes match operator[] on NEON
+            if constexpr (std::is_same_v<T, float>) {
+                const std::array<std::uint32_t, 4> probes = {
+                    1U, 0x00010000U, 0x80000000U, 0xFFFFFFFFU
+                };
+                for (std::uint32_t val : probes) {
+                    for (std::size_t pos = 0; pos < 4; ++pos) {
+                        alignas(16) std::uint32_t raw[4] = {0U, 0U, 0U, 0U};
+                        raw[pos] = val;
+                        const M raw_mask(vld1q_u32(raw));
+                        EXPECT_EQ(keisan::simd::first_true_lane(raw_mask), pos) << "val=" << val << " pos=" << pos;
+                    }
+                }
+            } else {
+                const std::array<std::uint64_t, 4> probes = {
+                    1ULL, 0x0000000100000000ULL, 0x8000000000000000ULL, ~0ULL
+                };
+                for (std::uint64_t val : probes) {
+                    for (std::size_t pos = 0; pos < 2; ++pos) {
+                        alignas(16) std::uint64_t raw[2] = {0ULL, 0ULL};
+                        raw[pos] = val;
+                        const M raw_mask(vld1q_u64(raw));
+                        EXPECT_EQ(keisan::simd::first_true_lane(raw_mask), pos) << "val=" << val << " pos=" << pos;
+                    }
+                }
+            }
+#endif
+        }
+
+        // 2. abs(): clears sign bit (including -0.0 and -qNaN) with zero allocation
+        const std::array<T, 14> abs_cases = {
+            T{0}, neg0, T{1.25}, T{-1.25}, T{3.5}, T{-3.5},
+            fmin, -fmin, fmax, flowest, fden, -fden, inf, -inf
+        };
+        {
+            ZeroMallocGuard guard("fp_abs");
+            for (std::size_t base = 0; base < abs_cases.size(); base += W) {
+                std::array<T, W> in{};
+                for (std::size_t k = 0; k < W; ++k) in[k] = abs_cases[(base + k) % abs_cases.size()];
+                const V got = keisan::simd::abs(V::loadu(in.data()));
+                for (std::size_t k = 0; k < W; ++k) {
+                    const T exp = std::fabs(in[k]);
+                    EXPECT_EQ(std::bit_cast<Bits>(got[k]), std::bit_cast<Bits>(exp))
+                        << "abs base=" << base << " k=" << k;
+                }
+            }
+            const V got_pqnan = keisan::simd::abs(V(qnan));
+            const V got_nqnan = keisan::simd::abs(V(nqnan));
+            for (std::size_t k = 0; k < W; ++k) {
+                EXPECT_TRUE(std::isnan(got_pqnan[k]));
+                EXPECT_FALSE(std::signbit(got_pqnan[k]));
+                EXPECT_TRUE(std::isnan(got_nqnan[k]));
+                EXPECT_FALSE(std::signbit(got_nqnan[k]));
+            }
+        }
+
+        // 3. fma(): single-rounding exactness where hardware/std::fma is guaranteed
+        constexpr bool has_single_round_fma =
+#if defined(KEISAN_HAS_STD_SIMD) || defined(__FMA__) || defined(__AVX512F__) || \
+    defined(KEISAN_HAS_NEON) || (!defined(KEISAN_HAS_X86_INTRIN) && !defined(KEISAN_HAS_NEON))
+            true;
+#else
+            false;
+#endif
+        struct FmaCase { T a; T b; T c; };
+        const std::array<FmaCase, 10> fma_cases = {{
+            {T{1} + eps, T{1} - eps / T{2}, T{-1}},  // unfused rounds to 0; fused is exact nonzero
+            {fmax, T{2}, -fmax},                      // unfused overflows to +Inf; fused is exact fmax
+            {T{2}, T{3}, T{4}},
+            {T{-1.5}, T{2.5}, T{0.25}},
+            {T{0}, T{0}, neg0},
+            {neg0, T{1}, T{0}},
+            {fmin, T{0.5}, fden},
+            {inf, T{1}, T{0}},
+            {T{1}, T{2}, -inf},
+            {qnan, T{1}, T{2}},
+        }};
+        {
+            ZeroMallocGuard guard("fp_fma");
+            for (std::size_t base = 0; base < fma_cases.size(); base += W) {
+                std::array<T, W> a{}, b{}, c{};
+                for (std::size_t k = 0; k < W; ++k) {
+                    const auto& tc = fma_cases[(base + k) % fma_cases.size()];
+                    a[k] = tc.a;
+                    b[k] = tc.b;
+                    c[k] = tc.c;
+                }
+                const V got = keisan::simd::fma(V::loadu(a.data()), V::loadu(b.data()), V::loadu(c.data()));
+                for (std::size_t k = 0; k < W; ++k) {
+                    const T exp = has_single_round_fma
+                        ? std::fma(a[k], b[k], c[k])
+                        : (a[k] * b[k] + c[k]);
+                    if (std::isnan(exp)) {
+                        EXPECT_TRUE(std::isnan(got[k])) << "fma base=" << base << " k=" << k;
+                    } else {
+                        EXPECT_EQ(std::bit_cast<Bits>(got[k]), std::bit_cast<Bits>(exp))
+                            << "fma base=" << base << " k=" << k;
+                    }
+                }
+            }
+            if constexpr (has_single_round_fma) {
+                const T cancel = keisan::simd::fma(V(T{1} + eps), V(T{1} - eps / T{2}), V(T{-1}))[0];
+                EXPECT_NE(cancel, T{0});
+                const T no_ovf = keisan::simd::fma(V(fmax), V(T{2}), V(-fmax))[0];
+                EXPECT_EQ(no_ovf, fmax);
+            }
+        }
+
+        // 4. sqrt(): IEEE-754 bit-exact including sqrt(-0.0) == -0.0, +Inf, and NaN domains
+        const std::array<T, 14> sqrt_cases = {
+            T{0}, neg0, T{0.25}, T{1}, T{2}, T{4}, T{9},
+            fden, fmin, fmax, inf, T{-1}, -inf, qnan
+        };
+        {
+            ZeroMallocGuard guard("fp_sqrt");
+            for (std::size_t base = 0; base < sqrt_cases.size(); base += W) {
+                std::array<T, W> in{};
+                for (std::size_t k = 0; k < W; ++k) in[k] = sqrt_cases[(base + k) % sqrt_cases.size()];
+                const V got = keisan::simd::sqrt(V::loadu(in.data()));
+                for (std::size_t k = 0; k < W; ++k) {
+                    const T exp = std::sqrt(in[k]);
+                    if (std::isnan(exp)) {
+                        EXPECT_TRUE(std::isnan(got[k])) << "sqrt base=" << base << " k=" << k;
+                    } else {
+                        EXPECT_EQ(std::bit_cast<Bits>(got[k]), std::bit_cast<Bits>(exp))
+                            << "sqrt base=" << base << " k=" << k;
+                    }
+                }
+            }
+        }
+    }
+
 } // namespace
+
+// ============================================================================
+// Floating-Point Mask & Core Math SIMD Tests
+// ============================================================================
+
+TEST(SimdTypesTest, FloatMaskAndMath) {
+    test_fp_simd_mask_and_math_suite<float>();
+}
+
+TEST(SimdTypesTest, DoubleMaskAndMath) {
+    test_fp_simd_mask_and_math_suite<double>();
+}
 
 // ============================================================================
 // Complex SIMD Tests

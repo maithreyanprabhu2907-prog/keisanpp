@@ -269,16 +269,28 @@ namespace keisan::simd {
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE std::size_t first_true_lane(const SimdMask<double>& m) noexcept {
-        for (std::size_t lane = 0; lane < SimdMask<double>::width; ++lane) {
-            if (m[lane]) return lane;
-        }
-        return SimdMask<double>::width;
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        const uint32x2_t narrowed = vmovn_u64(vtstq_u64(m.m_, m.m_));
+        const uint64_t bits = vget_lane_u64(vreinterpret_u64_u32(narrowed), 0);
+        return bits ? (static_cast<std::size_t>(std::countr_zero(bits)) >> 5) : SimdMask<double>::width;
+#else
+        constexpr uint32_t kWeights[2] = {1U, 2U};
+        const uint32x2_t nz = vmovn_u64(vtstq_u64(m.m_, m.m_));
+        const unsigned mask = static_cast<unsigned>(vaddv_u32(vand_u32(nz, vld1_u32(kWeights))));
+        return mask ? static_cast<std::size_t>(std::countr_zero(mask)) : SimdMask<double>::width;
+#endif
     }
     [[nodiscard]] KEISAN_FORCE_INLINE std::size_t first_true_lane(const SimdMask<float>& m) noexcept {
-        for (std::size_t lane = 0; lane < SimdMask<float>::width; ++lane) {
-            if (m[lane]) return lane;
-        }
-        return SimdMask<float>::width;
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        const uint16x4_t narrowed = vmovn_u32(vtstq_u32(m.m_, m.m_));
+        const uint64_t bits = vget_lane_u64(vreinterpret_u64_u16(narrowed), 0);
+        return bits ? (static_cast<std::size_t>(std::countr_zero(bits)) >> 4) : SimdMask<float>::width;
+#else
+        constexpr uint32_t kWeights[4] = {1U, 2U, 4U, 8U};
+        const uint32x4_t nz = vtstq_u32(m.m_, m.m_);
+        const unsigned mask = static_cast<unsigned>(vaddvq_u32(vandq_u32(nz, vld1q_u32(kWeights))));
+        return mask ? static_cast<std::size_t>(std::countr_zero(mask)) : SimdMask<float>::width;
+#endif
     }
 
 #endif // NEON

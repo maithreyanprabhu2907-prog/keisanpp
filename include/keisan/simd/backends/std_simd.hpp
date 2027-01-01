@@ -89,107 +89,213 @@ namespace keisan::simd {
         return SimdVec<T>(std::simd::select(m.m_, a.v_, b.v_));
     }
 
-    template<typename T>
-        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
-    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> abs(const SimdVec<T>& a) noexcept {
-        using std::abs;
-        if constexpr (requires(const typename SimdVec<T>::raw_type& x) { abs(x); }) {
-            return SimdVec<T>(abs(a.v_));
-        } else {
-            // IEEE 754 abs clears the sign bit (including -0.0 and -qNaN) without raising FE_INVALID.
-            alignas(64) T buf[SimdVec<T>::width];
-            a.storeu(buf);
-            for (std::size_t i = 0; i < SimdVec<T>::width; ++i) {
-                buf[i] = std::fabs(buf[i]);
-            }
-            return SimdVec<T>::loadu(buf);
-        }
-    }
-
     namespace detail_std_simd {
+        using std::abs;
+        using std::fma;
         using std::sqrt;
+
+        template<typename X>
+        concept has_adl_abs = requires(const X& x) { abs(x); };
+
+        template<typename X>
+        concept has_adl_fma = requires(const X& x) { fma(x, x, x); };
+
         template<typename X>
         concept has_adl_sqrt = requires(const X& x) { sqrt(x); };
 
-        template<typename T, std::size_t W>
-        KEISAN_FORCE_INLINE void fma_lanes(
-            T* KEISAN_RESTRICT dst,
-            const T* KEISAN_RESTRICT a,
-            const T* KEISAN_RESTRICT b,
-            const T* KEISAN_RESTRICT c) noexcept {
-#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
-            if constexpr (std::is_same_v<T, double> && W == 8) {
-                _mm512_store_pd(dst, _mm512_fmadd_pd(_mm512_load_pd(a), _mm512_load_pd(b), _mm512_load_pd(c)));
-                return;
-            } else if constexpr (std::is_same_v<T, float> && W == 16) {
-                _mm512_store_ps(dst, _mm512_fmadd_ps(_mm512_load_ps(a), _mm512_load_ps(b), _mm512_load_ps(c)));
-                return;
-            }
-#endif
-#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__) && defined(__FMA__)
-            if constexpr (std::is_same_v<T, double> && W == 4) {
-                _mm256_store_pd(dst, _mm256_fmadd_pd(_mm256_load_pd(a), _mm256_load_pd(b), _mm256_load_pd(c)));
-                return;
-            } else if constexpr (std::is_same_v<T, float> && W == 8) {
-                _mm256_store_ps(dst, _mm256_fmadd_ps(_mm256_load_ps(a), _mm256_load_ps(b), _mm256_load_ps(c)));
-                return;
-            }
-#endif
-#if defined(KEISAN_HAS_X86_INTRIN) && defined(__FMA__) && \
-    (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
-            if constexpr (std::is_same_v<T, double> && W == 2) {
-                _mm_store_pd(dst, _mm_fmadd_pd(_mm_load_pd(a), _mm_load_pd(b), _mm_load_pd(c)));
-                return;
-            } else if constexpr (std::is_same_v<T, float> && W == 4) {
-                _mm_store_ps(dst, _mm_fmadd_ps(_mm_load_ps(a), _mm_load_ps(b), _mm_load_ps(c)));
-                return;
-            }
-#endif
-#if defined(KEISAN_HAS_NEON)
-            if constexpr (std::is_same_v<T, double> && W == 2) {
-                vst1q_f64(dst, vfmaq_f64(vld1q_f64(c), vld1q_f64(a), vld1q_f64(b)));
-                return;
-            } else if constexpr (std::is_same_v<T, float> && W == 4) {
-                vst1q_f32(dst, vfmaq_f32(vld1q_f32(c), vld1q_f32(a), vld1q_f32(b)));
-                return;
-            }
-#endif
-            for (std::size_t i = 0; i < W; ++i) {
-                dst[i] = std::fma(a[i], b[i], c[i]);
-            }
+        template<typename K>
+        concept has_adl_reduce_min_index = requires(const K& k) { reduce_min_index(k); };
+
+        template<typename Raw, typename Bits>
+        struct has_rebind_int_vec : std::false_type {};
+
+        template<typename Raw, typename Bits>
+            requires requires { typename std::simd::rebind_t<Bits, Raw>; }
+        struct has_rebind_int_vec<Raw, Bits> : std::bool_constant<
+            std::is_trivially_copyable_v<Raw> &&
+            std::is_trivially_copyable_v<std::simd::rebind_t<Bits, Raw>> &&
+            sizeof(std::simd::rebind_t<Bits, Raw>) == sizeof(Raw) &&
+            requires(const std::simd::rebind_t<Bits, Raw>& iv, Bits mask) {
+                iv & std::simd::rebind_t<Bits, Raw>(mask);
+            }> {};
+    }
+
+    template<typename T>
+        requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> abs(const SimdVec<T>& a) noexcept {
+        using raw_type = typename SimdVec<T>::raw_type;
+        using Bits = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
+        if constexpr (detail_std_simd::has_adl_abs<raw_type>) {
+            using std::abs;
+            return SimdVec<T>(abs(a.v_));
+        } else if constexpr (std::numeric_limits<T>::is_iec559 &&
+                             (sizeof(T) == 4 || sizeof(T) == 8) &&
+                             detail_std_simd::has_rebind_int_vec<raw_type, Bits>::value) {
+            // IEEE 754 abs clears the sign bit (including -0.0 and -qNaN) without raising FE_INVALID.
+            using IntVec = std::simd::rebind_t<Bits, raw_type>;
+            constexpr Bits sign_clear = ~Bits{0} >> 1;
+            const IntVec masked = std::bit_cast<IntVec>(a.v_) & IntVec(sign_clear);
+            return SimdVec<T>(std::bit_cast<raw_type>(masked));
+        } else {
+            return SimdVec<T>(raw_type([&](std::size_t i) noexcept -> T {
+                return std::fabs(a.v_[i]);
+            }));
         }
     }
 
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fma(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
-        using std::fma;
-        if constexpr (requires(const typename SimdVec<T>::raw_type& x) { fma(x, x, x); }) {
+        using raw_type = typename SimdVec<T>::raw_type;
+        if constexpr (detail_std_simd::has_adl_fma<raw_type>) {
+            using std::fma;
             return SimdVec<T>(fma(a.v_, b.v_, c.v_));
-        } else {
-            constexpr std::size_t W = SimdVec<T>::width;
-            alignas(64) T ba[W], bb[W], bc[W], bo[W];
-            a.storeu(ba);
-            b.storeu(bb);
-            c.storeu(bc);
-            detail_std_simd::fma_lanes<T, W>(bo, ba, bb, bc);
-            return SimdVec<T>::loadu(bo);
+        }
+#if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 8 &&
+                             sizeof(raw_type) == sizeof(__m512d) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm512_fmadd_pd(
+                __builtin_bit_cast(__m512d, a.v_),
+                __builtin_bit_cast(__m512d, b.v_),
+                __builtin_bit_cast(__m512d, c.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 16 &&
+                             sizeof(raw_type) == sizeof(__m512) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm512_fmadd_ps(
+                __builtin_bit_cast(__m512, a.v_),
+                __builtin_bit_cast(__m512, b.v_),
+                __builtin_bit_cast(__m512, c.v_))));
+        }
+#endif
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__) && defined(__FMA__)
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 4 &&
+                             sizeof(raw_type) == sizeof(__m256d) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm256_fmadd_pd(
+                __builtin_bit_cast(__m256d, a.v_),
+                __builtin_bit_cast(__m256d, b.v_),
+                __builtin_bit_cast(__m256d, c.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 8 &&
+                             sizeof(raw_type) == sizeof(__m256) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm256_fmadd_ps(
+                __builtin_bit_cast(__m256, a.v_),
+                __builtin_bit_cast(__m256, b.v_),
+                __builtin_bit_cast(__m256, c.v_))));
+        }
+#endif
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__FMA__) && \
+    (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 2 &&
+                             sizeof(raw_type) == sizeof(__m128d) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm_fmadd_pd(
+                __builtin_bit_cast(__m128d, a.v_),
+                __builtin_bit_cast(__m128d, b.v_),
+                __builtin_bit_cast(__m128d, c.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 4 &&
+                             sizeof(raw_type) == sizeof(__m128) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm_fmadd_ps(
+                __builtin_bit_cast(__m128, a.v_),
+                __builtin_bit_cast(__m128, b.v_),
+                __builtin_bit_cast(__m128, c.v_))));
+        }
+#endif
+#if defined(KEISAN_HAS_NEON)
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 2 &&
+                             sizeof(raw_type) == sizeof(float64x2_t) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, vfmaq_f64(
+                __builtin_bit_cast(float64x2_t, c.v_),
+                __builtin_bit_cast(float64x2_t, a.v_),
+                __builtin_bit_cast(float64x2_t, b.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 4 &&
+                             sizeof(raw_type) == sizeof(float32x4_t) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, vfmaq_f32(
+                __builtin_bit_cast(float32x4_t, c.v_),
+                __builtin_bit_cast(float32x4_t, a.v_),
+                __builtin_bit_cast(float32x4_t, b.v_))));
+        }
+#endif
+#endif // __GNUC__ || __clang__ || _MSC_VER
+        else {
+            return SimdVec<T>(raw_type([&](std::size_t i) noexcept -> T {
+                return std::fma(a.v_[i], b.v_[i], c.v_[i]);
+            }));
         }
     }
 
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> sqrt(const SimdVec<T>& a) noexcept {
-        if constexpr (detail_std_simd::has_adl_sqrt<typename SimdVec<T>::raw_type>) {
+        using raw_type = typename SimdVec<T>::raw_type;
+        if constexpr (detail_std_simd::has_adl_sqrt<raw_type>) {
             using std::sqrt;
             return SimdVec<T>(sqrt(a.v_));
-        } else {
-            alignas(64) T buf[SimdVec<T>::width];
-            a.storeu(buf);
-            for (std::size_t i = 0; i < SimdVec<T>::width; ++i) {
-                buf[i] = std::sqrt(buf[i]);
-            }
-            return SimdVec<T>::loadu(buf);
+        }
+#if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX512F__)
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 8 &&
+                             sizeof(raw_type) == sizeof(__m512d) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm512_sqrt_pd(
+                __builtin_bit_cast(__m512d, a.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 16 &&
+                             sizeof(raw_type) == sizeof(__m512) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm512_sqrt_ps(
+                __builtin_bit_cast(__m512, a.v_))));
+        }
+#endif
+#if defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__)
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 4 &&
+                             sizeof(raw_type) == sizeof(__m256d) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm256_sqrt_pd(
+                __builtin_bit_cast(__m256d, a.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 8 &&
+                             sizeof(raw_type) == sizeof(__m256) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm256_sqrt_ps(
+                __builtin_bit_cast(__m256, a.v_))));
+        }
+#endif
+#if defined(KEISAN_HAS_X86_INTRIN) && \
+    (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 2 &&
+                             sizeof(raw_type) == sizeof(__m128d) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm_sqrt_pd(
+                __builtin_bit_cast(__m128d, a.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 4 &&
+                             sizeof(raw_type) == sizeof(__m128) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, _mm_sqrt_ps(
+                __builtin_bit_cast(__m128, a.v_))));
+        }
+#endif
+#if defined(KEISAN_HAS_NEON)
+        else if constexpr (std::is_same_v<T, double> && SimdVec<T>::width == 2 &&
+                             sizeof(raw_type) == sizeof(float64x2_t) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, vsqrtq_f64(
+                __builtin_bit_cast(float64x2_t, a.v_))));
+        } else if constexpr (std::is_same_v<T, float> && SimdVec<T>::width == 4 &&
+                             sizeof(raw_type) == sizeof(float32x4_t) &&
+                             std::is_trivially_copyable_v<raw_type>) {
+            return SimdVec<T>(__builtin_bit_cast(raw_type, vsqrtq_f32(
+                __builtin_bit_cast(float32x4_t, a.v_))));
+        }
+#endif
+#endif // __GNUC__ || __clang__ || _MSC_VER
+        else {
+            return SimdVec<T>(raw_type([&](std::size_t i) noexcept -> T {
+                return std::sqrt(a.v_[i]);
+            }));
         }
     }
 
@@ -220,10 +326,26 @@ namespace keisan::simd {
     template<typename T>
         requires (std::is_same_v<T, float> || std::is_same_v<T, double>)
     [[nodiscard]] KEISAN_FORCE_INLINE std::size_t first_true_lane(const SimdMask<T>& m) noexcept {
-        for (std::size_t lane = 0; lane < SimdMask<T>::width; ++lane) {
-            if (m[lane]) return lane;
+        using raw_mask = typename SimdMask<T>::raw_type;
+        if constexpr (detail_std_simd::has_adl_reduce_min_index<raw_mask>) {
+            return std::simd::any_of(m.m_)
+                ? static_cast<std::size_t>(reduce_min_index(m.m_))
+                : SimdMask<T>::width;
+        } else if constexpr (SimdMask<T>::width <= 64 &&
+                             requires(const raw_mask& k) { k.to_ullong(); }) {
+            const unsigned long long bits = m.m_.to_ullong();
+            return bits ? static_cast<std::size_t>(std::countr_zero(bits)) : SimdMask<T>::width;
+        } else if constexpr (SimdMask<T>::width <= 64 &&
+                             requires(const raw_mask& k) { k.to_bitset().to_ullong(); }) {
+            const unsigned long long bits = m.m_.to_bitset().to_ullong();
+            return bits ? static_cast<std::size_t>(std::countr_zero(bits)) : SimdMask<T>::width;
+        } else {
+            if (!std::simd::any_of(m.m_)) return SimdMask<T>::width;
+            for (std::size_t lane = 0; lane < SimdMask<T>::width; ++lane) {
+                if (m[lane]) return lane;
+            }
+            return SimdMask<T>::width;
         }
-        return SimdMask<T>::width;
     }
 
 #endif // KEISAN_HAS_STD_SIMD
