@@ -47,9 +47,30 @@
 #endif
 
 #if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_INTRINSICS) && \
-    (defined(__aarch64__) || defined(_M_ARM64))
+    defined(__ARM_FEATURE_SVE)
+#include <arm_sve.h>
+#define KEISAN_HAS_SVE_VLA 1
+#if defined(__ARM_FEATURE_SVE2)
+#define KEISAN_HAS_SVE2 1
+#endif
+#if defined(__ARM_FEATURE_SVE_BITS) && (__ARM_FEATURE_SVE_BITS > 0)
+#define KEISAN_HAS_SVE 1
+#endif
+#endif
+
+#if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_INTRINSICS) && \
+    (defined(__aarch64__) || defined(_M_ARM64)) && !defined(KEISAN_HAS_SVE)
 #include <arm_neon.h>
 #define KEISAN_HAS_NEON 1
+#endif
+
+#if !defined(__SYCL_DEVICE_ONLY__) && !defined(KEISAN_NO_INTRINSICS) && \
+    defined(__riscv_vector)
+#include <riscv_vector.h>
+#define KEISAN_HAS_RVV_VLA 1
+#if defined(__riscv_v_fixed_vlen) && (__riscv_v_fixed_vlen > 0)
+#define KEISAN_HAS_RVV 1
+#endif
 #endif
 
 #if defined(_OPENMP) && !defined(__SYCL_DEVICE_ONLY__)

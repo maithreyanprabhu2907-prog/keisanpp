@@ -122,12 +122,12 @@ TEST(Roadmap33IntegrationTest, ColoredMatrixFreeDgLoopWithEvenOddAndFaceTracesZe
                 }
             }
         };
-        auto iface_fn = [](std::size_t,
-                           std::span<const std::size_t>,
-                           keisan::matrix_free::EntityBatchView<const double, kLaneWidth> um,
-                           keisan::matrix_free::EntityBatchView<const double, kLaneWidth> up,
-                           keisan::matrix_free::EntityBatchView<double, kLaneWidth> ym,
-                           keisan::matrix_free::EntityBatchView<double, kLaneWidth> yp) {
+        auto iface_fn = [&](std::size_t,
+                            std::span<const std::size_t>,
+                            keisan::matrix_free::EntityBatchView<const double, kLaneWidth> um,
+                            keisan::matrix_free::EntityBatchView<const double, kLaneWidth> up,
+                            keisan::matrix_free::EntityBatchView<double, kLaneWidth> ym,
+                            keisan::matrix_free::EntityBatchView<double, kLaneWidth> yp) {
             for (std::size_t d = 0; d < kDofsPerFace; ++d) {
                 for (std::size_t l = 0; l < um.active_lanes; ++l) {
                     const double flux = 0.5 * (up(d, l) - um(d, l));
@@ -136,10 +136,10 @@ TEST(Roadmap33IntegrationTest, ColoredMatrixFreeDgLoopWithEvenOddAndFaceTracesZe
                 }
             }
         };
-        auto bface_fn = [](std::size_t,
-                           std::span<const std::size_t>,
-                           keisan::matrix_free::EntityBatchView<const double, kLaneWidth> um,
-                           keisan::matrix_free::EntityBatchView<double, kLaneWidth> ym) {
+        auto bface_fn = [&](std::size_t,
+                            std::span<const std::size_t>,
+                            keisan::matrix_free::EntityBatchView<const double, kLaneWidth> um,
+                            keisan::matrix_free::EntityBatchView<double, kLaneWidth> ym) {
             for (std::size_t d = 0; d < kDofsPerFace; ++d) {
                 for (std::size_t l = 0; l < um.active_lanes; ++l) {
                     ym(d, l) += 0.25 * um(d, l);

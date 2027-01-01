@@ -218,6 +218,12 @@ keisan_add_gtest(
 )
 
 keisan_add_gtest(
+    keisan_scalable_isa_test
+    SOURCES unit/scalable_isa_test.cpp
+    LABELS unit full
+)
+
+keisan_add_gtest(
     keisan_simd_math_elementary_test
     SOURCES unit/simd_math_elementary_test.cpp
     LABELS unit

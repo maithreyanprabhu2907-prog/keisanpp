@@ -33,7 +33,9 @@ namespace keisan::simd {
 
 #if defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_STD_SIMD)
     inline constexpr bool needs_alignment_dispatch = false;
-#elif !defined(KEISAN_HAS_STD_SIMD) && !defined(KEISAN_HAS_X86_INTRIN) && !defined(KEISAN_HAS_NEON)
+#elif (defined(KEISAN_HAS_SVE) || defined(KEISAN_HAS_RVV)) && !defined(KEISAN_HAS_STD_SIMD)
+    inline constexpr bool needs_alignment_dispatch = false;
+#elif !defined(KEISAN_HAS_STD_SIMD) && !defined(KEISAN_HAS_X86_INTRIN) && !defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_SVE) && !defined(KEISAN_HAS_RVV)
     inline constexpr bool needs_alignment_dispatch = false;
 #else
     inline constexpr bool needs_alignment_dispatch = true;

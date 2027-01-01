@@ -14,6 +14,8 @@
 #include "simd/backends/avx.hpp"
 #include "simd/backends/sse2.hpp"
 #include "simd/backends/neon.hpp"
+#include "simd/backends/sve.hpp"
+#include "simd/backends/rvv.hpp"
 #include "simd/backends/scalar.hpp"
 #include "simd/ops.hpp"
 #include "simd/integers.hpp"

@@ -20,7 +20,7 @@
 // Note: sse2.hpp and avx.hpp fall back to (a * b + c) in simd::fma when __FMA__ is absent,
 // so two_prod MUST check this macro (never assume simd::fma is fused on non-FMA builds).
 #if !defined(KEISAN_NO_INTRINSICS) && !defined(__SYCL_DEVICE_ONLY__) && \
-    (defined(__AVX512F__) || defined(__FMA__) || (defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_X86_INTRIN)))
+    (defined(__AVX512F__) || defined(__FMA__) || (defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_X86_INTRIN)) || defined(KEISAN_HAS_SVE) || defined(KEISAN_HAS_RVV))
 #define KEISAN_MATH_HAS_FMA 1
 #else
 #define KEISAN_MATH_HAS_FMA 0

@@ -28,7 +28,7 @@ namespace keisan::detail {
             return 64;
 #elif defined(KEISAN_HAS_X86_INTRIN) && defined(__AVX__)
             return 32;
-#elif (defined(KEISAN_HAS_X86_INTRIN) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))) || defined(KEISAN_HAS_NEON)
+#elif (defined(KEISAN_HAS_X86_INTRIN) && (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))) || defined(KEISAN_HAS_NEON) || defined(KEISAN_HAS_SVE) || defined(KEISAN_HAS_RVV)
             return 16;
 #else
             return alignof(T);
@@ -42,7 +42,7 @@ namespace keisan::detail {
     [[nodiscard]] KEISAN_FORCE_INLINE T gemm_fma_scalar(T a, T b, T c) noexcept {
         if constexpr (simd::is_supported_v<T> &&
                       (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
-#if defined(KEISAN_HAS_STD_SIMD) || defined(__FMA__) || defined(__AVX512F__) || defined(KEISAN_HAS_NEON)
+#if defined(KEISAN_HAS_STD_SIMD) || defined(__FMA__) || defined(__AVX512F__) || defined(KEISAN_HAS_NEON) || defined(KEISAN_HAS_SVE) || defined(KEISAN_HAS_RVV)
             return std::fma(a, b, c);
 #else
             return a * b + c;

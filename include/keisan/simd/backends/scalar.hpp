@@ -6,7 +6,7 @@
 
 namespace keisan::simd {
 
-#if !defined(KEISAN_HAS_STD_SIMD) && !(defined(KEISAN_HAS_X86_INTRIN) && (defined(__AVX512F__) || defined(__AVX__) || defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))) && !defined(KEISAN_HAS_NEON)
+#if !defined(KEISAN_HAS_STD_SIMD) && !(defined(KEISAN_HAS_X86_INTRIN) && (defined(__AVX512F__) || defined(__AVX__) || defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2))) && !defined(KEISAN_HAS_NEON) && !defined(KEISAN_HAS_SVE) && !defined(KEISAN_HAS_RVV)
 
     template<typename T>
     struct SimdMask {

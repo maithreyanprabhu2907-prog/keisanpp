@@ -101,3 +101,98 @@ jobs:
           ctest --test-dir build-arm64 -L 'full|nightly' --output-on-failure
           python3 verification/scripts/check_contract_linkage.py \
             --gate nightly build-arm64/gtest-json/*.json
+
+  sve-contracts:
+    name: "Nightly — Arm SVE/SVE2 (QEMU)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Cross-Toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-aarch64-linux-gnu qemu-user
+      - name: Build and Execute Arm SVE (VLS-256 + VLA 128/256/512)
+        run: |
+          mkdir -p build-sve
+          # Tiny SVE probe to separate TCG capability from real test failures
+          printf '#include <arm_sve.h>\nint main(){return svcntw()>0?0:1;}\n' | \
+            aarch64-linux-gnu-g++ -std=c++20 -O2 -static -x c++ -march=armv8-a+sve - -o build-sve/sve_probe
+          # Fixed-VL SVE (SimdVec/SimdMask/SimdTraits + full headers check)
+          aarch64-linux-gnu-g++ -std=c++20 -O2 -static \
+            -Wall -Wextra -Wpedantic -Werror -Wrestrict -Wstrict-aliasing=3 \
+            -march=armv8-a+sve -msve-vector-bits=256 \
+            -DKEISAN_NO_STD_SIMD -DKEISAN_SCALABLE_ISA_STANDALONE \
+            -I include tests/unit/scalable_isa_test.cpp -o build-sve/scalable_isa_sve_vls256
+          # Header-only syntax check across full umbrella in SVE fixed-VL mode
+          printf '#include <keisan/keisan.hpp>\nint main() { return 0; }\n' | \
+            aarch64-linux-gnu-g++ -std=c++20 -O2 -fsyntax-only -x c++ \
+            -Wall -Wextra -Wpedantic -Werror \
+            -march=armv8-a+sve -msve-vector-bits=256 -DKEISAN_NO_STD_SIMD -I include -
+          # Pure VLA SVE (arbitrary runtime vector length)
+          aarch64-linux-gnu-g++ -std=c++20 -O2 -static \
+            -Wall -Wextra -Wpedantic -Werror -Wrestrict -Wstrict-aliasing=3 \
+            -march=armv8-a+sve \
+            -DKEISAN_NO_STD_SIMD -DKEISAN_SCALABLE_ISA_STANDALONE \
+            -I include tests/unit/scalable_isa_test.cpp -o build-sve/scalable_isa_sve_vla
+          if qemu-aarch64 -cpu max,sve256=on ./build-sve/sve_probe >/dev/null 2>&1; then
+            qemu-aarch64 -cpu max,sve256=on ./build-sve/scalable_isa_sve_vls256
+            qemu-aarch64 -cpu max,sve128=on ./build-sve/scalable_isa_sve_vla
+            qemu-aarch64 -cpu max,sve256=on ./build-sve/scalable_isa_sve_vla
+            qemu-aarch64 -cpu max,sve512=on ./build-sve/scalable_isa_sve_vla
+          else
+            echo "::warning::Installed qemu-aarch64 TCG lacks SVE support; skipping SVE execution (build succeeded)."
+          fi
+
+  rvv-contracts:
+    name: "Nightly — RISC-V RVV (QEMU)"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Cross-Toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-riscv64-linux-gnu qemu-user
+      - name: Build and Execute RISC-V RVV (VLA 128/256 + optional fixed-VL)
+        run: |
+          mkdir -p build-rvv
+          # Tiny RVV probe to separate TCG capability from real test failures
+          printf '#include <riscv_vector.h>\nint main(){return __riscv_vsetvlmax_e32m1()>0?0:1;}\n' | \
+            riscv64-linux-gnu-g++ -std=c++20 -O2 -static -x c++ -march=rv64gcv - -o build-rvv/rvv_probe
+          # Pure VLA RVV (arbitrary runtime VLEN)
+          riscv64-linux-gnu-g++ -std=c++20 -O2 -static \
+            -Wall -Wextra -Wpedantic -Werror -Wrestrict -Wstrict-aliasing=3 \
+            -march=rv64gcv \
+            -DKEISAN_NO_STD_SIMD -DKEISAN_SCALABLE_ISA_STANDALONE \
+            -I include tests/unit/scalable_isa_test.cpp -o build-rvv/scalable_isa_rvv_vla
+          # Header-only syntax check across full umbrella in RVV mode
+          printf '#include <keisan/keisan.hpp>\nint main() { return 0; }\n' | \
+            riscv64-linux-gnu-g++ -std=c++20 -O2 -fsyntax-only -x c++ \
+            -Wall -Wextra -Wpedantic -Werror \
+            -march=rv64gcv -DKEISAN_NO_STD_SIMD -I include -
+          if qemu-riscv64 -cpu rv64,v=true,vlen=128 ./build-rvv/rvv_probe >/dev/null 2>&1; then
+            qemu-riscv64 -cpu rv64,v=true,vlen=128 ./build-rvv/scalable_isa_rvv_vla
+            qemu-riscv64 -cpu rv64,v=true,vlen=256 ./build-rvv/scalable_isa_rvv_vla
+          else
+            echo "::warning::Installed qemu-riscv64 TCG lacks RVV support; skipping RVV execution (build succeeded)."
+          fi
+          # Fixed-VL RVV (requires GCC 14+ / Clang 18+ with -mrvv-vector-bits=zvl)
+          if printf 'int main(){return 0;}\n' | riscv64-linux-gnu-g++ -x c++ -fsyntax-only -march=rv64gcv_zvl128b -mrvv-vector-bits=zvl - >/dev/null 2>&1; then
+            riscv64-linux-gnu-g++ -std=c++20 -O2 -static \
+              -Wall -Wextra -Wpedantic -Werror -Wrestrict -Wstrict-aliasing=3 \
+              -march=rv64gcv_zvl128b -mrvv-vector-bits=zvl \
+              -DKEISAN_NO_STD_SIMD -DKEISAN_SCALABLE_ISA_STANDALONE \
+              -I include tests/unit/scalable_isa_test.cpp -o build-rvv/scalable_isa_rvv_vls128
+            if qemu-riscv64 -cpu rv64,v=true,vlen=128 ./build-rvv/rvv_probe >/dev/null 2>&1; then
+              qemu-riscv64 -cpu rv64,v=true,vlen=128 ./build-rvv/scalable_isa_rvv_vls128
+            else
+              echo "::warning::Installed qemu-riscv64 TCG lacks RVV support; skipping fixed-VL RVV execution (build succeeded)."
+            fi
+          else
+            echo "::warning::Installed riscv64-linux-gnu-g++ lacks -mrvv-vector-bits=zvl; skipping fixed-VL RVV build."
+          fi

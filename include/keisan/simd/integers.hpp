@@ -1430,6 +1430,470 @@ namespace keisan::simd {
     }
 
 // ============================================================================
+// Backend 5b: Arm SVE / SVE2 (fixed-width via -msve-vector-bits=N)
+// ============================================================================
+#elif defined(KEISAN_HAS_SVE)
+
+    namespace detail_sve_int {
+        template<typename T>
+        struct vec_raw;
+        template<> struct vec_raw<std::int32_t> { using type = detail_sve::fixed_s32_t; using scalable = svint32_t; };
+        template<> struct vec_raw<std::uint32_t> { using type = detail_sve::fixed_u32_t; using scalable = svuint32_t; };
+        template<> struct vec_raw<std::int64_t> { using type = detail_sve::fixed_s64_t; using scalable = svint64_t; };
+        template<> struct vec_raw<std::uint64_t> { using type = detail_sve::fixed_u64_t; using scalable = svuint64_t; };
+
+        template<typename T>
+        [[nodiscard]] KEISAN_FORCE_INLINE svbool_t ptrue() noexcept {
+            if constexpr (sizeof(T) == 4) return svptrue_b32();
+            else return svptrue_b64();
+        }
+    } // namespace detail_sve_int
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    struct SimdTraits<T> {
+        static constexpr bool is_supported = true;
+        static constexpr std::size_t width = static_cast<std::size_t>(__ARM_FEATURE_SVE_BITS) / (sizeof(T) * 8U);
+    };
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    struct SimdMask<T> {
+        static constexpr std::size_t width = SimdTraits<T>::width;
+        detail_sve::fixed_bool_t m_{};
+
+        SimdMask() noexcept = default;
+        KEISAN_FORCE_INLINE explicit SimdMask(bool b) noexcept
+            : m_(b ? detail_sve_int::ptrue<T>() : svpfalse_b()) {}
+        KEISAN_FORCE_INLINE explicit SimdMask(svbool_t m) noexcept : m_(m) {}
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdMask operator!() const noexcept {
+            return SimdMask(svnot_b_z(detail_sve_int::ptrue<T>(), m_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdMask operator&&(const SimdMask& o) const noexcept {
+            return SimdMask(svand_b_z(detail_sve_int::ptrue<T>(), m_, o.m_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdMask operator||(const SimdMask& o) const noexcept {
+            return SimdMask(svorr_b_z(detail_sve_int::ptrue<T>(), m_, o.m_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE bool operator[](std::size_t lane) const noexcept {
+            const std::uint64_t idx = static_cast<std::uint64_t>(lane);
+            if constexpr (sizeof(T) == 4) return svptest_any(svwhilelt_b32_u64(idx, idx + 1ULL), m_);
+            else return svptest_any(svwhilelt_b64_u64(idx, idx + 1ULL), m_);
+        }
+    };
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    struct SimdVec<T> {
+        using value_type = T;
+        using mask_type = SimdMask<T>;
+        using raw_type = typename detail_sve_int::vec_raw<T>::type;
+        using scalable_type = typename detail_sve_int::vec_raw<T>::scalable;
+        static constexpr std::size_t width = SimdTraits<T>::width;
+        raw_type v_{};
+
+        SimdVec() noexcept = default;
+        KEISAN_FORCE_INLINE explicit SimdVec(T s) noexcept : v_(sve_vla::splat(s)) {}
+        KEISAN_FORCE_INLINE explicit SimdVec(scalable_type v) noexcept : v_(v) {}
+
+        [[nodiscard]] static KEISAN_FORCE_INLINE constexpr std::size_t size() noexcept { return width; }
+        [[nodiscard]] static KEISAN_FORCE_INLINE std::size_t runtime_width() noexcept { return sve_vla::runtime_width<T>(); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loadu(const T* p) noexcept {
+            return SimdVec(sve_vla::load(detail_sve_int::ptrue<T>(), p));
+        }
+        KEISAN_FORCE_INLINE void storeu(T* p) const noexcept {
+            sve_vla::store(detail_sve_int::ptrue<T>(), p, v_);
+        }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const T* p) noexcept { return loadu(p); }
+        KEISAN_FORCE_INLINE void storea(T* p) const noexcept { storeu(p); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec load_masked(const T* p, std::size_t count) noexcept {
+            return SimdVec(sve_vla::load(sve_vla::whilelt<T>(0, count), p));
+        }
+        KEISAN_FORCE_INLINE void store_masked(T* p, std::size_t count) const noexcept {
+            sve_vla::store(sve_vla::whilelt<T>(0, count), p, v_);
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE T operator[](std::size_t lane) const noexcept {
+            const svbool_t pg = sve_vla::whilelt<T>(0, lane + 1);
+            if constexpr (std::is_same_v<T, std::int32_t>) return svlastb_s32(pg, v_);
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return svlastb_u32(pg, v_);
+            else if constexpr (std::is_same_v<T, std::int64_t>) return svlastb_s64(pg, v_);
+            else return svlastb_u64(pg, v_);
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+() const noexcept { return *this; }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator-() const noexcept {
+            return SimdVec(sve_vla::neg(detail_sve_int::ptrue<T>(), v_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+(const SimdVec& o) const noexcept {
+            return SimdVec(sve_vla::add(detail_sve_int::ptrue<T>(), v_, o.v_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator-(const SimdVec& o) const noexcept {
+            return SimdVec(sve_vla::sub(detail_sve_int::ptrue<T>(), v_, o.v_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator*(const SimdVec& o) const noexcept {
+            return SimdVec(sve_vla::mul(detail_sve_int::ptrue<T>(), v_, o.v_));
+        }
+
+        KEISAN_FORCE_INLINE SimdVec& operator+=(const SimdVec& o) noexcept { *this = *this + o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator-=(const SimdVec& o) noexcept { *this = *this - o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator*=(const SimdVec& o) noexcept { *this = *this * o; return *this; }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator~() const noexcept {
+            const svbool_t pg = detail_sve_int::ptrue<T>();
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(svnot_s32_x(pg, v_));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(svnot_u32_x(pg, v_));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(svnot_s64_x(pg, v_));
+            else return SimdVec(svnot_u64_x(pg, v_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator&(const SimdVec& o) const noexcept {
+            const svbool_t pg = detail_sve_int::ptrue<T>();
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(svand_s32_x(pg, v_, o.v_));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(svand_u32_x(pg, v_, o.v_));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(svand_s64_x(pg, v_, o.v_));
+            else return SimdVec(svand_u64_x(pg, v_, o.v_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator|(const SimdVec& o) const noexcept {
+            const svbool_t pg = detail_sve_int::ptrue<T>();
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(svorr_s32_x(pg, v_, o.v_));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(svorr_u32_x(pg, v_, o.v_));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(svorr_s64_x(pg, v_, o.v_));
+            else return SimdVec(svorr_u64_x(pg, v_, o.v_));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator^(const SimdVec& o) const noexcept {
+            const svbool_t pg = detail_sve_int::ptrue<T>();
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(sveor_s32_x(pg, v_, o.v_));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(sveor_u32_x(pg, v_, o.v_));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(sveor_s64_x(pg, v_, o.v_));
+            else return SimdVec(sveor_u64_x(pg, v_, o.v_));
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator&=(const SimdVec& o) noexcept { *this = *this & o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator|=(const SimdVec& o) noexcept { *this = *this | o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator^=(const SimdVec& o) noexcept { *this = *this ^ o; return *this; }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator<<(int count) const noexcept {
+            constexpr int bits = static_cast<int>(sizeof(T) * 8);
+            if (count <= 0) return *this;
+            if (count >= bits) return SimdVec(T{0});
+            const svbool_t pg = detail_sve_int::ptrue<T>();
+            if constexpr (sizeof(T) == 4) {
+                const svuint32_t sh = svdup_n_u32(static_cast<std::uint32_t>(count));
+                if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(svreinterpret_s32_u32(svlsl_u32_x(pg, svreinterpret_u32_s32(v_), sh)));
+                else return SimdVec(svlsl_u32_x(pg, v_, sh));
+            } else {
+                const svuint64_t sh = svdup_n_u64(static_cast<std::uint64_t>(count));
+                if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(svreinterpret_s64_u64(svlsl_u64_x(pg, svreinterpret_u64_s64(v_), sh)));
+                else return SimdVec(svlsl_u64_x(pg, v_, sh));
+            }
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator>>(int count) const noexcept {
+            constexpr int bits = static_cast<int>(sizeof(T) * 8);
+            if (count <= 0) return *this;
+            const svbool_t pg = detail_sve_int::ptrue<T>();
+            if (count >= bits) {
+                if constexpr (std::is_signed_v<T>) {
+                    if constexpr (sizeof(T) == 4) return SimdVec(svasr_s32_x(pg, v_, svdup_n_u32(31U)));
+                    else return SimdVec(svasr_s64_x(pg, v_, svdup_n_u64(63ULL)));
+                } else {
+                    return SimdVec(T{0});
+                }
+            }
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(svasr_s32_x(pg, v_, svdup_n_u32(static_cast<std::uint32_t>(count))));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(svlsr_u32_x(pg, v_, svdup_n_u32(static_cast<std::uint32_t>(count))));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(svasr_s64_x(pg, v_, svdup_n_u64(static_cast<std::uint64_t>(count))));
+            else return SimdVec(svlsr_u64_x(pg, v_, svdup_n_u64(static_cast<std::uint64_t>(count))));
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator<<=(int count) noexcept { *this = *this << count; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator>>=(int count) noexcept { *this = *this >> count; return *this; }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator==(const SimdVec& o) const noexcept { return mask_type(sve_vla::cmpeq(detail_sve_int::ptrue<T>(), v_, o.v_)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator!=(const SimdVec& o) const noexcept { return mask_type(sve_vla::cmpne(detail_sve_int::ptrue<T>(), v_, o.v_)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator<(const SimdVec& o) const noexcept { return mask_type(sve_vla::cmplt(detail_sve_int::ptrue<T>(), v_, o.v_)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator<=(const SimdVec& o) const noexcept { return mask_type(sve_vla::cmple(detail_sve_int::ptrue<T>(), v_, o.v_)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator>(const SimdVec& o) const noexcept { return mask_type(sve_vla::cmpgt(detail_sve_int::ptrue<T>(), v_, o.v_)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator>=(const SimdVec& o) const noexcept { return mask_type(sve_vla::cmpge(detail_sve_int::ptrue<T>(), v_, o.v_)); }
+    };
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> select(const SimdMask<T>& m, const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return SimdVec<T>(sve_vla::select(m.m_, a.v_, b.v_));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> min(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return SimdVec<T>(sve_vla::min(detail_sve_int::ptrue<T>(), a.v_, b.v_));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> max(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return SimdVec<T>(sve_vla::max(detail_sve_int::ptrue<T>(), a.v_, b.v_));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> abs(const SimdVec<T>& a) noexcept {
+        return SimdVec<T>(sve_vla::abs(detail_sve_int::ptrue<T>(), a.v_));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fma(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+        return a * b + c;
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_add(const SimdVec<T>& a) noexcept {
+        return sve_vla::reduce_add(detail_sve_int::ptrue<T>(), a.v_);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_min(const SimdVec<T>& a) noexcept {
+        return sve_vla::reduce_min(detail_sve_int::ptrue<T>(), a.v_);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_max(const SimdVec<T>& a) noexcept {
+        return sve_vla::reduce_max(detail_sve_int::ptrue<T>(), a.v_);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE bool any_of(const SimdMask<T>& m) noexcept {
+        return sve_vla::any_of(detail_sve_int::ptrue<T>(), m.m_);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE std::size_t first_true_lane(const SimdMask<T>& m) noexcept {
+        return sve_vla::first_true_lane<T>(detail_sve_int::ptrue<T>(), m.m_, SimdMask<T>::width);
+    }
+
+// ============================================================================
+// Backend 5c: RISC-V RVV (fixed-width via -mrvv-vector-bits=zvl)
+// ============================================================================
+#elif defined(KEISAN_HAS_RVV)
+
+    namespace detail_rvv_int {
+        template<typename T>
+        struct vec_raw;
+        template<> struct vec_raw<std::int32_t> { using type = detail_rvv::fixed_s32_t; using scalable = vint32m1_t; };
+        template<> struct vec_raw<std::uint32_t> { using type = detail_rvv::fixed_u32_t; using scalable = vuint32m1_t; };
+        template<> struct vec_raw<std::int64_t> { using type = detail_rvv::fixed_s64_t; using scalable = vint64m1_t; };
+        template<> struct vec_raw<std::uint64_t> { using type = detail_rvv::fixed_u64_t; using scalable = vuint64m1_t; };
+    } // namespace detail_rvv_int
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    struct SimdTraits<T> {
+        static constexpr bool is_supported = true;
+        static constexpr std::size_t width = static_cast<std::size_t>(__riscv_v_fixed_vlen) / (sizeof(T) * 8U);
+    };
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    struct SimdMask<T> {
+        using mask_raw_t = std::conditional_t<sizeof(T) == 4, detail_rvv::fixed_u32_t, detail_rvv::fixed_u64_t>;
+        using mask_scalable_t = std::conditional_t<sizeof(T) == 4, vuint32m1_t, vuint64m1_t>;
+        using vbool_t = std::conditional_t<sizeof(T) == 4, vbool32_t, vbool64_t>;
+        static constexpr std::size_t width = SimdTraits<T>::width;
+        mask_raw_t m_{};
+
+        SimdMask() noexcept = default;
+        KEISAN_FORCE_INLINE explicit SimdMask(bool b) noexcept {
+            if constexpr (sizeof(T) == 4) m_ = __riscv_vmv_v_x_u32m1(b ? ~0U : 0U, width);
+            else m_ = __riscv_vmv_v_x_u64m1(b ? ~0ULL : 0ULL, width);
+        }
+        KEISAN_FORCE_INLINE explicit SimdMask(vbool_t m) noexcept {
+            if constexpr (sizeof(T) == 4) m_ = detail_rvv::from_vbool32(m, width);
+            else m_ = detail_rvv::from_vbool64(m, width);
+        }
+        KEISAN_FORCE_INLINE explicit SimdMask(mask_scalable_t m) noexcept : m_(m) {}
+
+        [[nodiscard]] KEISAN_FORCE_INLINE vbool_t to_vbool() const noexcept {
+            if constexpr (sizeof(T) == 4) return __riscv_vmsne_vx_u32m1_b32(m_, 0U, width);
+            else return __riscv_vmsne_vx_u64m1_b64(m_, 0ULL, width);
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdMask operator!() const noexcept {
+            if constexpr (sizeof(T) == 4) return SimdMask(__riscv_vnot_v_u32m1(m_, width));
+            else return SimdMask(__riscv_vnot_v_u64m1(m_, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdMask operator&&(const SimdMask& o) const noexcept {
+            if constexpr (sizeof(T) == 4) return SimdMask(__riscv_vand_vv_u32m1(m_, o.m_, width));
+            else return SimdMask(__riscv_vand_vv_u64m1(m_, o.m_, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdMask operator||(const SimdMask& o) const noexcept {
+            if constexpr (sizeof(T) == 4) return SimdMask(__riscv_vor_vv_u32m1(m_, o.m_, width));
+            else return SimdMask(__riscv_vor_vv_u64m1(m_, o.m_, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE bool operator[](std::size_t lane) const noexcept {
+            if constexpr (sizeof(T) == 4) return __riscv_vmv_x_s_u32m1_u32(__riscv_vslidedown_vx_u32m1(m_, lane, width)) != 0U;
+            else return __riscv_vmv_x_s_u64m1_u64(__riscv_vslidedown_vx_u64m1(m_, lane, width)) != 0ULL;
+        }
+    };
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    struct SimdVec<T> {
+        using value_type = T;
+        using mask_type = SimdMask<T>;
+        using raw_type = typename detail_rvv_int::vec_raw<T>::type;
+        using scalable_type = typename detail_rvv_int::vec_raw<T>::scalable;
+        static constexpr std::size_t width = SimdTraits<T>::width;
+        raw_type v_{};
+
+        SimdVec() noexcept = default;
+        KEISAN_FORCE_INLINE explicit SimdVec(T s) noexcept : v_(rvv_vla::splat(s, width)) {}
+        KEISAN_FORCE_INLINE explicit SimdVec(scalable_type v) noexcept : v_(v) {}
+
+        [[nodiscard]] static KEISAN_FORCE_INLINE constexpr std::size_t size() noexcept { return width; }
+        [[nodiscard]] static KEISAN_FORCE_INLINE std::size_t runtime_width() noexcept { return rvv_vla::runtime_width<T>(); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loadu(const T* p) noexcept {
+            return SimdVec(rvv_vla::load(p, width));
+        }
+        KEISAN_FORCE_INLINE void storeu(T* p) const noexcept { rvv_vla::store(p, v_, width); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec loada(const T* p) noexcept { return loadu(p); }
+        KEISAN_FORCE_INLINE void storea(T* p) const noexcept { storeu(p); }
+        [[nodiscard]] static KEISAN_FORCE_INLINE SimdVec load_masked(const T* p, std::size_t count) noexcept {
+            return SimdVec(rvv_vla::load(p, rvv_vla::setvl<T>(count)));
+        }
+        KEISAN_FORCE_INLINE void store_masked(T* p, std::size_t count) const noexcept {
+            rvv_vla::store(p, v_, rvv_vla::setvl<T>(count));
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE T operator[](std::size_t lane) const noexcept {
+            if constexpr (std::is_same_v<T, std::int32_t>) return __riscv_vmv_x_s_i32m1_i32(__riscv_vslidedown_vx_i32m1(v_, lane, width));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return __riscv_vmv_x_s_u32m1_u32(__riscv_vslidedown_vx_u32m1(v_, lane, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return __riscv_vmv_x_s_i64m1_i64(__riscv_vslidedown_vx_i64m1(v_, lane, width));
+            else return __riscv_vmv_x_s_u64m1_u64(__riscv_vslidedown_vx_u64m1(v_, lane, width));
+        }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+() const noexcept { return *this; }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator-() const noexcept { return SimdVec(rvv_vla::neg(v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator+(const SimdVec& o) const noexcept { return SimdVec(rvv_vla::add(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator-(const SimdVec& o) const noexcept { return SimdVec(rvv_vla::sub(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator*(const SimdVec& o) const noexcept { return SimdVec(rvv_vla::mul(v_, o.v_, width)); }
+
+        KEISAN_FORCE_INLINE SimdVec& operator+=(const SimdVec& o) noexcept { *this = *this + o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator-=(const SimdVec& o) noexcept { *this = *this - o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator*=(const SimdVec& o) noexcept { *this = *this * o; return *this; }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator~() const noexcept {
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(__riscv_vnot_v_i32m1(v_, width));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(__riscv_vnot_v_u32m1(v_, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(__riscv_vnot_v_i64m1(v_, width));
+            else return SimdVec(__riscv_vnot_v_u64m1(v_, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator&(const SimdVec& o) const noexcept {
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(__riscv_vand_vv_i32m1(v_, o.v_, width));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(__riscv_vand_vv_u32m1(v_, o.v_, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(__riscv_vand_vv_i64m1(v_, o.v_, width));
+            else return SimdVec(__riscv_vand_vv_u64m1(v_, o.v_, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator|(const SimdVec& o) const noexcept {
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(__riscv_vor_vv_i32m1(v_, o.v_, width));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(__riscv_vor_vv_u32m1(v_, o.v_, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(__riscv_vor_vv_i64m1(v_, o.v_, width));
+            else return SimdVec(__riscv_vor_vv_u64m1(v_, o.v_, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator^(const SimdVec& o) const noexcept {
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(__riscv_vxor_vv_i32m1(v_, o.v_, width));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(__riscv_vxor_vv_u32m1(v_, o.v_, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(__riscv_vxor_vv_i64m1(v_, o.v_, width));
+            else return SimdVec(__riscv_vxor_vv_u64m1(v_, o.v_, width));
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator&=(const SimdVec& o) noexcept { *this = *this & o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator|=(const SimdVec& o) noexcept { *this = *this | o; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator^=(const SimdVec& o) noexcept { *this = *this ^ o; return *this; }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator<<(int count) const noexcept {
+            constexpr int bits = static_cast<int>(sizeof(T) * 8);
+            if (count <= 0) return *this;
+            if (count >= bits) return SimdVec(T{0});
+            const std::size_t sh = static_cast<std::size_t>(count);
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(__riscv_vreinterpret_v_u32m1_i32m1(__riscv_vsll_vx_u32m1(__riscv_vreinterpret_v_i32m1_u32m1(v_), sh, width)));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(__riscv_vsll_vx_u32m1(v_, sh, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(__riscv_vreinterpret_v_u64m1_i64m1(__riscv_vsll_vx_u64m1(__riscv_vreinterpret_v_i64m1_u64m1(v_), sh, width)));
+            else return SimdVec(__riscv_vsll_vx_u64m1(v_, sh, width));
+        }
+        [[nodiscard]] KEISAN_FORCE_INLINE SimdVec operator>>(int count) const noexcept {
+            constexpr int bits = static_cast<int>(sizeof(T) * 8);
+            if (count <= 0) return *this;
+            if (count >= bits) {
+                if constexpr (std::is_signed_v<T>) {
+                    const std::size_t c = static_cast<std::size_t>(bits - 1);
+                    if constexpr (sizeof(T) == 4) return SimdVec(__riscv_vsra_vx_i32m1(v_, c, width));
+                    else return SimdVec(__riscv_vsra_vx_i64m1(v_, c, width));
+                } else {
+                    return SimdVec(T{0});
+                }
+            }
+            const std::size_t sh = static_cast<std::size_t>(count);
+            if constexpr (std::is_same_v<T, std::int32_t>) return SimdVec(__riscv_vsra_vx_i32m1(v_, sh, width));
+            else if constexpr (std::is_same_v<T, std::uint32_t>) return SimdVec(__riscv_vsrl_vx_u32m1(v_, sh, width));
+            else if constexpr (std::is_same_v<T, std::int64_t>) return SimdVec(__riscv_vsra_vx_i64m1(v_, sh, width));
+            else return SimdVec(__riscv_vsrl_vx_u64m1(v_, sh, width));
+        }
+        KEISAN_FORCE_INLINE SimdVec& operator<<=(int count) noexcept { *this = *this << count; return *this; }
+        KEISAN_FORCE_INLINE SimdVec& operator>>=(int count) noexcept { *this = *this >> count; return *this; }
+
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator==(const SimdVec& o) const noexcept { return mask_type(rvv_vla::cmpeq(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator!=(const SimdVec& o) const noexcept { return mask_type(rvv_vla::cmpne(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator<(const SimdVec& o) const noexcept { return mask_type(rvv_vla::cmplt(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator<=(const SimdVec& o) const noexcept { return mask_type(rvv_vla::cmple(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator>(const SimdVec& o) const noexcept { return mask_type(rvv_vla::cmpgt(v_, o.v_, width)); }
+        [[nodiscard]] KEISAN_FORCE_INLINE mask_type operator>=(const SimdVec& o) const noexcept { return mask_type(rvv_vla::cmpge(v_, o.v_, width)); }
+    };
+
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> select(const SimdMask<T>& m, const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return SimdVec<T>(rvv_vla::select(m.to_vbool(), a.v_, b.v_, SimdVec<T>::width));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> min(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return SimdVec<T>(rvv_vla::min(a.v_, b.v_, SimdVec<T>::width));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> max(const SimdVec<T>& a, const SimdVec<T>& b) noexcept {
+        return SimdVec<T>(rvv_vla::max(a.v_, b.v_, SimdVec<T>::width));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> abs(const SimdVec<T>& a) noexcept {
+        return SimdVec<T>(rvv_vla::abs(a.v_, SimdVec<T>::width));
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<T> fma(const SimdVec<T>& a, const SimdVec<T>& b, const SimdVec<T>& c) noexcept {
+        return a * b + c;
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_add(const SimdVec<T>& a) noexcept {
+        return rvv_vla::reduce_add(a.v_, SimdVec<T>::width);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_min(const SimdVec<T>& a) noexcept {
+        return rvv_vla::reduce_min(a.v_, SimdVec<T>::width);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE T reduce_max(const SimdVec<T>& a) noexcept {
+        return rvv_vla::reduce_max(a.v_, SimdVec<T>::width);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE bool any_of(const SimdMask<T>& m) noexcept {
+        return rvv_vla::any_of(m.to_vbool(), SimdMask<T>::width);
+    }
+    template<typename T>
+        requires detail_int::is_supported_int_v<T>
+    [[nodiscard]] KEISAN_FORCE_INLINE std::size_t first_true_lane(const SimdMask<T>& m) noexcept {
+        return rvv_vla::first_true_lane(m.to_vbool(), SimdMask<T>::width, SimdMask<T>::width);
+    }
+
+// ============================================================================
 // Backend 6: Portable scalar fallback
 // ============================================================================
 #else

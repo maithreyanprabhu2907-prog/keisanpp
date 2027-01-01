@@ -403,6 +403,41 @@ public_macros:
   - macro matrix
   - tests/vector_math_test.cpp
   - tests/edge_cases_test.cpp
+- name: KEISAN_HAS_RVV
+  header: include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
+  - .github/workflows/nightly.yml
+- name: KEISAN_HAS_RVV_VLA
+  header: include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
+  - .github/workflows/nightly.yml
+- name: KEISAN_HAS_SVE
+  header: include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
+  - .github/workflows/nightly.yml
+- name: KEISAN_HAS_SVE2
+  header: include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
+  - .github/workflows/nightly.yml
+- name: KEISAN_HAS_SVE_VLA
+  header: include/keisan/ksimd.hpp
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
+  - .github/workflows/nightly.yml
 - name: KEISAN_HAS_STD_MDSPAN
   header: include/keisan/views.hpp
   lines:
@@ -3356,6 +3391,36 @@ symbols:
   - tests/edge_cases_test.cpp
   - tests/property_test.cpp
   - tests/sycl_test.cpp
+  reason: null
+- symbol: keisan::simd::reduce_max
+  kind: function_template
+  headers:
+  - include/keisan/ksimd.hpp
+  primary_line: 57
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 57
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
+  reason: null
+- symbol: keisan::simd::reduce_min
+  kind: function_template
+  headers:
+  - include/keisan/ksimd.hpp
+  primary_line: 43
+  declaration_count: 1
+  declarations:
+  - header: include/keisan/ksimd.hpp
+    line: 43
+    ast_kind: FunctionTemplateDecl
+  status: tested
+  owner: maithreyanprabhu2907-prog
+  evidence:
+  - tests/unit/scalable_isa_test.cpp
   reason: null
 - symbol: keisan::simd::reduce_min_nan
   kind: function_template
