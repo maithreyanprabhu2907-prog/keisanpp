@@ -221,22 +221,9 @@ jobs:
       - name: Install Toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++ ninja-build
-      - name: Install and Consume Installed Package
-        run: |
-          cmake -B build-install -S . -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
-            -DKEISAN_BUILD_TESTS=OFF \
-            -DKEISAN_BUILD_BENCHMARKS=OFF \
-            -DKEISAN_BUILD_EXAMPLES=OFF
-          cmake --build build-install
-          cmake --install build-install
-          cmake -B build-consumer -S tests/package_consumer -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$PWD/install"
-          cmake --build build-consumer
-          ./build-consumer/keisan_package_consumer
+          sudo apt-get install -y g++ ninja-build python3
+      - name: Install and Verify Installed Package & Recipes
+        run: bash scripts/verify_package.sh
 
   macro-matrix:
     name: "Macro Matrix — ${{ matrix.name }}"

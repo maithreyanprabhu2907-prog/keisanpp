@@ -11,11 +11,13 @@ include(FetchContent)
 FetchContent_Declare(
     keisan
     GIT_REPOSITORY https://github.com/maithreyanprabhu2907-prog/keisanpp.git
-    GIT_TAG        master
+    GIT_TAG        v1.1.0
 )
 FetchContent_MakeAvailable(keisan)
 target_link_libraries(my_app PRIVATE keisan::keisan)
 ```
+
+> **Release tag strategy:** Pin an explicit release tag (`vX.Y.Z`, matching `project(keisan VERSION X.Y.Z)` in `CMakeLists.txt`) rather than floating `master` so builds remain reproducible. The latest tagged release is `v1.1.0`. (Note: the historical `v1.1.0` tag predates aligning `CMakeLists.txt` from `1.0.0` to `1.1.0`; consumers fetching that historical tag directly should pass `1.0` or omit the version argument in `find_package(keisan ...)`.)
 
 Or place the checkout in your source tree and use `add_subdirectory(keisan)` before linking `keisan::keisan`.
 
@@ -30,8 +32,22 @@ cmake --install build
 Then consume it with:
 
 ```cmake
-find_package(keisan 1.0 REQUIRED CONFIG)
+find_package(keisan 1.1 REQUIRED CONFIG)
 target_link_libraries(my_app PRIVATE keisan::keisan)
+```
+
+`keisanConfigVersion.cmake` uses `COMPATIBILITY SameMajorVersion` and `ARCH_INDEPENDENT`, so newer `1.x` releases satisfy `1.1` across architectures.
+
+Package-manager recipes and manifests (header-only, zero runtime dependencies) live under [`packaging/`](../packaging/README.md):
+
+- **vcpkg:** [`packaging/vcpkg/`](../packaging/vcpkg/) (`vcpkg.json`, `portfile.cmake`)
+- **Conan 2:** [`packaging/conan/`](../packaging/conan/) (`conanfile.py`, `test_package/`)
+- **Spack:** [`packaging/spack/`](../packaging/spack/) (`package.py`)
+
+To verify the installed CMake package config, exported target properties, include paths, version metadata, and recipe manifests locally:
+
+```bash
+bash scripts/verify_package.sh
 ```
 
 OpenMP is optional. Link it from the consuming target when you want parallel reductions:

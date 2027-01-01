@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.21)
 
 project(keisan
 
-        VERSION 1.0.0
+        VERSION 1.1.0
 
         DESCRIPTION "Zero-allocation, battle-tested header-only vector math for std::vector"
 
@@ -408,6 +408,8 @@ write_basic_package_version_file(
         VERSION ${PROJECT_VERSION}
 
         COMPATIBILITY SameMajorVersion
+
+        ARCH_INDEPENDENT
 
 )
 
