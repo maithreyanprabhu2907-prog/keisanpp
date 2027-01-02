@@ -13,6 +13,8 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 #define KEISAN_CND_ALWAYS_INLINE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#define KEISAN_CND_ALWAYS_INLINE __forceinline
 #else
 #define KEISAN_CND_ALWAYS_INLINE inline
 #endif

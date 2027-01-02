@@ -21,6 +21,8 @@
 #define KEISAN_LEAF_INLINE KEISAN_FORCE_INLINE
 #elif defined(__GNUC__) || defined(__clang__)
 #define KEISAN_LEAF_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define KEISAN_LEAF_INLINE __forceinline
 #else
 #define KEISAN_LEAF_INLINE inline
 #endif

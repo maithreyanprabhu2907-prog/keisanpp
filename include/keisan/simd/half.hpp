@@ -174,7 +174,7 @@ namespace keisan::simd {
             _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + i), vh);
         }
 #endif
-#if defined(KEISAN_HAS_X86_INTRIN) && defined(__F16C__) && defined(__AVX__)
+#if defined(KEISAN_HAS_X86_INTRIN) && (defined(__F16C__) || (defined(_MSC_VER) && (defined(__AVX2__) || defined(__AVX512F__)))) && defined(__AVX__)
         for (; i + 8 <= count; i += 8) {
             const __m256 vf = _mm256_loadu_ps(src + i);
             const __m128i vh = _mm256_cvtps_ph(vf, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
@@ -201,7 +201,7 @@ namespace keisan::simd {
             _mm512_storeu_ps(dst + i, vf);
         }
 #endif
-#if defined(KEISAN_HAS_X86_INTRIN) && defined(__F16C__) && defined(__AVX__)
+#if defined(KEISAN_HAS_X86_INTRIN) && (defined(__F16C__) || (defined(_MSC_VER) && (defined(__AVX2__) || defined(__AVX512F__)))) && defined(__AVX__)
         for (; i + 8 <= count; i += 8) {
             const __m128i vh = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i));
             const __m256 vf = _mm256_cvtph_ps(vh);

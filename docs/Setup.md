@@ -60,7 +60,17 @@ target_link_libraries(my_app PRIVATE OpenMP::OpenMP_CXX)
 ## Supported Builds and Contracts
 
 - **Standard:** C++20 or newer (`keisan::keisan` sets `cxx_std_20`). C++26 enables `std::simd` when available; define `KEISAN_NO_STD_SIMD` to disable it.
-- **Tested toolchains:** Release-gated platforms are Linux only: x86_64 GCC/Clang with AVX2 or AVX-512F, and Linux ARM64/NEON. macOS/AppleClang and Windows/MSVC are explicitly unsupported and unverified. Other compilers, platforms, and ISA combinations are not release-gated unless covered by CI.
+- **Tested toolchains:**
+
+  | Platform / Arch | Compiler | ISA / SIMD | CI Status | Scope |
+  |---|---|---|---|---|
+  | Linux x86_64 | GCC, Clang | AVX2+FMA, AVX-512F, scalar | Release-gated | Full C++20/C++26 Release, ASan+UBSan+LSan, TSan, MSan, libc++ hardening, differential/MPFR/Eigen oracles, full 18-target macro-matrix, formal assurance |
+  | macOS ARM64 | AppleClang | NEON (optional OpenMP via Homebrew `libomp`) | Verified in CI (`macos-arm64`) | C++20 Release, unit/contract/e2e tests, fuzz corpus replay, macro-matrix smoke (`STRICT_ZERO_MALLOC`, `NO_CHECKS`, `NO_EXCEPTIONS+NO_CHECKS`) |
+  | Windows x64 | MSVC | AVX2/FMA3/F16C (`/arch:AVX2`), OpenMP 2.0 | Verified in CI (`windows-msvc`) | C++20 Release (`/W4 /WX /permissive- /utf-8`), unit/contract/e2e tests, fuzz corpus replay, macro-matrix smoke (`STRICT_ZERO_MALLOC`, `NO_CHECKS`, `NO_EXCEPTIONS+NO_CHECKS`) |
+  | Linux ARM64 | GCC, Clang | NEON | Not release-gated in PR CI | Supported by header guards (`KEISAN_HAS_NEON`) |
+
+  Other compilers, platforms, and ISA combinations are not release-gated unless covered by CI.
+- **Windows / MSVC notes:** CMake automatically maps `KEISAN_ENABLE_AVX2` / `KEISAN_ENABLE_AVX512` to `/arch:AVX2` / `/arch:AVX512` (do not pass GCC/Clang flags like `-mavx2 -mfma` to MSVC). If a downstream translation unit includes `<windows.h>` before `keisan` headers, define `NOMINMAX` to prevent Windows' `min`/`max` macros from clashing with `std::min`/`std::max`.
 - **Macro consistency:** `KEISAN_*` configuration macros (`KEISAN_NO_CHECKS`, `KEISAN_NO_EXCEPTIONS`, `KEISAN_STRICT_ZERO_MALLOC`, `KEISAN_NO_INTRINSICS`, `KEISAN_NO_STD_SIMD`, `KEISAN_RESTRICT`, etc.) change inline function and template definitions. Every translation unit in the same linked program must use the same macro configuration; mixing configurations violates the C++ ODR.
 - **Thread safety:** Independent objects and const operations are safe to use concurrently from different threads. Concurrent mutation of the same object, or sharing one scratch buffer/`WorkspaceArena` between concurrent calls, requires external synchronization. Preconditioners own mutable setup state (`setup`/`analyze`/`factorize`); solver calls write to the scratch storage or arena passed by the caller.
 - **Validation modes:** With `KEISAN_NO_CHECKS` undefined, public constructors and entry points validate documented size, stride, overflow, CSR, and aliasing preconditions, regardless of `NDEBUG`. This includes `StridedSpan` construction/`subspan()` and the raw-pointer `SoaBatchView` constructors; those checked setup paths are not `noexcept`. Defining `KEISAN_NO_CHECKS` disables those runtime checks and makes all documented preconditions the caller's responsibility (current exception: binary and ternary expression construction in `core/ast.hpp` / `core/operators.hpp` still checks operand size equality; `assign_into` iterates `src.size()` while `operator<<=` iterates `dst.size()`). Hot element-accessor bounds remain `noexcept` precondition-only and are not a substitute for checked indexing. See [views.md](views.md), [kmem.md](kmem.md), [ktensor.md](ktensor.md), and [sparse.md](sparse.md).
@@ -73,8 +83,8 @@ target_link_libraries(my_app PRIVATE OpenMP::OpenMP_CXX)
 | Option / Macro | Default | Purpose |
 |---|---|---|
 | `KEISAN_NATIVE_ISA` | `ON` for top-level builds | Auto-detects and verifies the highest supported x86_64 ISA (AVX-512F/FMA, then AVX2/FMA, else baseline) with a compile-and-run probe; disabled when cross-compiling or `KEISAN_NO_INTRINSICS` is set |
-| `KEISAN_ENABLE_AVX2` | `OFF` | Enables `-mavx2 -mfma` on x86_64 test, example, and benchmark targets; overrides native detection |
-| `KEISAN_ENABLE_AVX512` | `OFF` | Enables `-mavx512f -mfma` on x86_64 test, example, and benchmark targets; overrides native detection |
+| `KEISAN_ENABLE_AVX2` | `OFF` | Enables `-mavx2 -mfma` (GCC/Clang) or `/arch:AVX2` (MSVC) on x86_64 test, example, and benchmark targets; overrides native detection |
+| `KEISAN_ENABLE_AVX512` | `OFF` | Enables `-mavx512f -mfma` (GCC/Clang) or `/arch:AVX512` (MSVC) on x86_64 test, example, and benchmark targets; overrides native detection |
 | `KEISAN_BUILD_MACRO_MATRIX_TESTS` | `OFF` | Builds all `KEISAN_STRICT_ZERO_MALLOC`, `KEISAN_NO_CHECKS`, `KEISAN_NO_INTRINSICS`, and `KEISAN_NO_EXCEPTIONS` targets |
 | `KEISAN_BUILD_EIGEN_TESTS` | `OFF` | Builds the Eigen 5.0.0 differential suite (`tests/differential/eigen/`, described in [Verification.md](Verification.md)) |
 | `KEISAN_BUILD_MPFR_TESTS` | `OFF` | Builds the 256-bit MPFR differential oracle tests (`keisan_mpfr_oracle_gtest`, `keisan_elementary_math_oracle_test`, `keisan_special_math_oracle_test`) |

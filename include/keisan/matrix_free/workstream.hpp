@@ -181,8 +181,8 @@ namespace keisan::matrix_free {
                 );
                 if (run_threads > 1) {
                     #pragma omp parallel for schedule(static) num_threads(static_cast<int>(run_threads))
-                    for (std::size_t s = 0; s < active_count; ++s) {
-                        run_worker_slot(window_base, s);
+                    for (std::ptrdiff_t s_s = 0; s_s < static_cast<std::ptrdiff_t>(active_count); ++s_s) {
+                        run_worker_slot(window_base, static_cast<std::size_t>(s_s));
                     }
                 } else {
                     for (std::size_t s = 0; s < active_count; ++s) {

@@ -17,11 +17,22 @@ namespace keisan {
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math", "no-associative-math")
-#elif defined(__clang__)
+#elif defined(__clang__) || defined(_MSC_VER)
 #pragma float_control(precise, on, push)
 #endif
 
     namespace detail {
+        template<typename T, bool NeedsPad = (sizeof(T) % 64 != 0)>
+        struct alignas(64) CacheLinePadded {
+            T value{};
+            unsigned char pad[64 - (sizeof(T) % 64)]{};
+        };
+
+        template<typename T>
+        struct alignas(64) CacheLinePadded<T, false> {
+            T value{};
+        };
+
         enum class ReduceExecMode {
             FAST,
             REPRODUCIBLE,
@@ -412,10 +423,7 @@ namespace keisan {
             };
             collect_leaves(collect_leaves, 0, num_blocks, 0);
 
-            struct alignas(64) PaddedAcc {
-                ValueT value = CombineOp::identity();
-            };
-            alignas(64) PaddedAcc leaf_vals[MAX_LEAVES];
+            CacheLinePadded<ValueT> leaf_vals[MAX_LEAVES]{};
 
             #pragma omp parallel for schedule(static)
             for (int k = 0; k < static_cast<int>(num_leaves); ++k) {
@@ -520,7 +528,7 @@ namespace keisan {
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options
-#elif defined(__clang__)
+#elif defined(__clang__) || defined(_MSC_VER)
 #pragma float_control(pop)
 #endif
 
@@ -603,10 +611,7 @@ namespace keisan {
         template<typename ResType, typename CombineOp, typename Transform>
         KEISAN_NOINLINE inline ResType reduce_parallel_omp(std::size_t n, const Transform& fn) {
             constexpr int MAX_OMP_THREADS = 128;
-            struct alignas(64) PaddedAcc {
-                ResType value = CombineOp::identity();
-            };
-            alignas(64) PaddedAcc partial_accs[MAX_OMP_THREADS];
+            CacheLinePadded<ResType> partial_accs[MAX_OMP_THREADS]{};
 
             const int max_t = omp_get_max_threads();
             const int target_threads = (max_t < MAX_OMP_THREADS) ? max_t : MAX_OMP_THREADS;
@@ -624,6 +629,8 @@ namespace keisan {
                     const std::size_t end = (start + chunk < n) ? (start + chunk) : n;
                     if (start < end) {
                         partial_accs[tid].value = reduce_fast_range<ResType, CombineOp>(fn, start, end);
+                    } else {
+                        partial_accs[tid].value = CombineOp::identity();
                     }
                 }
             }
@@ -641,10 +648,7 @@ namespace keisan {
         template<typename ResType, typename Transform>
         KEISAN_NOINLINE inline ResType reduce_parallel_compensated_omp(std::size_t n, const Transform& fn) {
             constexpr int MAX_OMP_THREADS = 128;
-            struct alignas(64) PaddedAcc {
-                NeumaierAcc<ResType> value{};
-            };
-            alignas(64) PaddedAcc partial_accs[MAX_OMP_THREADS];
+            CacheLinePadded<NeumaierAcc<ResType>> partial_accs[MAX_OMP_THREADS]{};
 
             const int max_t = omp_get_max_threads();
             const int target_threads = (max_t < MAX_OMP_THREADS) ? max_t : MAX_OMP_THREADS;

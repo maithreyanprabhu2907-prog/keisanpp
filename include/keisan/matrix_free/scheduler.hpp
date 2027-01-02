@@ -411,7 +411,8 @@ namespace keisan::matrix_free {
                 const std::size_t run_threads = clamp_omp_threads(std::min(eff_threads, n_batches));
                 if (run_threads > 1) {
                     #pragma omp parallel for schedule(static) num_threads(static_cast<int>(run_threads))
-                    for (std::size_t b = 0; b < n_batches; ++b) {
+                    for (std::ptrdiff_t b_s = 0; b_s < static_cast<std::ptrdiff_t>(n_batches); ++b_s) {
+                        const std::size_t b = static_cast<std::size_t>(b_s);
                         const std::size_t tid = static_cast<std::size_t>(omp_get_thread_num());
                         run_batch(b, scratch.data() + tid * slot_elems);
                     }
@@ -536,7 +537,8 @@ namespace keisan::matrix_free {
                 const std::size_t run_threads = clamp_omp_threads(std::min(eff_threads, n_batches));
                 if (run_threads > 1) {
                     #pragma omp parallel for schedule(static) num_threads(static_cast<int>(run_threads))
-                    for (std::size_t b = 0; b < n_batches; ++b) {
+                    for (std::ptrdiff_t b_s = 0; b_s < static_cast<std::ptrdiff_t>(n_batches); ++b_s) {
+                        const std::size_t b = static_cast<std::size_t>(b_s);
                         const std::size_t tid = static_cast<std::size_t>(omp_get_thread_num());
                         run_iface_batch(b, scratch.data() + tid * slot_elems);
                     }
@@ -635,7 +637,8 @@ namespace keisan::matrix_free {
                 const std::size_t run_threads = clamp_omp_threads(std::min(eff_threads, n_batches));
                 if (run_threads > 1) {
                     #pragma omp parallel for schedule(static) num_threads(static_cast<int>(run_threads))
-                    for (std::size_t b = 0; b < n_batches; ++b) {
+                    for (std::ptrdiff_t b_s = 0; b_s < static_cast<std::ptrdiff_t>(n_batches); ++b_s) {
+                        const std::size_t b = static_cast<std::size_t>(b_s);
                         const std::size_t tid = static_cast<std::size_t>(omp_get_thread_num());
                         run_bface_batch(b, scratch.data() + tid * slot_elems);
                     }

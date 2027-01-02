@@ -112,6 +112,9 @@
 #if defined(__GNUC__) || defined(__clang__)
 #define KEISAN_FORCE_INLINE inline __attribute__((always_inline))
 #define KEISAN_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define KEISAN_FORCE_INLINE __forceinline
+#define KEISAN_NOINLINE __declspec(noinline)
 #else
 #define KEISAN_FORCE_INLINE inline
 #define KEISAN_NOINLINE
@@ -123,6 +126,8 @@
 #ifndef KEISAN_RESTRICT
 #if defined(__GNUC__) || defined(__clang__)
 #define KEISAN_RESTRICT __restrict__
+#elif defined(_MSC_VER)
+#define KEISAN_RESTRICT __restrict
 #else
 #define KEISAN_RESTRICT
 #endif

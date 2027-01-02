@@ -332,7 +332,8 @@ namespace keisan {
                 const std::size_t run_threads = std::min(std::min(avail, n), kMaxInt);
                 if (run_threads > 1) {
                     #pragma omp parallel for schedule(static) num_threads(static_cast<int>(run_threads))
-                    for (std::size_t k = 0; k < n; ++k) {
+                    for (std::ptrdiff_t k_s = 0; k_s < static_cast<std::ptrdiff_t>(n); ++k_s) {
+                        const std::size_t k = static_cast<std::size_t>(k_s);
                         const std::size_t e = ids[k];
                         dst[indices[e]] += static_cast<T>(src[e]);
                     }

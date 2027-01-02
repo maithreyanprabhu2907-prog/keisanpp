@@ -1288,6 +1288,7 @@ TEST(ViewsKmemContractExt, AlignedAllocatorAlignmentContract) {
 
     struct alignas(32) OverAligned {
         double value;
+        unsigned char pad[24];
     };
     static_assert(alignof(OverAligned) == 32);
     keisan::aligned_allocator<OverAligned, 64> over_alloc;

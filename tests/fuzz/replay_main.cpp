@@ -1,33 +1,30 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <dirent.h>
-#include <string>
-#include <sys/stat.h>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, std::size_t size);
 
 namespace {
 
-int replay_file(const std::string& p) {
-    std::FILE* f = std::fopen(p.c_str(), "rb");
+int replay_file(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
     if (!f) {
-        std::fprintf(stderr, "fuzz_replay: failed to open %s\n", p.c_str());
+        std::fprintf(stderr, "fuzz_replay: failed to open %s\n", p.string().c_str());
         return 1;
     }
     std::vector<uint8_t> buf;
-    uint8_t chunk[4096];
-    while (true) {
-        const std::size_t n = std::fread(chunk, 1, sizeof(chunk), f);
+    char chunk[4096];
+    while (f) {
+        f.read(chunk, sizeof(chunk));
+        const std::streamsize n = f.gcount();
         if (n > 0) {
-            buf.insert(buf.end(), chunk, chunk + n);
-        }
-        if (n < sizeof(chunk)) {
-            break;
+            const auto* bytes = reinterpret_cast<const uint8_t*>(chunk);
+            buf.insert(buf.end(), bytes, bytes + static_cast<std::size_t>(n));
         }
     }
-    std::fclose(f);
     const uint8_t dummy = 0;
     const uint8_t* ptr = buf.empty() ? &dummy : buf.data();
     return LLVMFuzzerTestOneInput(ptr, buf.size());
@@ -42,35 +39,36 @@ int main(int argc, char** argv) {
     }
     std::size_t count = 0;
     for (int i = 1; i < argc; ++i) {
-        const std::string path = argv[i];
-        struct stat st {};
-        if (stat(path.c_str(), &st) != 0) {
+        const std::filesystem::path path = argv[i];
+        std::error_code ec;
+        const auto status = std::filesystem::status(path, ec);
+        if (ec || !std::filesystem::exists(status)) {
             std::fprintf(stderr, "fuzz_replay: path does not exist: %s\n", argv[i]);
             return 1;
         }
-        if (S_ISDIR(st.st_mode)) {
-            DIR* dir = opendir(path.c_str());
-            if (!dir) {
+        if (std::filesystem::is_directory(status)) {
+            std::vector<std::filesystem::path> files;
+            auto it = std::filesystem::directory_iterator(path, ec);
+            if (ec) {
                 std::fprintf(stderr, "fuzz_replay: failed to open dir: %s\n", argv[i]);
                 return 1;
             }
-            std::vector<std::string> files;
-            while (struct dirent* ent = readdir(dir)) {
-                const std::string name = ent->d_name;
-                if (name == "." || name == "..") continue;
-                const std::string full = path + "/" + name;
-                struct stat fst {};
-                if (stat(full.c_str(), &fst) == 0 && S_ISREG(fst.st_mode)) {
-                    files.push_back(full);
+            for (const auto end = std::filesystem::directory_iterator{}; !ec && it != end; it.increment(ec)) {
+                std::error_code entry_ec;
+                if (it->is_regular_file(entry_ec) && !entry_ec) {
+                    files.push_back(it->path());
                 }
             }
-            closedir(dir);
+            if (ec) {
+                std::fprintf(stderr, "fuzz_replay: failed to read dir: %s\n", argv[i]);
+                return 1;
+            }
             std::sort(files.begin(), files.end());
             for (const auto& f : files) {
                 if (replay_file(f) != 0) return 1;
                 ++count;
             }
-        } else if (S_ISREG(st.st_mode)) {
+        } else if (std::filesystem::is_regular_file(status)) {
             if (replay_file(path) != 0) return 1;
             ++count;
         }

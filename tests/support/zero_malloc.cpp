@@ -1,6 +1,9 @@
 #include "support/zero_malloc.hpp"
 
 #include <cstdlib>
+#if defined(_WIN32)
+#include <malloc.h>
+#endif
 #include <new>
 
 #if !defined(KEISAN_TEST_NO_ALLOC_TRACKING)
@@ -8,17 +11,35 @@ namespace keisan_test_detail {
 
 inline void* alloc_aligned_impl(std::size_t size, std::size_t align) noexcept {
     const std::size_t bytes = size == 0 ? 1 : size;
-    void* p = nullptr;
     const std::size_t a = align < sizeof(void*) ? sizeof(void*) : align;
+#if defined(_WIN32)
+    return _aligned_malloc(bytes, a);
+#else
+    void* p = nullptr;
     if (posix_memalign(&p, a, bytes) != 0) {
         return nullptr;
     }
     return p;
+#endif
 }
 
-[[gnu::noinline]] inline void free_aligned_impl(void* ptr) noexcept {
+#if defined(_MSC_VER)
+__declspec(noinline) inline void free_aligned_impl(void* ptr) noexcept {
+    _aligned_free(ptr);
+}
+#elif defined(_WIN32)
+__attribute__((noinline)) inline void free_aligned_impl(void* ptr) noexcept {
+    _aligned_free(ptr);
+}
+#elif defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline)) inline void free_aligned_impl(void* ptr) noexcept {
     std::free(ptr);
 }
+#else
+inline void free_aligned_impl(void* ptr) noexcept {
+    std::free(ptr);
+}
+#endif
 
 inline void* alloc_unaligned(std::size_t size) noexcept {
     if (keisan_test::g_track_allocs.load(std::memory_order_relaxed)) {
@@ -44,6 +65,8 @@ inline void* alloc_aligned(std::size_t size, std::align_val_t al) noexcept {
     throw std::bad_alloc{};
 #endif
 #elif defined(__GNUC__) && !defined(__EXCEPTIONS)
+    std::abort();
+#elif defined(_MSC_VER) && !defined(_CPPUNWIND)
     std::abort();
 #else
     throw std::bad_alloc{};

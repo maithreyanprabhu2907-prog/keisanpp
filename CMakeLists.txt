@@ -73,11 +73,22 @@ endif()
 set(KEISAN_ARCH_FLAGS "")
 set(KEISAN_SELECTED_ISA "baseline")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64|x86_64|AMD64")
+    if(MSVC)
+        set(_keisan_avx512_flag "/arch:AVX512")
+        set(_keisan_avx2_flag "/arch:AVX2")
+        set(_keisan_avx512_req "/arch:AVX512")
+        set(_keisan_avx2_req "/arch:AVX2")
+    else()
+        set(_keisan_avx512_flag -mavx512f -mfma)
+        set(_keisan_avx2_flag -mavx2 -mfma)
+        set(_keisan_avx512_req "-mavx512f -mfma")
+        set(_keisan_avx2_req "-mavx2 -mfma")
+    endif()
     if(KEISAN_ENABLE_AVX512)
-        set(KEISAN_ARCH_FLAGS "-mavx512f" "-mfma")
+        set(KEISAN_ARCH_FLAGS ${_keisan_avx512_flag})
         set(KEISAN_SELECTED_ISA "avx512")
     elseif(KEISAN_ENABLE_AVX2)
-        set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
+        set(KEISAN_ARCH_FLAGS ${_keisan_avx2_flag})
         set(KEISAN_SELECTED_ISA "avx2")
     elseif(KEISAN_NATIVE_ISA AND NOT CMAKE_CROSSCOMPILING AND NOT "${CMAKE_CXX_FLAGS}" MATCHES "KEISAN_NO_INTRINSICS")
         include(CheckCXXSourceRuns)
@@ -100,22 +111,22 @@ int main() {
 }
 ]==])
         set(_keisan_saved_required_flags "${CMAKE_REQUIRED_FLAGS}")
-        set(CMAKE_REQUIRED_FLAGS "-mavx512f -mfma")
+        set(CMAKE_REQUIRED_FLAGS "${_keisan_avx512_req}")
         unset(KEISAN_PROBE_AVX512 CACHE)
         check_cxx_source_runs("${_keisan_probe_avx512}" KEISAN_PROBE_AVX512)
         set(_keisan_avx512_ok ${KEISAN_PROBE_AVX512})
         unset(KEISAN_PROBE_AVX512 CACHE)
         if(_keisan_avx512_ok)
-            set(KEISAN_ARCH_FLAGS "-mavx512f" "-mfma")
+            set(KEISAN_ARCH_FLAGS ${_keisan_avx512_flag})
             set(KEISAN_SELECTED_ISA "avx512")
         else()
-            set(CMAKE_REQUIRED_FLAGS "-mavx2 -mfma")
+            set(CMAKE_REQUIRED_FLAGS "${_keisan_avx2_req}")
             unset(KEISAN_PROBE_AVX2 CACHE)
             check_cxx_source_runs("${_keisan_probe_avx2}" KEISAN_PROBE_AVX2)
             set(_keisan_avx2_ok ${KEISAN_PROBE_AVX2})
             unset(KEISAN_PROBE_AVX2 CACHE)
             if(_keisan_avx2_ok)
-                set(KEISAN_ARCH_FLAGS "-mavx2" "-mfma")
+                set(KEISAN_ARCH_FLAGS ${_keisan_avx2_flag})
                 set(KEISAN_SELECTED_ISA "avx2")
             endif()
         endif()
@@ -129,9 +140,13 @@ else()
 endif()
 
 function(keisan_apply_warnings target)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-        target_compile_options(${target} PRIVATE -Wrestrict -Wstrict-aliasing=3)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX /permissive- /utf-8)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(${target} PRIVATE -Wrestrict -Wstrict-aliasing=3)
+        endif()
     endif()
 endfunction()
 
@@ -232,6 +247,21 @@ if(KEISAN_BUILD_FUZZERS)
 endif()
 
 if(KEISAN_BUILD_BENCHMARKS)
+    if(MSVC)
+        set(_keisan_bench_opt_o3 /O2)
+        set(_keisan_bench_opt_ofast /O2)
+        set(_keisan_bench_opt_os /O1)
+        set(_keisan_bench_warn_basic /W3 /permissive- /utf-8)
+        set(_keisan_bench_warn_strict /W4 /WX /permissive- /utf-8)
+        set(_keisan_bench_strict_fp /fp:precise)
+    else()
+        set(_keisan_bench_opt_o3 -O3)
+        set(_keisan_bench_opt_ofast -Ofast)
+        set(_keisan_bench_opt_os -Os)
+        set(_keisan_bench_warn_basic -Wall -Wextra)
+        set(_keisan_bench_warn_strict -Wall -Wextra -Wpedantic -Werror)
+        set(_keisan_bench_strict_fp -fno-fast-math -ffp-contract=off)
+    endif()
 
     add_executable(benchmark benchmarks/benchmark.cpp)
     target_link_libraries(benchmark PRIVATE keisan::keisan)
@@ -239,10 +269,9 @@ if(KEISAN_BUILD_BENCHMARKS)
         target_link_libraries(benchmark PRIVATE OpenMP::OpenMP_CXX)
     endif()
     target_compile_options(benchmark PRIVATE
-        $<$<CONFIG:Release>:-O3>
+        $<$<CONFIG:Release>:${_keisan_bench_opt_o3}>
         ${KEISAN_ARCH_FLAGS}
-        -Wall
-        -Wextra
+        ${_keisan_bench_warn_basic}
     )
 
     add_executable(regression_bench benchmarks/regression_bench.cpp)
@@ -251,9 +280,9 @@ if(KEISAN_BUILD_BENCHMARKS)
         target_link_libraries(regression_bench PRIVATE OpenMP::OpenMP_CXX)
     endif()
     target_compile_options(regression_bench PRIVATE
-        $<$<CONFIG:Release>:-O3>
+        $<$<CONFIG:Release>:${_keisan_bench_opt_o3}>
         ${KEISAN_ARCH_FLAGS}
-        -Wall -Wextra -Wpedantic -Werror
+        ${_keisan_bench_warn_strict}
     )
 
     foreach(bench_name bench_core_reduce bench_tensor_views bench_sparse bench_roadmap_33 bench_peer_eigen)
@@ -263,9 +292,9 @@ if(KEISAN_BUILD_BENCHMARKS)
             target_link_libraries(${bench_name} PRIVATE OpenMP::OpenMP_CXX)
         endif()
         target_compile_options(${bench_name} PRIVATE
-            $<$<CONFIG:Release>:-O3>
+            $<$<CONFIG:Release>:${_keisan_bench_opt_o3}>
             ${KEISAN_ARCH_FLAGS}
-            -Wall -Wextra -Wpedantic -Werror
+            ${_keisan_bench_warn_strict}
         )
     endforeach()
 
@@ -287,9 +316,9 @@ if(KEISAN_BUILD_BENCHMARKS)
         target_link_libraries(odd_bench PRIVATE OpenMP::OpenMP_CXX)
     endif()
     target_compile_options(odd_bench PRIVATE
-        $<$<CONFIG:Release>:-O3>
+        $<$<CONFIG:Release>:${_keisan_bench_opt_o3}>
         ${KEISAN_ARCH_FLAGS}
-        -Wall -Wextra -Wpedantic -Werror
+        ${_keisan_bench_warn_strict}
     )
 
     add_executable(simd_math_bench benchmarks/simd_math_bench.cpp)
@@ -309,10 +338,10 @@ if(KEISAN_BUILD_BENCHMARKS)
     endif()
     target_compile_definitions(simd_math_bench PRIVATE KEISAN_GIT_REV="${KEISAN_BENCH_GIT_REV}")
     target_compile_options(simd_math_bench PRIVATE
-        $<$<CONFIG:Release>:-O3>
+        $<$<CONFIG:Release>:${_keisan_bench_opt_o3}>
         ${KEISAN_ARCH_FLAGS}
-        -fno-fast-math -ffp-contract=off
-        -Wall -Wextra -Wpedantic -Werror
+        ${_keisan_bench_strict_fp}
+        ${_keisan_bench_warn_strict}
     )
     if(KEISAN_BUILD_XSIMD_BENCH)
         include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Xsimd.cmake")
@@ -348,9 +377,9 @@ if(KEISAN_BUILD_BENCHMARKS)
     target_link_libraries(bench_os PRIVATE keisan::keisan)
     target_compile_definitions(bench_os PRIVATE OPT_OS)
 
-    target_compile_options(bench_ofast PRIVATE $<$<CONFIG:Release>:-Ofast> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-    target_compile_options(bench_o3 PRIVATE $<$<CONFIG:Release>:-O3> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
-    target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:-Os> ${KEISAN_ARCH_FLAGS} -Wall -Wextra)
+    target_compile_options(bench_ofast PRIVATE $<$<CONFIG:Release>:${_keisan_bench_opt_ofast}> ${KEISAN_ARCH_FLAGS} ${_keisan_bench_warn_basic})
+    target_compile_options(bench_o3 PRIVATE $<$<CONFIG:Release>:${_keisan_bench_opt_o3}> ${KEISAN_ARCH_FLAGS} ${_keisan_bench_warn_basic})
+    target_compile_options(bench_os PRIVATE $<$<CONFIG:Release>:${_keisan_bench_opt_os}> ${KEISAN_ARCH_FLAGS} ${_keisan_bench_warn_basic})
 endif()
 
 if(KEISAN_BUILD_EXAMPLES)

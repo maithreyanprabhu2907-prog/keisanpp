@@ -42,7 +42,7 @@ namespace keisan::detail {
     [[nodiscard]] KEISAN_FORCE_INLINE T gemm_fma_scalar(T a, T b, T c) noexcept {
         if constexpr (simd::is_supported_v<T> &&
                       (std::is_same_v<T, float> || std::is_same_v<T, double>)) {
-#if defined(KEISAN_HAS_STD_SIMD) || defined(__FMA__) || defined(__AVX512F__) || defined(KEISAN_HAS_NEON) || defined(KEISAN_HAS_SVE) || defined(KEISAN_HAS_RVV)
+#if defined(KEISAN_HAS_STD_SIMD) || defined(__FMA__) || defined(__AVX512F__) || (defined(_MSC_VER) && defined(__AVX2__)) || defined(KEISAN_HAS_NEON) || defined(KEISAN_HAS_SVE) || defined(KEISAN_HAS_RVV)
             return std::fma(a, b, c);
 #else
             return a * b + c;

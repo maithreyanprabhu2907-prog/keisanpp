@@ -183,14 +183,14 @@ namespace keisan::simd {
     }
 
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<double> fma(const SimdVec<double>& a, const SimdVec<double>& b, const SimdVec<double>& c) noexcept {
-#if defined(__FMA__)
+#if defined(__FMA__) || (defined(_MSC_VER) && (defined(__AVX2__) || defined(__AVX512F__)))
         return SimdVec<double>(_mm256_fmadd_pd(a.v_, b.v_, c.v_));
 #else
         return a * b + c;
 #endif
     }
     [[nodiscard]] KEISAN_FORCE_INLINE SimdVec<float> fma(const SimdVec<float>& a, const SimdVec<float>& b, const SimdVec<float>& c) noexcept {
-#if defined(__FMA__)
+#if defined(__FMA__) || (defined(_MSC_VER) && (defined(__AVX2__) || defined(__AVX512F__)))
         return SimdVec<float>(_mm256_fmadd_ps(a.v_, b.v_, c.v_));
 #else
         return a * b + c;

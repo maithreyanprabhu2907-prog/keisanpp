@@ -581,3 +581,68 @@ jobs:
           KEISAN_SEAHORN_MODE: non-esbmc
         run: |
           bash verification/scripts/run_seahorn.sh
+
+  macos-arm64:
+    name: "Build — macOS ARM64 (AppleClang C++20 Release)"
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: command -v ninja >/dev/null 2>&1 || brew install ninja
+      - name: Configure, Build, and Test (AppleClang Release + Macro-Matrix Smoke)
+        run: |
+          cmake -B build -S . -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_STANDARD=20 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DKEISAN_BUILD_TESTS=ON \
+            -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON \
+            -DKEISAN_BUILD_FUZZ_REPLAY=ON \
+            -DKEISAN_BUILD_BENCHMARKS=OFF \
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          cmake --build build --target \
+            keisan_gtest_targets \
+            fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse \
+            core_math_strict_zero_malloc_test \
+            core_math_no_exceptions_no_checks_test \
+            reduce_strict_zero_malloc_test \
+            views_kmem_ext_no_checks_test
+          ctest --test-dir build -LE macro_matrix --output-on-failure
+          ctest --test-dir build -R '^(core_math_strict_zero_malloc_test|core_math_no_exceptions_no_checks_test|reduce_strict_zero_malloc_test|views_kmem_ext_no_checks_test)$' --output-on-failure
+
+  windows-msvc:
+    name: "Build — Windows x64 (MSVC C++20 Release, AVX2)"
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, Build, and Test (MSVC x64 Release + Macro-Matrix Smoke)
+        env:
+          OMP_NUM_THREADS: "2"
+        run: |
+          cmake -B build -S . -A x64 `
+            -DCMAKE_CXX_STANDARD=20 `
+            -DKEISAN_ENABLE_AVX2=ON `
+            -DKEISAN_BUILD_TESTS=ON `
+            -DKEISAN_BUILD_MACRO_MATRIX_TESTS=ON `
+            -DKEISAN_BUILD_FUZZ_REPLAY=ON `
+            -DKEISAN_BUILD_BENCHMARKS=OFF `
+            -DKEISAN_BUILD_EXAMPLES=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel --target `
+            keisan_gtest_targets `
+            fuzz_replay_kmem fuzz_replay_kcore fuzz_replay_ktensor fuzz_replay_views fuzz_replay_sparse `
+            core_math_strict_zero_malloc_test `
+            core_math_no_exceptions_no_checks_test `
+            reduce_strict_zero_malloc_test `
+            views_kmem_ext_no_checks_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release -LE macro_matrix --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release -R '^(core_math_strict_zero_malloc_test|core_math_no_exceptions_no_checks_test|reduce_strict_zero_malloc_test|views_kmem_ext_no_checks_test)$' --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -4,6 +4,7 @@
 
 #include "allocator.hpp"
 #include "strided_span.hpp"
+#include <cstring>
 
 namespace keisan {
 
@@ -70,7 +71,7 @@ namespace keisan {
             const std::size_t aligned_offset = plan.aligned_offset;
 #if defined(__has_feature)
 #if __has_feature(type_sanitizer)
-            __builtin_memset(buffer_ + aligned_offset, 0, count * sizeof(T));
+            std::memset(buffer_ + aligned_offset, 0, count * sizeof(T));
 #endif
 #endif
 #if defined(__cpp_lib_start_lifetime_as) && __cpp_lib_start_lifetime_as >= 202207L
