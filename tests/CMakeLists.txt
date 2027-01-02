@@ -221,7 +221,7 @@ keisan_add_gtest(
 keisan_add_gtest(
     keisan_scalable_isa_test
     SOURCES unit/scalable_isa_test.cpp
-    LABELS unit full
+    LABELS unit
 )
 
 keisan_add_gtest(
